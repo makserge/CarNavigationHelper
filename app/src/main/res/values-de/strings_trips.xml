@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="trips_upload_switch">Fahrten zu Home Assistant hochladen</string>
+    <string name="trips_upload_hint">Zuerst Sync-Serveradresse und Token festlegen.</string>
+    <string name="trips_status">Wartende Fahrten: %1$d. Letzter Upload: %2$s</string>
+    <string name="trips_never">nie</string>
+</resources>

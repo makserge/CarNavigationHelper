@@ -8,27 +8,26 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.core.net.toUri
 import androidx.datastore.preferences.core.Preferences
 import androidx.lifecycle.ViewModel
-import com.smsoft.carnavigationhelper.R
+import androidx.lifecycle.viewModelScope
 import com.smsoft.carnavigationhelper.data.database.repository.PlayerRepository
+import com.smsoft.carnavigationhelper.data.database.repository.PlaylistScanner
+import com.smsoft.carnavigationhelper.data.server.ServerState
 import com.smsoft.carnavigationhelper.data.sync.ContentSyncRepository
-import com.smsoft.carnavigationhelper.data.sync.SyncException
 import com.smsoft.carnavigationhelper.data.sync.SyncScheduler
+import com.smsoft.carnavigationhelper.data.sync.SyncState
 import com.smsoft.carnavigationhelper.data.wifi.WifiNetworks
 import com.smsoft.carnavigationhelper.service.ContentServerService
 import com.smsoft.carnavigationhelper.repository.UserPreferencesRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import com.smsoft.carnavigationhelper.data.database.entity.Song
 import kotlinx.coroutines.launch
-import java.io.IOException
 import javax.inject.Inject
 
 @HiltViewModel
@@ -36,12 +35,22 @@ class PlayerSettingsViewModel @Inject constructor(
     private val userPreferencesRepository: UserPreferencesRepository,
     private val playerRepository: PlayerRepository,
     private val contentSyncRepository: ContentSyncRepository,
+    private val playlistScanner: PlaylistScanner,
 ) : ViewModel() {
     val playlistPath: Flow<String>
         get() = userPreferencesRepository.playerPlaylistPathFlow
 
     val volumeNormalization: Flow<Boolean>
         get() = userPreferencesRepository.volumeNormalizationFlow
+
+    val showNowPlaying: Flow<Boolean>
+        get() = userPreferencesRepository.showNowPlayingFlow
+
+    fun setShowNowPlaying(enabled: Boolean) {
+        CoroutineScope(Dispatchers.IO).launch {
+            userPreferencesRepository.setShowNowPlaying(enabled)
+        }
+    }
 
     val playerGain: Flow<Double>
         get() = userPreferencesRepository.playerGainFlow
@@ -52,8 +61,8 @@ class PlayerSettingsViewModel @Inject constructor(
     var audioFilesCount = mutableIntStateOf(0)
     var audioFilesDuration = mutableLongStateOf(0)
     var audioFilesSize = mutableLongStateOf(0)
-    var isPlaylistUpdating = mutableStateOf(false)
-    private var scanJob: Job? = null
+    // Follows the scanner, which outlives this screen: a reopened screen shows a scan that is still running
+    var isPlaylistUpdating = mutableStateOf(playlistScanner.state.value.running)
 
     val syncUrl: Flow<String>
         get() = userPreferencesRepository.syncUrlFlow
@@ -79,14 +88,20 @@ class PlayerSettingsViewModel @Inject constructor(
     val serverKey: Flow<String>
         get() = userPreferencesRepository.serverKeyFlow
 
+    // What the server really does: the switch (serverEnabled) stays on when Android refused a start in the background
+    val serverState: StateFlow<ServerState>
+        get() = ContentServerService.state
+
     fun setSyncWifi(ssid: String) {
         CoroutineScope(Dispatchers.IO).launch { userPreferencesRepository.setSyncWifi(ssid) }
     }
 
-    // Networks in range from the last Wi-Fi scan. Needs location permission; calls back with the list
+    // Networks in range from the last Wi-Fi scan. Needs location permission; calls back on the main thread with the
+    // list. Tied to this ViewModel, so a closed screen gets no callback and its context is not kept
     fun loadNetworks(context: Context, onResult: (List<String>) -> Unit) {
-        CoroutineScope(Dispatchers.IO).launch {
-            onResult(WifiNetworks.visibleNetworks(context))
+        val appContext = context.applicationContext
+        viewModelScope.launch {
+            onResult(withContext(Dispatchers.IO) { WifiNetworks.visibleNetworks(appContext) })
         }
     }
 
@@ -101,12 +116,35 @@ class PlayerSettingsViewModel @Inject constructor(
         }
     }
 
+    // Turning the switch on also saves the port and key typed so far, so the server never starts with a key the
+    // user has not applied yet. A key the server would refuse leaves the switch off
+    fun enableServer(context: Context, port: Int, key: String) {
+        CoroutineScope(Dispatchers.IO).launch {
+            if (!userPreferencesRepository.setServer(port, key)) return@launch
+            userPreferencesRepository.setServerEnabled(true)
+            ContentServerService.start(context.applicationContext)
+        }
+    }
+
     // Saves port and key; restarts the server if it is on
     fun applyServer(context: Context, port: Int, key: String) {
         CoroutineScope(Dispatchers.IO).launch {
-            userPreferencesRepository.setServer(port, key)
+            if (!userPreferencesRepository.setServer(port, key)) return@launch
             if (userPreferencesRepository.serverEnabledFlow.first()) {
                 ContentServerService.start(context.applicationContext)
+            }
+        }
+    }
+
+    // The switch is on but the server does not run (Android refused a start in the background): starts it now, while
+    // the app is visible. The stored port and key are used, as at every start
+    fun startServerNow(context: Context) {
+        val appContext = context.applicationContext
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                ContentServerService.start(appContext)
+            } catch (_: Exception) {
+                // Refused again: the settings keep showing "not running" with the button
             }
         }
     }
@@ -118,15 +156,57 @@ class PlayerSettingsViewModel @Inject constructor(
         }
     }
 
-    var isSyncing = mutableStateOf(false)
-    var syncStatus = mutableStateOf("")
+    // The running or last sync (manual or automatic). It lives in the singleton repository, so it survives this
+    // screen: a sync started earlier still shows its progress and can be stopped
+    val syncState: StateFlow<SyncState>
+        get() = contentSyncRepository.state
+
+    // Bytes, speed, time left, streams and current files of the running or last music sync (null before the first run).
+    // Straight from the transfer engine, so the block follows the copy itself
+    val transferProgress: StateFlow<com.smsoft.carnavigationhelper.data.transfer.TransferProgress?>
+        get() = contentSyncRepository.transferProgress
+
+    // The newest lines of the transfer log (debug viewer); empty until the viewer is opened
+    private val _transferLog = kotlinx.coroutines.flow.MutableStateFlow<List<String>>(emptyList())
+    val transferLog: StateFlow<List<String>> = _transferLog
+
+    // Reads the log file off the main thread. The folder is the one the transfers write to
+    fun loadTransferLog(context: Context) {
+        val appContext = context.applicationContext
+        viewModelScope.launch(Dispatchers.IO) {
+            com.smsoft.carnavigationhelper.data.transfer.TransferLog.install(appContext.getExternalFilesDir(null) ?: appContext.filesDir)
+            _transferLog.value = com.smsoft.carnavigationhelper.data.transfer.TransferLog.tail(
+                com.smsoft.carnavigationhelper.ui.sync.TransferLogRules.MAX_LINES,
+            )
+        }
+    }
+
+    // Synced files a held mass removal would remove; stored, so it is shown after an app restart too
+    val heldRemovals: Flow<Int>
+        get() = contentSyncRepository.heldRemovals
 
     init {
-        // The totals follow the playlist table, so they change during a sync as songs are added
-        CoroutineScope(Dispatchers.IO).launch {
+        // The totals follow the playlist table, so they change during a sync as songs are added.
+        // Tied to this ViewModel, so the collector ends when the screen is closed
+        viewModelScope.launch(Dispatchers.IO) {
             combine(playerRepository.getAll, playerRepository.getBlacklisted) { active, blacklisted ->
                 active + blacklisted
             }.collect { items -> applySummary(items) }
+        }
+        viewModelScope.launch {
+            playlistScanner.state.collect { scan ->
+                isPlaylistUpdating.value = scan.running
+                if (scan.running) {
+                    audioFilesCount.intValue = scan.count
+                    audioFilesDuration.longValue = scan.durationMs
+                    audioFilesSize.longValue = scan.sizeBytes
+                } else {
+                    // Idle or just ended (a stopped scan too): the counts are those of the playlist that is there
+                    applySummary(withContext(Dispatchers.IO) {
+                        playerRepository.getAll.first() + playerRepository.getBlacklisted.first()
+                    })
+                }
+            }
         }
     }
 
@@ -170,43 +250,40 @@ class PlayerSettingsViewModel @Inject constructor(
         return context.contentResolver.persistedUriPermissions.any { it.uri == uri && it.isReadPermission }
     }
 
+    // The scan runs in PlaylistScanner, so it goes on after Back and is never started twice
     fun rescanAudioFiles(context: Context) {
-        if (scanJob?.isActive == true) return
-        isPlaylistUpdating.value = true
-        scanJob = CoroutineScope(Dispatchers.IO).launch {
-            try {
-                val path = userPreferencesRepository.playerPlaylistPathFlow.first()
-                if (path.isNotEmpty()) {
-                    playerRepository.updatePlaylist(context, path.toUri()) {
-                        audioFilesCount.intValue = it.first
-                        audioFilesDuration.longValue = it.second
-                        audioFilesSize.longValue = it.third
-                    }
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                // e.g. SecurityException when the folder grant was revoked, the old playlist stays
-            } finally {
-                withContext(NonCancellable) {
-                    isPlaylistUpdating.value = false
-                    // A stopped scan shows the counts of the playlist that is still there
-                    applySummary(playerRepository.getAll.first() + playerRepository.getBlacklisted.first())
+        playlistScanner.start(context)
+    }
+
+    fun stopRescan() {
+        playlistScanner.stop()
+    }
+
+    // Saves the new music folder. A running second sync server keeps the folder it was started with, so it restarts
+    fun saveFolder(context: Context, uri: String) {
+        val appContext = context.applicationContext
+        CoroutineScope(Dispatchers.IO).launch {
+            // The old folder's grant is released by the scanner after a rescan has replaced the playlist, not now:
+            // the playlist rows still use the old tree URIs until then
+            val old = userPreferencesRepository.playerPlaylistPathFlow.first()
+            if (old != uri) playlistScanner.folderReplaced(appContext, old)
+            updateField(UserPreferencesRepository.PLAYER_PLAYLIST_PATH, uri)
+            if (userPreferencesRepository.serverEnabledFlow.first()) {
+                try {
+                    ContentServerService.start(appContext)
+                } catch (_: Exception) {
+                    // Refused in the background: the settings show "not running" with the start button
                 }
             }
         }
     }
 
-    // The playlist is replaced only when a scan finishes, so a stopped one leaves the old playlist in place
-    fun stopRescan() {
-        scanJob?.cancel()
-    }
-
     // Turns the automatic sync on or off; the schedule is kept by WorkManager
     fun setAutomaticSync(context: Context, enabled: Boolean) {
+        val appContext = context.applicationContext
         CoroutineScope(Dispatchers.IO).launch {
             userPreferencesRepository.setAutoSync(enabled)
-            SyncScheduler.setAutomatic(context, enabled)
+            SyncScheduler.setAutomatic(appContext, enabled)
         }
     }
 
@@ -216,44 +293,19 @@ class PlayerSettingsViewModel @Inject constructor(
         }
     }
 
-    // Saves the address and token, then copies new files from the add-on. Shows the result in syncStatus
-    private var syncJob: Job? = null
+    // Copying needs a write grant; folders picked with an older version of the app only have a read grant
+    fun hasWriteAccess(context: Context, path: String): Boolean =
+        contentSyncRepository.hasWriteAccess(context, path)
 
+    // Saves the address and token, then copies new files from the add-on. Runs in the repository, not here, so
+    // leaving the screen does not lose it; the result is shown through syncState
     fun syncNow(context: Context, url: String, token: String) {
-        if (isSyncing.value) return
-        isSyncing.value = true
-        syncStatus.value = context.getString(R.string.sync_syncing)
-        syncJob = CoroutineScope(Dispatchers.IO).launch {
-            try {
-                userPreferencesRepository.setSyncSettings(url, token)
-                val result = contentSyncRepository.syncNow(context) { done, total ->
-                    syncStatus.value = context.getString(R.string.sync_progress, done, total)
-                }
-                syncStatus.value = if (result.noSpace) {
-                    context.getString(R.string.sync_no_space)
-                } else {
-                    context.getString(
-                        R.string.sync_done,
-                        result.downloaded, result.removed, result.alreadyThere, result.conflicts, result.failed
-                    )
-                }
-            } catch (e: CancellationException) {
-                syncStatus.value = context.getString(R.string.sync_stopped)
-                throw e
-            } catch (e: SyncException) {
-                syncStatus.value = context.getString(e.reason.messageRes)
-            } catch (_: IOException) {
-                syncStatus.value = context.getString(R.string.sync_unreachable)
-            } finally {
-                isSyncing.value = false
-                syncJob = null
-            }
-        }
+        contentSyncRepository.startManualSync(context.applicationContext, url, token)
     }
 
-    // Stops a running sync. Files already copied stay, and the player list is updated
+    // Stops the running sync, manual or automatic. Files already copied stay and are already in the playlist
     fun stopSync() {
-        syncJob?.cancel()
+        contentSyncRepository.stopSync()
     }
 
     fun getPathFromUri(path: String): String {

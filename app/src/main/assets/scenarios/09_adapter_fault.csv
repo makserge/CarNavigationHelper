@@ -1,0 +1,7 @@
+#carnav-scenario proto=1.0 id=9 name=adapter_fault
+# Shared scenario format (protocol doc section 5.1). A blank cell keeps the value of the row before.
+t_s,mode,bus_fps,v12_mV,bus_err,uds,ble,SOC_DISPLAY,SOC_BMS,HV_VOLTAGE,HV_CURRENT,HV_POWER,HV_TEMP_MIN,HV_TEMP_MAX,CELL_V_MIN,CELL_V_MAX,CELL_V_DELTA,CELL_T_MIN,CELL_T_MAX,V12_CAR,V12_SOC_EST,ODOMETER,SPEED,OUTSIDE_TEMP,CHARGE_STATE,CHARGE_POWER,RANGE_REMAINING,DRIVE_STATE,CELL_COUNT,expect_state
+0,step,450,14100,0,ok,up,80.0,78.2,390.0,85.0,33.15,24.0,27.5,3890,3908,18,24.0,27.0,14.1,95,12400.0,100,12.0,0,0,330,2,96,ACTIVE_POLLING
+60,,,,1,,,,,,,,,,,,,,,,,,,,,,,,,FAULT
+120,,0,,0,,,,,,,,,,,,,,,,,,,,,,,,,
+180,,,,,,,,,,,,,,,,,,,,,,,,,,,,,

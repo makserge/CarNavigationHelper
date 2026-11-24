@@ -3,18 +3,16 @@ package com.smsoft.carnavigationhelper.ui.screen.blacklist
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -28,65 +26,44 @@ import com.smsoft.carnavigationhelper.data.database.entity.Song
 import com.smsoft.carnavigationhelper.ui.composable.NoItems
 import com.smsoft.carnavigationhelper.ui.composable.formatTitle
 
-// Songs blacklisted by Next or the dislike button. A rescan clears the list
-@OptIn(ExperimentalMaterial3Api::class)
+// Songs blacklisted by Next or the dislike button (a page of the "Music" tab of the settings). A rescan keeps them
+// while their files are there
 @Composable
-fun BlacklistScreen(
-    onBack: () -> Unit
-) {
+fun BlacklistContent(modifier: Modifier = Modifier) {
     val viewModel: BlacklistViewModel = hiltViewModel()
     // null until loaded, so "No blacklisted tracks" doesn't flash up first
     val blacklist by viewModel.blacklist.collectAsStateWithLifecycle<List<Song>?>(
         initialValue = null
     )
 
-    Scaffold(
-        modifier = Modifier.fillMaxSize(),
-        topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.blacklist_title)) },
-                navigationIcon = {
-                    IconButton(
-                        onClick = onBack
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource(R.string.back)
-                        )
-                    }
-                }
+    blacklist?.let { songs ->
+        if (songs.isEmpty()) {
+            NoItems(
+                modifier = modifier,
+                title = stringResource(R.string.no_blacklisted_tracks)
             )
-        },
-    ) { innerPadding ->
-        blacklist?.let { songs ->
-            if (songs.isEmpty()) {
-                NoItems(
-                    modifier = Modifier.padding(innerPadding),
-                    title = stringResource(R.string.no_blacklisted_tracks)
-                )
-            } else {
-                LazyColumn(
-                    contentPadding = innerPadding
-                ) {
-                    items(songs, key = { it.id }) { song ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = 24.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
+        } else {
+            LazyColumn(modifier = modifier.fillMaxSize()) {
+                items(songs, key = { it.id }) { song ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 56.dp)
+                            .padding(start = 24.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            modifier = Modifier.weight(1f),
+                            text = formatTitle(song)
+                        )
+                        IconButton(
+                            modifier = Modifier.size(56.dp),
+                            onClick = { viewModel.removeFromBlacklist(song) }
                         ) {
-                            Text(
-                                modifier = Modifier.weight(1f),
-                                text = formatTitle(song)
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = stringResource(R.string.remove_from_blacklist)
                             )
-                            IconButton(
-                                onClick = { viewModel.removeFromBlacklist(song) }
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Close,
-                                    contentDescription = stringResource(R.string.remove_from_blacklist)
-                                )
-                            }
                         }
                     }
                 }

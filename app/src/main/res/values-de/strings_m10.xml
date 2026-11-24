@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="nav_service_channel_name">Navigation</string>
+    <string name="nav_service_title">Navigation läuft</string>
+    <string name="nav_service_text">Die Zielführung läuft bei ausgeschaltetem Bildschirm weiter.</string>
+    <string name="nav_service_stop">Navigation beenden</string>
+    <string name="settings_keep_screen_on">Bildschirm während der Navigation eingeschaltet lassen</string>
+    <string name="trips_include_track">Routenverlauf in Uploads einbeziehen</string>
+    <string name="trips_include_track_hint">Aus: Nur Start, Ziel, Strecke und Dauer jeder Fahrt werden gesendet. Ein: Die gefahrene Route wird ebenfalls gesendet.</string>
+    <string name="trips_upload_what">Jede Fahrt sendet Start- und Zielposition, Strecke, Dauer und, falls vorhanden, Batteriedaten.</string>
+    <string name="trips_http_warning">Die Sync-Adresse beginnt mit http://. Token und Fahrten werden unverschlüsselt über das Netzwerk übertragen. Besser https:// oder nur ein vertrauenswürdiges lokales Netzwerk verwenden.</string>
+    <string name="ev_custom_capacity">Nettokapazität der Batterie</string>
+    <string name="ev_custom_capacity_unit">kWh</string>
+    <string name="ev_custom_capacity_hint">Nur Ziffern, 1 bis 999</string>
+    <string name="ev_custom_capacity_error">Eine ganze Zahl von 1 bis 999 kWh eingeben</string>
+    <string name="long_press_replace_title">Route ersetzen?</string>
+    <string name="long_press_replace_text">Die Navigation läuft. Stattdessen zum gedrückten Ort fahren?</string>
+    <string name="long_press_replace_confirm">Dorthin fahren</string>
+    <string name="long_press_replace_cancel">Route behalten</string>
+    <string name="vehicle_stale_bond_text">Android hat noch die alte Kopplung mit dem Adapter gespeichert, der Adapter hat sie aber vergessen. Den Adapter in den Android-Bluetooth-Einstellungen entfernen („Gerät entfernen“), dann hier erneut koppeln.</string>
+    <string name="vehicle_open_bluetooth_settings">Bluetooth-Einstellungen öffnen</string>
+</resources>

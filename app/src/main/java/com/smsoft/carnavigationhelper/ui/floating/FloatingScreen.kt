@@ -1,6 +1,7 @@
 package com.smsoft.carnavigationhelper.ui.floating
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DirectionsCar
@@ -28,6 +29,7 @@ fun FloatingScreen(
     val scope = rememberCoroutineScope()
     CarNavigationHelperTheme {
         FloatingActionButton(
+            shape = CircleShape,
             modifier = Modifier
                 .dragServiceFloatingWindow(
                     onDrag = { x, y ->
@@ -45,7 +47,7 @@ fun FloatingScreen(
                 contentDescription = stringResource(R.string.open_home),
                 tint = TurquoiseGreen,
                 modifier = Modifier
-                    .background(Color.DarkGray)
+                    .background(Color.DarkGray, CircleShape)
                     .padding(16.dp)
             )
         }

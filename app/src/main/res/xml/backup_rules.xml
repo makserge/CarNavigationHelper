@@ -1,13 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?><!--
-   Sample backup rules file; uncomment and customize as necessary.
+   Backup rules for Android 11 and older (Android 12+ uses data_extraction_rules.xml).
    See https://developer.android.com/guide/topics/data/autobackup
-   for details.
-   Note: This file is ignored for devices older than API 31
-   See https://developer.android.com/about/versions/12/backup-restore
 -->
 <full-backup-content>
-    <!--
-   <include domain="sharedpref" path="."/>
-   <exclude domain="sharedpref" path="device.xml"/>
--->
+    <!-- Sync token, server key, server switch and the sync's records of the files it added stay on this device
+         (repository/PrivatePreferences.kt). Everything else, user_prefs included, is backed up as before -->
+    <exclude domain="file" path="datastore/private_prefs.preferences_pb" />
+    <!-- Location history: the queue of finished trips, the open trip's journal and the trip upload settings -->
+    <exclude domain="file" path="trips_queue.jsonl" />
+    <exclude domain="file" path="trips_queue.jsonl.tmp" />
+    <exclude domain="file" path="trip_open.json" />
+    <exclude domain="file" path="trip_open.json.tmp" />
+    <exclude domain="sharedpref" path="trips.xml" />
+    <!-- Large downloaded data in getExternalFilesDir(): map packs, routing tiles, place and charger databases -->
+    <exclude domain="external" path="maps/" />
+    <exclude domain="external" path="routing/" />
+    <exclude domain="external" path="places/" />
+    <exclude domain="external" path="chargers/" />
 </full-backup-content>

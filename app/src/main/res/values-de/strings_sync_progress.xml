@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Progress of the music sync and the map downloads: the block in the settings, the card on the map, the notification -->
+    <string name="sync_progress_phase_listing">Dateiliste wird gelesen…</string>
+    <string name="sync_progress_phase_probing">Verbindung wird gemessen…</string>
+    <string name="sync_progress_phase_copying_music">Musik wird kopiert</string>
+    <string name="sync_progress_phase_copying_regions">Kartendaten werden geladen</string>
+    <string name="sync_progress_phase_verifying">Dateien werden geprüft…</string>
+    <string name="sync_progress_phase_finishing">Wird abgeschlossen…</string>
+    <string name="sync_progress_phase_done_music">Musik-Sync fertig</string>
+    <string name="sync_progress_phase_done_regions">Download fertig</string>
+    <string name="sync_progress_phase_stopped_music">Musik-Sync gestoppt</string>
+    <string name="sync_progress_phase_stopped_regions">Download gestoppt</string>
+    <string name="sync_progress_phase_failed_music">Musik-Sync fehlgeschlagen</string>
+    <string name="sync_progress_phase_failed_regions">Download fehlgeschlagen</string>
+    <string name="sync_progress_phase_incomplete_music">Musik-Sync nicht abgeschlossen</string>
+    <string name="sync_progress_phase_incomplete_regions">Download nicht abgeschlossen</string>
+    <string name="sync_progress_automatic">Automatischer Sync</string>
+    <string name="sync_progress_percent">%1$d %%</string>
+    <string name="sync_progress_amount">%1$s von %2$s</string>
+    <string name="sync_progress_amount_only">%1$s kopiert</string>
+    <string name="sync_progress_left">noch %1$s</string>
+    <string name="sync_progress_stalled">Warte auf die Verbindung…</string>
+    <string name="sync_progress_stalled_short">warte auf die Verbindung</string>
+    <string name="sync_progress_eta_calculating">wird berechnet…</string>
+    <string name="sync_progress_eta_under_minute">noch unter einer Minute</string>
+    <string name="sync_progress_eta_minutes">noch etwa %1$d Min.</string>
+    <string name="sync_progress_eta_hours">noch etwa %1$d Std.</string>
+    <string name="sync_progress_eta_hours_minutes">noch etwa %1$d Std. %2$d Min.</string>
+    <!-- Spoken forms of the time left -->
+    <string name="sync_progress_eta_calculating_cd">Restzeit noch nicht bekannt</string>
+    <plurals name="sync_progress_eta_minutes_cd">
+        <item quantity="one">noch etwa %1$d Minute</item>
+        <item quantity="other">noch etwa %1$d Minuten</item>
+    </plurals>
+    <plurals name="sync_progress_eta_hours_cd">
+        <item quantity="one">noch etwa %1$d Stunde</item>
+        <item quantity="other">noch etwa %1$d Stunden</item>
+    </plurals>
+    <string name="sync_progress_eta_hours_minutes_cd">noch etwa %1$s und %2$s</string>
+    <plurals name="sync_progress_hours_cd">
+        <item quantity="one">%1$d Stunde</item>
+        <item quantity="other">%1$d Stunden</item>
+    </plurals>
+    <plurals name="sync_progress_minutes_cd">
+        <item quantity="one">%1$d Minute</item>
+        <item quantity="other">%1$d Minuten</item>
+    </plurals>
+    <string name="sync_progress_percent_cd">%1$d Prozent</string>
+    <!-- The quantity is the total number of files -->
+    <plurals name="sync_progress_files">
+        <item quantity="one">%1$d von %2$d Datei</item>
+        <item quantity="other">%1$d von %2$d Dateien</item>
+    </plurals>
+    <plurals name="sync_progress_files_total">
+        <item quantity="one">%1$d Datei</item>
+        <item quantity="other">%1$d Dateien</item>
+    </plurals>
+    <string name="sync_progress_file_more">%1$s und %2$d weitere</string>
+    <plurals name="sync_progress_streams">
+        <item quantity="one">%1$d Verbindung</item>
+        <item quantity="other">%1$d Verbindungen</item>
+    </plurals>
+    <string name="sync_progress_link">Leitung %1$s</string>
+    <string name="sync_progress_link_limit">durch das Netz begrenzt</string>
+    <string name="sync_progress_link_share">nutzt %1$d %% der Leitung</string>
+    <string name="sync_progress_stop">Stopp</string>
+    <!-- The card on the idle map -->
+    <string name="sync_progress_card_music">Musik-Sync</string>
+    <string name="sync_progress_card_regions">Karten-Download</string>
+    <string name="sync_progress_card_open">Sync-Einstellungen öffnen</string>
+    <!-- Transfer log (debug) -->
+    <string name="sync_log_title">Übertragungsprotokoll (Debug)</string>
+    <string name="sync_log_hint">Zeitangaben der letzten Übertragungen: Verbindungen, gemessene Geschwindigkeit, Dateien.</string>
+    <string name="sync_log_show">Übertragungsprotokoll anzeigen</string>
+    <string name="sync_log_hide">Übertragungsprotokoll ausblenden</string>
+    <string name="sync_log_empty">Das Protokoll ist leer. Es füllt sich bei einem Sync oder einem Karten-Download.</string>
+    <string name="sync_log_refresh">Aktualisieren</string>
+    <string name="sync_log_copy">Kopieren</string>
+    <string name="sync_log_share">Teilen</string>
+    <string name="sync_log_copied">Übertragungsprotokoll kopiert</string>
+    <string name="sync_log_share_title">Übertragungsprotokoll</string>
+    <plurals name="sync_log_lines">
+        <item quantity="one">%1$d Zeile</item>
+        <item quantity="other">Letzte %1$d Zeilen</item>
+    </plurals>
+</resources>

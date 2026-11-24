@@ -9,6 +9,7 @@ import com.smsoft.carnavigationhelper.data.database.CarNavigationHelperDatabase
 import com.smsoft.carnavigationhelper.data.database.repository.PlayerRepository
 import com.smsoft.carnavigationhelper.repository.UserPreferencesRepository
 import com.un4seen.bass.BassPlayer
+import com.un4seen.bass.MediaButtonCallback
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -39,7 +40,10 @@ class PlayerModule {
     fun provideMediaSession(
         @ApplicationContext context: Context,
         player: BassPlayer
-    ): MediaSession = MediaSession.Builder(context, player).build()
+    ): MediaSession = MediaSession.Builder(context, player)
+        // Play/pause keys of headsets must toggle, not turn a quick second press into Next (which blacklists the song)
+        .setCallback(MediaButtonCallback())
+        .build()
 
     @Provides
     @Singleton

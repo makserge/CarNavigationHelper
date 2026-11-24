@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sync_wifi_mismatch">Übersprungen, weil der WLAN-Name nicht zum gewählten Netzwerk passt</string>
+    <string name="sync_folder_changed">Der Musikordner hat sich geändert. Dateien aus dem alten Ordner werden nicht mehr verwaltet.</string>
+    <string name="sync_space_unknown">Freier Speicherplatz auf diesem Speicher nicht lesbar. Es wurde nichts kopiert.</string>
+</resources>

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sync_wifi_mismatch">Skipped because the Wi-Fi name does not match the chosen network</string>
+    <string name="sync_folder_changed">The music folder changed. Files from the old folder are no longer managed.</string>
+    <string name="sync_space_unknown">Cannot read free space on this storage. Nothing was copied.</string>
+</resources>

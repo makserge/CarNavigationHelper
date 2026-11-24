@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="maps_source_title">Quelle: eingebaut / Home Assistant</string>
+    <string name="maps_source_line">Download-Quelle: %1$s</string>
+    <string name="maps_source_ha">Home Assistant</string>
+    <string name="maps_source_builtin">eingebaut</string>
+    <string name="maps_ha_not_configured">Home Assistant: nicht eingerichtet</string>
+    <string name="maps_ha_checking">Home Assistant: wird geprüft</string>
+    <string name="maps_ha_reachable">Home Assistant: erreichbar</string>
+    <string name="maps_ha_unreachable">Home Assistant: nicht erreichbar</string>
+    <string name="maps_ha_unauthorized">Home Assistant: Zugriff abgelehnt (Token prüfen)</string>
+    <string name="maps_ha_last_check">Letzte Prüfung: %1$s</string>
+    <string name="maps_ha_hint_configure">Adresse und Token im Tab Home-Assistant-Sync eintragen. Dieselben Einstellungen gelten für Karten.</string>
+    <string name="maps_ha_open_sync">Home-Assistant-Sync öffnen</string>
+    <string name="maps_ha_check_now">Jetzt prüfen</string>
+    <string name="maps_ha_badge">Auf Home Assistant</string>
+    <string name="maps_ha_update_badge">Update verfügbar</string>
+    <string name="maps_ha_update">Aktualisieren</string>
+    <string name="maps_ha_updates_found">Updates verfügbar: %1$d</string>
+    <string name="maps_ha_need_reachable">Diese Region gibt es nur auf Home Assistant, der gerade nicht erreichbar ist.</string>
+    <string name="maps_dl_progress_eta">%1$s von %2$s, noch %3$s</string>
+    <string name="maps_eta_seconds">%1$d s</string>
+    <string name="maps_eta_minutes">%1$d Min.</string>
+    <string name="maps_eta_hours">%1$d Std. %2$d Min.</string>
+    <string name="maps_ha_requested_badge">In Home Assistant angefordert</string>
+    <string name="maps_ha_remove_badge">Entfernen in Home Assistant angefordert</string>
+    <string name="maps_ha_queued_wifi">Wartet auf WLAN (in Home Assistant angefordert)</string>
+    <string name="maps_ha_queued">In der Warteschlange (in Home Assistant angefordert)</string>
+    <string name="maps_ha_remove_pending">Wird auf Wunsch von Home Assistant entfernt, sobald keine Navigation sie nutzt.</string>
+    <string name="maps_ha_mobile_title">Mobile Daten für vom Besitzer angeforderte Regionen erlauben</string>
+    <string name="maps_ha_mobile_hint">Regionen, die der Besitzer auf der Home-Assistant-Seite installiert. Aus: nur im WLAN.</string>
+    <string name="maps_ha_device_name">Gerätename in Home Assistant</string>
+    <string name="maps_ha_declined_badge">Auf diesem Gerät gelöscht</string>
+    <string name="maps_ha_declined">Diese Region wurde auf dem Gerät gelöscht oder abgebrochen. Home Assistant installiert sie erst nach einer neuen Anforderung wieder.</string>
+    <string name="maps_delete_shared">Die gemeinsamen Routing-Daten mit %1$s bleiben auf dem Gerät, solange diese Region installiert ist.</string>
+    <string name="maps_delete_requested">Diese Region wurde in Home Assistant angefordert. Sie bleibt gelöscht, bis sie dort erneut angefordert wird.</string>
+    <string name="maps_ha_cleartext_warning">Achtung: Das Token wird unverschlüsselt (http://) an einen Host außerhalb des Heimnetzes gesendet.</string>
+    <string name="maps_ha_cleartext_hint">Bitte eine https://-Adresse oder ein VPN für die Verbindung zu Home Assistant verwenden.</string>
+</resources>

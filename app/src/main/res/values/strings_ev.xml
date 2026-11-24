@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Settings -->
+    <string name="ev_settings_title">EV trip planning</string>
+    <string name="ev_enable">Offer EV trips</string>
+    <string name="ev_enable_hint">Show the EV trip button after choosing a place, also when no vehicle data is available.</string>
+    <string name="ev_vehicle">Battery of the car</string>
+    <string name="ev_vehicle_preset">%1$d (%2$d) kWh</string>
+    <string name="ev_vehicle_custom">Custom</string>
+    <string name="ev_operators_entry">Preferred operators</string>
+
+    <!-- Preferred operators screen -->
+    <string name="ops_title">Preferred operators</string>
+    <string name="ops_builtin_note">No charger database is installed. This is a built-in list of common German operators, not taken from your data.</string>
+    <string name="ops_db_note">Operators in the installed charger database, most charge points first.</string>
+    <string name="ops_restrict">Only use operators I can pay at</string>
+    <string name="ops_restrict_hint">Operators without a matching card or tariff are left out of the plan.</string>
+    <string name="ops_cards">My charging cards and apps</string>
+    <string name="ops_card_hint">Card or app name</string>
+    <string name="ops_card_add">Add</string>
+    <string name="ops_card_remove">Remove</string>
+    <string name="ops_default_tariff">Default tariff</string>
+    <string name="ops_default_hint">Used where an operator has no price of its own. Costs are then marked as estimated.</string>
+    <string name="ops_ac">AC price per kWh</string>
+    <string name="ops_dc">DC price per kWh</string>
+    <string name="ops_fee">Session fee</string>
+    <string name="ops_operators">Operators</string>
+    <string name="ops_points">%1$d charge points</string>
+    <string name="ops_mode_prefer">Prefer</string>
+    <string name="ops_mode_neutral">Neutral</string>
+    <string name="ops_mode_avoid">Avoid</string>
+    <string name="ops_mode_exclude">Exclude</string>
+    <string name="ops_tariff_title">Your tariff here (optional)</string>
+    <string name="ops_cards_here">Cards that work here (comma separated)</string>
+
+    <!-- Choosing a place -->
+    <string name="place_go">Go</string>
+    <string name="ev_trip_button">EV trip</string>
+
+    <!-- Plan preview -->
+    <string name="ev_sheet_title">EV trip to %1$s</string>
+    <string name="ev_sheet_title_unnamed">EV trip</string>
+    <string name="ev_planning">Planning the trip ...</string>
+    <string name="ev_mode_fastest">Fastest</string>
+    <string name="ev_mode_cheapest">Cheapest by your tariffs</string>
+    <string name="ev_mode_fewest">Fewest stops</string>
+    <string name="ev_soc_needed">No live battery value. Enter the current charge of the battery.</string>
+    <string name="ev_soc_label">Battery now (percent)</string>
+    <string name="ev_soc_apply">Plan</string>
+    <string name="ev_soc_live">Battery %1$d%% (live)</string>
+    <string name="ev_soc_mock">Battery %1$d%% (simulated data)</string>
+    <string name="ev_soc_manual">Battery %1$d%% (entered by you)</string>
+    <string name="ev_no_stops">No charging stop needed.</string>
+    <string name="ev_stop_title">%1$d. %2$s</string>
+    <string name="ev_stop_detail">%1$d%% to %2$d%%, %3$d min charging, %4$d kW</string>
+    <string name="ev_stop_cost">Cost about %1$s</string>
+    <string name="ev_price_estimated">price estimated</string>
+    <string name="ev_arrival">Arrival at the destination with %1$d%%</string>
+    <string name="ev_totals">Total %1$s: driving %2$s, stops %3$s, cost about %4$s</string>
+    <string name="ev_cost_incomplete">Cost uses default prices for some stops.</string>
+    <string name="ev_failure_title">No plan possible</string>
+    <string name="ev_failure_reach">Farthest point reached: %1$s from the start.</string>
+    <string name="ev_failure_nearby">Chargers near it: %1$s</string>
+    <string name="ev_start">Start</string>
+    <string name="ev_continue">Continue</string>
+    <string name="ev_cancel">Cancel</string>
+
+    <!-- Notices -->
+    <string name="ev_notice_no_location">The position of the car is not known yet.</string>
+    <string name="ev_notice_no_route">No route to this place.</string>
+    <string name="ev_notice_no_tiles">No routing data is installed.</string>
+    <string name="ev_notice_route_failed">The route could not be calculated.</string>
+    <string name="ev_notice_no_charger_data">No charger database is installed (folder chargers). The plan can only tell whether the trip needs charging, not where.</string>
+    <string name="ev_notice_replanned_soc">Battery lower than planned: charging stops recalculated.</string>
+    <string name="ev_notice_replanned_route">Route changed: charging stops recalculated.</string>
+    <string name="ev_notice_replan_failed">Recalculation failed, keeping the old plan.</string>
+
+    <!-- Banner -->
+    <string name="ev_banner_next">Next charging stop: %1$s, %2$s</string>
+    <string name="ev_banner_at_stop">Charging stop %1$s: charge to %2$d%%, about %3$d min</string>
+</resources>

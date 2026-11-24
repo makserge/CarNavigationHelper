@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application>
+        <!-- Debug builds only (this file is in src/debug): feeds a made-up transfer progress into the sync progress UI,
+             so its states can be looked at without a server. Exported so adb can reach it:
+             adb shell am broadcast -n com.smsoft.carnavigationhelper/.debug.SyncProgressDebugReceiver -e scenario copying -->
+        <receiver
+            android:name=".debug.SyncProgressDebugReceiver"
+            android:exported="true" />
+    </application>
+</manifest>

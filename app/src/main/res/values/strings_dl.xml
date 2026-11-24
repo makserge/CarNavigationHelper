@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Background download of region packs (maps) -->
+    <string name="maps_dl_mobile_title">Download maps on mobile data</string>
+    <string name="maps_dl_mobile_hint">Off: maps download only on Wi-Fi or another unmetered network. Downloads go on in the background and resume by themselves.</string>
+    <string name="maps_dl_waiting_wifi">Waiting for Wi-Fi. The download starts by itself.</string>
+    <string name="maps_dl_waiting_network">Waiting for a network connection. The download continues by itself.</string>
+    <string name="maps_dl_interrupted">Interrupted — continues when the car is awake and online</string>
+    <string name="maps_dl_queued_position">Queued (position %1$d)</string>
+    <string name="maps_dl_notif_more">%1$d more queued</string>
+    <string name="maps_battery_title">Keep the box awake while installing</string>
+    <string name="maps_battery_text">The app is still under battery optimisation, so the box may fall asleep during a long region install. Allow it to run in the background to let the install go on.</string>
+    <string name="maps_battery_button">Open settings</string>
+    <string name="maps_battery_later">Not now</string>
+    <string name="maps_dl_progress">%1$s of %2$s</string>
+    <string name="maps_dl_notif_channel">Map downloads</string>
+    <string name="maps_dl_notif_title">Downloading %1$s</string>
+    <string name="maps_dl_notif_cancel">Cancel</string>
+    <string name="maps_dl_notif_done">%1$s downloaded</string>
+    <string name="maps_dl_notif_interrupted">%1$s: interrupted</string>
+    <string name="maps_dl_notif_failed">%1$s: download failed</string>
+</resources>

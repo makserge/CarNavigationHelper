@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="trips_upload_switch">Upload trips to Home Assistant</string>
+    <string name="trips_upload_hint">Set the sync server address and token first.</string>
+    <string name="trips_status">Trips waiting: %1$d. Last upload: %2$s</string>
+    <string name="trips_never">never</string>
+</resources>

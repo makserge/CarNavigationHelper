@@ -6,7 +6,7 @@ import android.net.Uri
 import android.provider.DocumentsContract
 import com.smsoft.carnavigationhelper.data.database.CarNavigationHelperDatabase
 import com.smsoft.carnavigationhelper.data.database.entity.Song
-import kotlinx.coroutines.CancellationException
+import com.smsoft.carnavigationhelper.data.sync.SyncRules
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -16,6 +16,8 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
@@ -27,45 +29,70 @@ class PlayerRepository@Inject constructor(
     val getAll = playerPlaylistDao.getAll()
     val getBlacklisted: Flow<List<Song>> = playerPlaylistDao.getBlacklisted()
 
+    // Every writer of the playlist table takes this lock. A rescan lists the folder first and commits that list at
+    // the end, so a song that a running sync added or removed in between would be overwritten by the stale listing
+    private val playlistWrites = Mutex()
+
     suspend fun setBlacklisted(id: Long, blacklisted: Boolean) =
         playerPlaylistDao.setBlacklisted(id, blacklisted)
 
     suspend fun setLoudness(id: Long, loudness: Double, peak: Double) =
         playerPlaylistDao.setLoudness(id, loudness, peak)
 
-    // Replaces the rows, which resets the blacklist. Loudness is carried over by contentUri in replaceAll.
-    // A stopped scan replaces the playlist with the songs scanned so far, the rest of the folder is left out
+    // Only a complete scan replaces the rows. A stopped or failed scan (CancellationException or any other error
+    // escapes from scanFiles) leaves the playlist as it was: a partial list would drop the rest of the folder, and an
+    // empty one would stop the music. Files that are still there keep id, blacklist flag and loudness (replaceAll)
     suspend fun updatePlaylist(
         context: Context,
         path: Uri,
         callback: (Triple<Int, Long, Long>) -> Unit
     ) {
-        val songs = mutableListOf<Song>()
-        try {
-            scanFiles(context, path, songs, callback)
-        } catch (e: CancellationException) {
-            withContext(NonCancellable) {
+        // The lock covers the listing too, otherwise the commit would still be based on a stale folder listing
+        playlistWrites.withLock {
+            val songs = scanFiles(context, path, callback)
+            if (songs.isNotEmpty()) {
                 playerPlaylistDao.replaceAll(songs)
             }
-            throw e
-        }
-        if (songs.isNotEmpty()) {
-            playerPlaylistDao.replaceAll(songs)
         }
     }
 
     // One file that a sync just copied: read it and add it to the playlist, so the totals follow during the sync
     suspend fun addSong(context: Context, uri: Uri, fileName: String, fileSize: Long) {
         val song = withContext(Dispatchers.IO) { readSong(context, ScanFile(uri, fileName, fileSize), null) }
-        withContext(NonCancellable) {
-            playerPlaylistDao.deleteByUri(uri.toString())
-            playerPlaylistDao.insertAll(listOf(song))
+        playlistWrites.withLock {
+            withContext(NonCancellable) {
+                playerPlaylistDao.deleteByUri(uri.toString())
+                playerPlaylistDao.insertAll(listOf(song))
+            }
         }
     }
 
+    // Several files that a sync just copied: their tags are read first (outside the lock, one failing file does not stop
+    // the others), then all rows are replaced in one go. Throws after inserting what could be read if any file failed, so
+    // the caller knows the playlist needs a rescan
+    suspend fun addSongs(context: Context, files: List<Triple<Uri, String, Long>>) {
+        val songs = withContext(Dispatchers.IO) {
+            files.map { (uri, name, size) -> runCatching { readSong(context, ScanFile(uri, name, size), null) }.getOrNull() }
+        }
+        val readable = songs.filterNotNull()
+        playlistWrites.withLock {
+            withContext(NonCancellable) {
+                readable.forEach { playerPlaylistDao.deleteByUri(it.contentUri) }
+                if (readable.isNotEmpty()) playerPlaylistDao.insertAll(readable)
+            }
+        }
+        if (readable.size != files.size) throw java.io.IOException("Tags of ${files.size - readable.size} files could not be read")
+    }
+
+    // Uris of every song in the table, blacklisted ones included. The sync uses it to find synced files that never
+    // reached the playlist
+    suspend fun songUris(): Set<String> = playerPlaylistDao.getUris().toHashSet()
+
     // One file that a sync just removed
     suspend fun removeSong(uri: Uri) {
-        withContext(NonCancellable) { playerPlaylistDao.deleteByUri(uri.toString()) }
+        playlistWrites.withLock {
+            withContext(NonCancellable) { playerPlaylistDao.deleteByUri(uri.toString()) }
+        }
     }
 
     // An audio file of the folder, name and size come from the folder listing
@@ -94,7 +121,10 @@ class PlayerRepository@Inject constructor(
                 val mimeType = cursor.getString(mimeIndex)
                 if (mimeType == DocumentsContract.Document.MIME_TYPE_DIR) {
                     files.addAll(listAudioFiles(context, path, docId))
-                } else if (mimeType?.startsWith("audio/") == true) {
+                } else if (mimeType?.startsWith("audio/") == true &&
+                    // An unfinished sync copy is not a song; older versions left them as "x.mp3.sync.part.mp3"
+                    !SyncRules.isSyncTemp(cursor.getString(nameIndex) ?: docId)
+                ) {
                     files.add(
                         ScanFile(
                             uri = DocumentsContract.buildDocumentUriUsingTree(path, docId),
@@ -108,13 +138,13 @@ class PlayerRepository@Inject constructor(
         return files
     }
 
-    // Songs are added to the given list chunk by chunk, so a stopped scan keeps the ones it has read
+    // The callback reports the running totals chunk by chunk
     private suspend fun scanFiles(
         context: Context,
         path: Uri,
-        songs: MutableList<Song>,
         callback: (Triple<Int, Long, Long>) -> Unit,
-    ) {
+    ): List<Song> {
+        val songs = mutableListOf<Song>()
         val files = withContext(Dispatchers.IO) {
             listAudioFiles(context, path, DocumentsContract.getTreeDocumentId(path))
         }
@@ -139,6 +169,7 @@ class PlayerRepository@Inject constructor(
             }
             callback(Triple(totalAmount, totalDuration, totalSize))
         }
+        return songs
     }
 
     private fun readSong(context: Context, file: ScanFile, previous: Song?): Song {

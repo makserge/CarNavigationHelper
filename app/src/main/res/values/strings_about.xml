@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="about_section_display">Display</string>
+    <string name="about_display_hint">The values of the screen this app runs on (for layout questions).</string>
+    <string name="about_intro">This app uses the following data and software.</string>
+    <string name="about_section_map_data">Map and routing data</string>
+    <string name="about_section_online">Online services</string>
+    <string name="about_section_components">Components</string>
+    <string name="about_section_libraries">Libraries</string>
+    <string name="about_license">License: %1$s</string>
+    <string name="about_license_proprietary">License: proprietary, not open source</string>
+    <string name="about_license_unverified">License: to be verified</string>
+    <string name="about_attribution">Attribution: %1$s</string>
+    <string name="about_data_date">State of the data: %1$s</string>
+
+    <string name="about_used_osm">Map data, routing data and address data.</string>
+    <string name="about_used_openmaptiles">Schema of the map tiles.</string>
+    <string name="about_used_bnetza">Charger data (Ladesäulenregister) for EV trip planning.</string>
+    <string name="about_used_autobahn">Road events (roadworks, warnings, closures) on the map and in the banner.</string>
+    <string name="about_used_photon">Optional online address search, off by default. The data comes from OpenStreetMap.</string>
+    <string name="about_used_maplibre">Map display.</string>
+    <string name="about_used_valhalla">Route calculation.</string>
+    <string name="about_used_planetiler">Build tool that makes the map tiles (not part of the app).</string>
+    <string name="about_used_noto">Font of the map labels.</string>
+    <string name="about_used_leaflet">Only in the Home Assistant add-on (Trips page), related project, not in the app.</string>
+    <string name="about_used_androidx">User interface, storage, background work and navigation.</string>
+    <string name="about_used_kotlin">Programming language runtime and background tasks.</string>
+    <string name="about_used_kotlinx_serialization">Reading and writing data files.</string>
+    <string name="about_used_hilt">Dependency injection.</string>
+    <string name="about_used_media3">Audio player and media session.</string>
+    <string name="about_used_moshi">Reading data from the internet.</string>
+    <string name="about_used_play_location">Position of the car.</string>
+    <string name="about_used_bass">Audio playback of music files.</string>
+</resources>

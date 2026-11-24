@@ -163,6 +163,18 @@ open class CoreFloatingWindow(
             return
         }
 
+        // hide() is still fading out: the view is attached, so addView would throw "already added".
+        // Cancel the fade and keep the same view. _isShowing is set first, so the fade's end action
+        // (it runs on cancel too) does not remove the view.
+        if (decorView.parent != null) {
+            Log.d(tag, "Show during fade-out, keeping the window.")
+            _isShowing.update { true }
+            decorView.animate().cancel()
+            decorView.alpha = VISIBLE_ALPHA
+            lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_START)
+            return
+        }
+
         Log.d(tag, "Showing window.")
 
         try {
@@ -263,6 +275,8 @@ open class CoreFloatingWindow(
                     .alpha(INVISIBLE_ALPHA)
                     .setDuration(ANIMATION_DURATION)
                     .withEndAction {
+                        // show() came back during the fade, the window must stay
+                        if (!shouldRemoveAfterFadeOut(_isShowing.value)) return@withEndAction
                         // Remove view after animation
                         try {
                             windowManager.removeViewImmediate(decorView)
@@ -404,6 +418,9 @@ open class CoreFloatingWindow(
     }
 
     companion object {
+        /** Removal after the fade-out is only due while the window is still meant to be hidden. */
+        internal fun shouldRemoveAfterFadeOut(isShowing: Boolean): Boolean = !isShowing
+
         /**
          * Duration in milliseconds for fade in/out animations when showing/hiding the window.
          */

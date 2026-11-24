@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- The audio diagnostics log: a copy is made here for "Share" (Settings > Voice and audio) -->
+    <cache-path name="diag_share" path="diag-share/" />
+</paths>

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="evsync_switch">Sync EV settings with Home Assistant</string>
+    <string name="evsync_hint">Set the sync server address and token first.</string>
+    <string name="evsync_status">EV settings last synced: %1$s</string>
+    <string name="evsync_never">never</string>
+    <string name="evsync_err_unauthorized">EV settings sync: the add-on refused the token.</string>
+    <string name="evsync_err_network">EV settings sync: the add-on is not reachable, trying again later.</string>
+    <string name="evsync_err_server">EV settings sync: the add-on answered with an error, trying again later.</string>
+    <string name="evsync_err_malformed">EV settings sync: the add-on sent an unreadable answer.</string>
+    <string name="evsync_err_not_supported">EV settings sync: this add-on version does not support it. Update the add-on to 0.3.2 or later.</string>
+    <string name="evsync_err_rejected">EV settings sync: the add-on refused the settings.</string>
+    <string name="evsync_err_retry">EV settings sync: settings changed meanwhile, trying again later.</string>
+</resources>

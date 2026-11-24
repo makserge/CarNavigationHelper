@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_tab_navigation">Navigation</string>
+    <string name="settings_tab_voice">Ansagen &amp; Audio</string>
+    <string name="settings_tab_map">Karte</string>
+    <string name="settings_tab_road_events">Verkehrsmeldungen</string>
+    <string name="settings_tab_offline">Offline-Daten</string>
+    <string name="settings_tab_ev">Elektroauto</string>
+    <string name="settings_tab_vehicle">Fahrzeugadapter</string>
+    <string name="settings_tab_sync">Home-Assistant-Sync</string>
+    <string name="settings_tab_music">Musik</string>
+    <string name="settings_tab_about">Info</string>
+    <string name="settings_home_work_title">Zuhause und Arbeit</string>
+    <string name="settings_display_title">Anzeige</string>
+    <string name="settings_map_display_title">Kartenanzeige</string>
+    <string name="settings_sync_trips_title">Fahrten</string>
+    <string name="settings_sync_ev_title">E-Auto-Einstellungen</string>
+    <string name="search_history_count">Gespeichert: %1$d</string>
+    <string name="settings_interface_size">Größe der Oberfläche</string>
+    <string name="settings_interface_size_description">Größe der Karten, Tasten und Texte über der Karte und der Kartenbeschriftung. Standard für den Bildschirm im Auto: 100.</string>
+    <string name="settings_interface_size_value">%1$d %%</string>
+    <string name="settings_colours_title">Farben von Karte und Oberfläche</string>
+    <string name="settings_colours_description">Automatisch wechselt nach Sonnenuntergang zu den Nachtfarben und nach Sonnenaufgang zurück, berechnet für die aktuelle Position.</string>
+    <string name="settings_colours_auto">Automatisch</string>
+    <string name="settings_colours_day">Tag</string>
+    <string name="settings_colours_night">Nacht</string>
+</resources>

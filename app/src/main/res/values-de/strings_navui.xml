@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="navui_rerouting">Neue Route wird berechnet...</string>
+    <string name="navui_recenter">Karte zentrieren</string>
+    <string name="navui_then_cd">Danach %1$s in %2$s</string>
+    <string name="navui_card_cd">%1$s in %2$s, %3$s</string>
+    <string name="navui_bar_cd">Ankunft %1$s, noch %2$s, noch %3$s. Tippen, um den Hauptwert zu wechseln.</string>
+    <string name="navui_speed_cd">Geschwindigkeit %1$d Kilometer pro Stunde</string>
+    <string name="navui_speed_unit">km/h</string>
+    <string name="navui_arrow_straight">Geradeaus weiter</string>
+    <string name="navui_arrow_slight_left">Leicht links</string>
+    <string name="navui_arrow_left">Links abbiegen</string>
+    <string name="navui_arrow_sharp_left">Scharf links</string>
+    <string name="navui_arrow_slight_right">Leicht rechts</string>
+    <string name="navui_arrow_right">Rechts abbiegen</string>
+    <string name="navui_arrow_sharp_right">Scharf rechts</string>
+    <string name="navui_arrow_uturn_left">Wenden nach links</string>
+    <string name="navui_arrow_uturn_right">Wenden nach rechts</string>
+    <string name="navui_arrow_roundabout">Kreisverkehr</string>
+    <string name="navui_arrow_roundabout_exit">Kreisverkehr, %1$d. Ausfahrt</string>
+    <string name="navui_arrow_merge">Einfädeln</string>
+    <string name="navui_arrow_exit_left">Ausfahrt links nehmen</string>
+    <string name="navui_arrow_exit_right">Ausfahrt rechts nehmen</string>
+    <string name="navui_arrow_destination">Ziel</string>
+    <string name="navui_arrow_start">Start</string>
+    <string name="navui_zoom_in">Vergrößern</string>
+    <string name="navui_zoom_out">Verkleinern</string>
+    <string name="navui_mute">Ansagen stumm schalten</string>
+    <string name="navui_unmute">Ansagen sind stumm. Tippen zum Einschalten</string>
+    <string name="navui_events">Verkehrsmeldungen voraus</string>
+    <string name="navui_events_none">Keine Verkehrsmeldungen voraus.</string>
+    <string name="navui_events_count">Verkehrsmeldungen voraus: %1$d</string>
+    <string name="navui_close">Schließen</string>
+    <string name="navui_then">Dann</string>
+    <string name="navui_eta_cd">Ankunft %1$s, noch %2$s, noch %3$s. Tippen, um das Navigationsmenü zu öffnen.</string>
+    <string name="navui_menu_mute">Ton aus</string>
+    <string name="navui_menu_unmute">Ton an</string>
+    <string name="navui_menu_events">Meldungen</string>
+    <string name="navui_menu_overview">Übersicht</string>
+    <string name="navui_overview_cd">Ganze Route anzeigen</string>
+    <string name="navui_menu_recenter">Zentrieren</string>
+    <string name="navui_menu_minimise">Minimieren</string>
+</resources>

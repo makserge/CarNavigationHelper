@@ -11,13 +11,15 @@ import java.util.concurrent.TimeUnit
 
 // Automatic sync: runs when the device is on an unmetered network (Wi-Fi) and the add-on answers.
 // - At most once an hour. If Wi-Fi comes up after that hour, the sync starts right away.
-// - If the add-on is not reachable (SyncWorker retries), the next try is after 15 minutes, so a late
-//   add-on start is picked up while still on Wi-Fi.
+// - If the add-on is not reachable or reports a server error (SyncWorker retries), the next tries come 15, 30 and
+//   45 minutes apart (linear backoff), so a late add-on start is picked up while still on Wi-Fi. After QUICK_RETRIES
+//   the worker gives up until the next hourly run, which resets the backoff.
 // WorkManager keeps the schedule across restarts. Called on every app start so the constraint stays current.
 object SyncScheduler {
     private const val WORK_NAME = "auto_sync"
     private const val INTERVAL_MINUTES = 60L
     private const val RETRY_MINUTES = 15L
+    const val QUICK_RETRIES = 3
 
     fun setAutomatic(context: Context, enabled: Boolean) {
         val workManager = WorkManager.getInstance(context)

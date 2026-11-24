@@ -1,0 +1,9 @@
+<resources>
+    <!-- BassPlayer puts one of these into its player error when no song can be opened. The player screen and the
+         car display (through the media session) show the text as it is -->
+    <string name="player_error_no_access">No access to the music folder. Pick the folder again in Player settings</string>
+    <string name="player_error_not_found">The music files were not found. Check the storage or pick the folder again in Player settings</string>
+    <string name="player_error_cannot_play">The songs cannot be played</string>
+    <!-- Shown when Android refuses the audio focus, so the music stays paused -->
+    <string name="player_error_focus_refused">Another app is using the audio. Tap Play to try again</string>
+</resources>

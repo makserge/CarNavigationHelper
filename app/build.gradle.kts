@@ -63,6 +63,10 @@ dependencies {
     implementation(libs.androidx.media3.ui.compose.material3)
     implementation(libs.androidx.media3.session)
     implementation(libs.androidx.work.runtime.ktx)
+    implementation(libs.maplibre.android)
+    implementation(libs.valhalla.mobile)
+    implementation(libs.valhalla.models.config)
+    implementation(libs.moshi)
 
     implementation(project(":library"))
     implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*.jar"))))

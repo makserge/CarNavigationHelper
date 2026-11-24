@@ -1,0 +1,6 @@
+<resources>
+    <!-- The spectrum of the music player -->
+    <string name="viz_cd">Spektrum: die Musik als bewegte Balken</string>
+    <string name="viz_open_full">Spektrum im Vollbild zeigen</string>
+    <string name="viz_close_full">Vollbild-Spektrum schließen</string>
+</resources>

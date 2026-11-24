@@ -5,14 +5,54 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <!-- Automatic content sync runs as a dataSync foreground service (WorkManager setForeground) -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <!-- Own navigation keeps running with the screen off or another app in front (NavigationService, type location | connectedDevice for the vehicle link) -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <!-- Keeps the CPU awake for the location updates while NavigationService runs (released with it) -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Region installs: the Regions screen offers to exempt the app from battery optimisation so the box stays awake longer -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- The voice gain (LoudnessEnhancer on the speech session): some devices ask for it for any audio effect -->
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <!-- Android 10+ hides the Wi-Fi name from the background automatic sync without it; asked for only when a
+         specific Wi-Fi is chosen for automatic sync (Player settings) -->
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <!-- WifiManager.startScan, so "Choose network" lists the networks in range now and not an old scan -->
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Android 17+ blocks the local network (the add-on at 192.168.x.x, cyp in the car) for an app that targets API 37
+         until the user allows it (Nearby devices); asked for in Player settings. Earlier Android has no such permission -->
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
 
+    <!-- Vehicle adapter over Bluetooth LE (vehicle package). API 31+: scan (never used to find the location) and
+         connect, asked at run time on the vehicle screens. API 30 and older: the legacy install-time permissions; the
+         scan there needs location, which is declared above (ACCESS_FINE_LOCATION) -->
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
+    <uses-permission
+        android:name="android.permission.BLUETOOTH_SCAN"
+        android:usesPermissionFlags="neverForLocation"
+        tools:targetApi="s" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
+
+    <queries>
+        <!-- The text to speech engine, for the voice prompts and the check for an installed voice -->
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+    </queries>
+
+    <!-- Backups and device transfer leave out the private prefs file with the sync token, server key and server
+         switch (res/xml/backup_rules.xml, data_extraction_rules.xml) -->
     <application
         android:allowBackup="true"
         android:name=".CarNavigationHelperApplication"
@@ -40,6 +80,10 @@
             android:foregroundServiceType="specialUse"
         />
         <service
+            android:name=".service.NavigationService"
+            android:foregroundServiceType="location|connectedDevice"
+            android:exported="false" />
+        <service
             android:name=".service.ContentServerService"
             android:foregroundServiceType="specialUse"
             android:exported="false">
@@ -47,6 +91,16 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Serves synced music to another system on the local network" />
         </service>
+        <!-- "Sync now": keeps the copy running when the user leaves the app -->
+        <service
+            android:name=".service.ContentSyncService"
+            android:foregroundServiceType="dataSync"
+            android:exported="false" />
+        <!-- WorkManager's own service, given the type the sync worker's setForeground asks for -->
+        <service
+            android:name="androidx.work.impl.foreground.SystemForegroundService"
+            android:foregroundServiceType="dataSync"
+            tools:node="merge" />
         <service
             android:name=".service.AudioPlaybackService"
             android:foregroundServiceType="mediaPlayback"
@@ -55,6 +109,16 @@
                 <action android:name="androidx.media3.session.MediaSessionService" />
             </intent-filter>
         </service>
+        <!-- Share of the audio diagnostics log (Settings > Voice and audio) -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.diagfiles"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
     </application>
 
 </manifest>

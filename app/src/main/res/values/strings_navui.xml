@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="navui_rerouting">Rerouting...</string>
+    <string name="navui_recenter">Recenter map</string>
+    <string name="navui_then_cd">Then %1$s in %2$s</string>
+    <string name="navui_card_cd">%1$s in %2$s, %3$s</string>
+    <string name="navui_bar_cd">Arrival %1$s, %2$s left, %3$s remaining. Tap to switch the main value.</string>
+    <string name="navui_speed_cd">Speed %1$d kilometers per hour</string>
+    <string name="navui_speed_unit">km/h</string>
+    <string name="navui_arrow_straight">Continue straight</string>
+    <string name="navui_arrow_slight_left">Slight left</string>
+    <string name="navui_arrow_left">Turn left</string>
+    <string name="navui_arrow_sharp_left">Sharp left</string>
+    <string name="navui_arrow_slight_right">Slight right</string>
+    <string name="navui_arrow_right">Turn right</string>
+    <string name="navui_arrow_sharp_right">Sharp right</string>
+    <string name="navui_arrow_uturn_left">U-turn left</string>
+    <string name="navui_arrow_uturn_right">U-turn right</string>
+    <string name="navui_arrow_roundabout">Roundabout</string>
+    <string name="navui_arrow_roundabout_exit">Roundabout, exit %1$d</string>
+    <string name="navui_arrow_merge">Merge</string>
+    <string name="navui_arrow_exit_left">Take the exit on the left</string>
+    <string name="navui_arrow_exit_right">Take the exit on the right</string>
+    <string name="navui_arrow_destination">Destination</string>
+    <string name="navui_arrow_start">Start</string>
+    <string name="navui_zoom_in">Zoom in</string>
+    <string name="navui_zoom_out">Zoom out</string>
+    <string name="navui_mute">Mute voice</string>
+    <string name="navui_unmute">Voice is muted. Tap to switch it on</string>
+    <string name="navui_events">Road events ahead</string>
+    <string name="navui_events_none">No road events ahead.</string>
+    <string name="navui_events_count">Road events ahead: %1$d</string>
+    <string name="navui_close">Close</string>
+    <string name="navui_then">Then</string>
+    <string name="navui_eta_cd">Arrival %1$s, %2$s left, %3$s remaining. Tap to open the navigation menu.</string>
+    <string name="navui_menu_mute">Mute</string>
+    <string name="navui_menu_unmute">Unmute</string>
+    <string name="navui_menu_events">Road events</string>
+    <string name="navui_menu_overview">Overview</string>
+    <string name="navui_overview_cd">Show the whole route</string>
+    <string name="navui_menu_recenter">Recenter</string>
+    <string name="navui_menu_minimise">Minimise</string>
+</resources>

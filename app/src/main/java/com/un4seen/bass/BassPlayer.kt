@@ -1,5 +1,8 @@
 package com.un4seen.bass
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
@@ -7,16 +10,25 @@ import android.os.Handler
 import android.os.Looper
 import android.os.Process
 import android.util.Log
+import android.view.KeyEvent
+import androidx.core.content.ContextCompat
+import androidx.core.content.IntentCompat
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.SimpleBasePlayer
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
+import androidx.media3.session.MediaSession
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import com.smsoft.carnavigationhelper.R
 import com.smsoft.carnavigationhelper.data.TrackInfo
 import com.smsoft.carnavigationhelper.data.database.repository.PlayerRepository
+import com.smsoft.carnavigationhelper.nav.MusicDuck
+import com.smsoft.carnavigationhelper.nav.OwnAnnouncement
+import com.smsoft.carnavigationhelper.nav.OwnMusic
 import com.smsoft.carnavigationhelper.repository.UserPreferencesRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -55,16 +67,39 @@ class BassPlayer(
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
     private var bassHandle: Int = 0
+        set(value) {
+            field = value
+            // The visualiser of the player screen reads the samples of this stream (MusicSpectrumSource)
+            MusicSpectrumSource.handle = value
+        }
     private var isPrepared = false
     private var currentMediaItem: MediaItem? = null
     private val playlistItems = mutableListOf<MediaItem>()
     private var currentIndex = 0
 
+    // Shuffle mode: the play order lives in shuffleOrder (by media id), playlistItems stays in its natural order, so
+    // the playlist the controllers see does not change when shuffle is switched
+    private val shuffleOrder = ShuffleOrder()
+    private val shuffleEnabled: Boolean get() = shuffleOrder.enabled
+
     private var userVolume = 0.8f
+    // The music is lowered by this app's own announcement (not tied to the audio focus) and/or by another app's duck
+    // (focus listener). A stream created meanwhile must start ducked too, and one ending must not undo the other
+    private var ownAnnouncementDuck = false
+    private var focusDuck = false
+    private val ducked: Boolean get() = MusicDuck.isDucked(ownAnnouncementDuck, focusDuck)
 
     // Playback starts on the next AUDIOFOCUS_GAIN: the focus was delayed (e.g. during a call)
     // or lost for a while. A pause by the user clears it, so that music is not resumed by itself
     private var resumeOnFocusGain = false
+
+    // Why nothing plays: no song of the queue could be opened. The next successful load clears it. The same object is
+    // published until then, because SimpleBasePlayer compares errors by reference and would announce a new one on
+    // every state update. Its message is for the user: the player screen and the car display (through the media
+    // session) show it as it is
+    private var playerError: PlaybackException? = null
+    // The pending callback that clears the focus error, so a release can cancel it
+    private var clearFocusError: Runnable? = null
 
     // Format of the loaded song for the player screen, null when nothing is loaded
     private val trackInfoInt = MutableStateFlow<TrackInfo?>(null)
@@ -91,30 +126,58 @@ class BassPlayer(
         }, "Loudness")
     }
 
+    // "Music level during announcements": how much the music is lowered while a prompt is spoken (percent)
+    private var duckPercent = MusicDuck.DEFAULT_PERCENT
+
+    // Equaliser, preamp, balance and limiter on every stream
+    private val soundChain = BassSoundChain()
+
     private val focusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
-        when (focusChange) {
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
-                BASS.BASS_ChannelSlideAttribute(bassHandle, BASS.BASS_ATTRIB_VOL, userVolume * 0.2f, 500)
+        val sinceOwnPrompt = OwnAnnouncement.msSinceEdge(android.os.SystemClock.elapsedRealtime())
+        val ownActive = OwnAnnouncement.active.value
+        val ducksOnly = PlaybackRules.focusLossDucksOnly(focusChange, ownActive, sinceOwnPrompt)
+        // Every focus change of the music, with how close it came to an own prompt: adb logcat -s AnnounceAudio
+        Log.i(
+            "AnnounceAudio",
+            "music focus change=$focusChange ownPrompt=$ownActive sinceOwnPrompt=" +
+                (if (sinceOwnPrompt == Long.MAX_VALUE) "never" else "${sinceOwnPrompt}ms") +
+                (if (ducksOnly && focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) " -> duck only (own prompt)" else ""),
+        )
+        when {
+            // A navigation prompt (this app's own or another app's) only lowers the music, to the level of the
+            // setting, with a short ramp. A transient loss while this app speaks, or shortly after an own prompt,
+            // is treated the same: an own prompt never pauses the music
+            ducksOnly -> {
+                focusDuck = true
+                BASS.BASS_ChannelSlideAttribute(
+                    bassHandle, BASS.BASS_ATTRIB_VOL, PlaybackRules.targetVolume(userVolume, true, duckPercent), MusicDuck.DOWN_MS,
+                )
             }
-            AudioManager.AUDIOFOCUS_GAIN -> {
-                BASS.BASS_ChannelSetAttribute(bassHandle, BASS.BASS_ATTRIB_VOL, userVolume)
+            focusChange == AudioManager.AUDIOFOCUS_GAIN -> {
+                // Back up to the full level with a short ramp, unless an own announcement still lowers the music
+                focusDuck = false
+                BASS.BASS_ChannelSlideAttribute(
+                    bassHandle, BASS.BASS_ATTRIB_VOL, PlaybackRules.targetVolume(userVolume, ducked, duckPercent), MusicDuck.UP_MS,
+                )
                 if (resumeOnFocusGain) {
                     resumeOnFocusGain = false
-                    BASS.BASS_ChannelPlay(bassHandle, false)
+                    // The focus has just come back
+                    startPlayback(requestFocus = false)
                 }
             }
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+            focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
                 // Pause but keep the focus, so playback resumes when the call or the assistant is over
                 if (BASS.BASS_ChannelIsActive(bassHandle) == BASS.BASS_ACTIVE_PLAYING) {
                     resumeOnFocusGain = true
                     BASS.BASS_ChannelPause(bassHandle)
                 }
             }
-            AudioManager.AUDIOFOCUS_LOSS -> {
+            focusChange == AudioManager.AUDIOFOCUS_LOSS -> {
+                focusDuck = false
                 handleSetPlayWhenReady(false)
             }
         }
-        handler.post { invalidateState() }
+        handler.post { publishState() }
     }
 
     // One request for both request and abandon: AudioManager matches them by the listener
@@ -126,13 +189,56 @@ class BassPlayer(
                 .build()
         )
         .setAcceptsDelayedFocusGain(true)
+        // No automatic ducking by the system (it lowers to 20 %): the duck comes to the listener, which lowers the
+        // music only as far as the setting says
+        .setWillPauseWhenDucked(true)
         .setOnAudioFocusChangeListener(focusChangeListener)
         .build()
 
-    init {
-        if (!BASS.BASS_Init(-1, 44100, 0)) {
-            Log.e("BassPlayer", "BASS Init Error: ${BASS.BASS_ErrorGetCode()}")
+    // The audio output (car Bluetooth, headphones) is about to go away and Android would move the sound to the phone
+    // speaker. Unlike ExoPlayer, SimpleBasePlayer does not handle this itself
+    private val noisyReceiver = object : BroadcastReceiver() {
+        override fun onReceive(receiverContext: Context?, intent: Intent?) {
+            if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
+                // The same path as the pause button, so the Media3 state, the notification and the focus follow
+                this@BassPlayer.pause()
+            }
         }
+    }
+
+    // Registered exactly while the music plays or waits for the audio focus (see updateNoisyReceiver)
+    private val noisyRegistration = RegistrationGuard(
+        register = {
+            // The broadcast arrives on the player's looper, like every other call into the player. It is a protected
+            // system broadcast, which a not-exported receiver still gets: from API 33 the platform flag lets the system
+            // through, below that the compat registers the receiver with the app's own signature permission, which the
+            // system is exempt from
+            ContextCompat.registerReceiver(
+                context,
+                noisyReceiver,
+                IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
+                null,
+                handler,
+                ContextCompat.RECEIVER_NOT_EXPORTED
+            )
+        },
+        unregister = { context.unregisterReceiver(noisyReceiver) },
+    )
+
+    // The output is shared with the voice prompts, which are mixed into it (BassOutput)
+    private val outputAcquired = BassOutput.acquire()
+
+    init {
+        // The saved shuffle mode is applied to the first queue; a change from any controller comes back here as a no-op
+        scope.launch {
+            userPreferencesRepository.musicShuffleFlow.distinctUntilChanged().collect { enabled ->
+                if (enabled != shuffleEnabled) {
+                    applyShuffle(enabled)
+                    publishState()
+                }
+            }
+        }
+        OwnMusic.levels(userVolume, PlaybackRules.targetVolume(userVolume, true, duckPercent))
         // Switching the normalisation applies to the playing song right away
         scope.launch {
             userPreferencesRepository.volumeNormalizationFlow.distinctUntilChanged().collect { enabled ->
@@ -146,6 +252,27 @@ class BassPlayer(
             userPreferencesRepository.playerGainFlow.distinctUntilChanged().collect { gainDb ->
                 userGainDb = gainDb
                 applyGain(slide = false)
+            }
+        }
+        // Equaliser, preamp and balance apply to the playing song at once (the chain glides, no clicks)
+        scope.launch {
+            userPreferencesRepository.musicSoundFlow.distinctUntilChanged().collect { soundChain.update(it) }
+        }
+        // The app's own announcements lower the music here, whether or not an audio focus is involved
+        scope.launch {
+            OwnAnnouncement.active.collect { active ->
+                ownAnnouncementDuck = active
+                BASS.BASS_ChannelSlideAttribute(
+                    bassHandle, BASS.BASS_ATTRIB_VOL, PlaybackRules.targetVolume(userVolume, ducked, duckPercent),
+                    if (active) MusicDuck.DOWN_MS else MusicDuck.UP_MS,
+                )
+            }
+        }
+        scope.launch {
+            userPreferencesRepository.musicDuckPercentFlow.distinctUntilChanged().collect { percent ->
+                duckPercent = percent
+                OwnMusic.levels(userVolume, PlaybackRules.targetVolume(userVolume, true, duckPercent))
+                if (ducked) applyVolume()
             }
         }
     }
@@ -183,15 +310,19 @@ class BassPlayer(
                     COMMAND_SEEK_TO_PREVIOUS,
                     COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
                     COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
+                    // A tap on a playlist row starts that song (handleSeek loads and starts the index)
+                    COMMAND_SEEK_TO_MEDIA_ITEM,
+                    COMMAND_SET_SHUFFLE_MODE,
             ).build())
-            .setPlaybackState(if (isPrepared) STATE_READY else STATE_IDLE)
+            .setShuffleModeEnabled(shuffleEnabled)
+            // A refused audio focus keeps the stream loaded, but its error needs STATE_IDLE to be shown
+            .setPlaybackState(if (isPrepared && playerError == null) STATE_READY else STATE_IDLE)
+            // SimpleBasePlayer accepts an error only in STATE_IDLE
+            .setPlayerError(if (isPrepared && playerError == null) null else playerError)
             .setCurrentMediaItemIndex(if (playlistItems.isEmpty()) C.INDEX_UNSET else currentIndex)
             // A start that waits for the audio focus still counts as playing (like ExoPlayer does), so that
             // MediaSessionService stays in the foreground until the focus comes back
-            .setPlayWhenReady(
-                BASS.BASS_ChannelIsActive(bassHandle) == BASS.BASS_ACTIVE_PLAYING || resumeOnFocusGain,
-                PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST
-            )
+            .setPlayWhenReady(isPlayingOrWaiting(), PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
             .setPlaybackSuppressionReason(
                 if (resumeOnFocusGain) PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS else PLAYBACK_SUPPRESSION_REASON_NONE
             )
@@ -201,7 +332,22 @@ class BassPlayer(
         return stateBuilder.build()
     }
 
+    // Items that came through the session carry their uri in requestMetadata only. Reading just localConfiguration gave
+    // null for them, so the same file under a new id was taken for another song and lost its position (the
+    // ViewModel reads both places, too)
+    private fun uriOf(item: MediaItem): String? =
+        (item.localConfiguration?.uri ?: item.requestMetadata.mediaUri)?.toString()
+
     override fun handleSetMediaItems(mediaItems: MutableList<MediaItem>, startIndex: Int, startPos: Long): ListenableFuture<*> {
+        // What plays now, read before the old stream goes away. A replaced queue keeps the playing state, and the song
+        // that is still in it keeps its position (PlaybackRules.planReplace)
+        val oldId = currentMediaItem?.mediaId
+        val oldUri = currentMediaItem?.let(::uriOf)
+        val wasPlaying = isBassPlaying()
+        val oldPositionMs = if (bassHandle != 0) {
+            (BASS.BASS_ChannelBytes2Seconds(bassHandle, BASS.BASS_ChannelGetPosition(bassHandle, 0)) * 1000).toLong()
+        } else 0L
+
         playlistItems.clear()
         playlistItems.addAll(mediaItems)
         // C.INDEX_UNSET resets the position, the old index may not exist in the new (shorter) playlist
@@ -209,14 +355,24 @@ class BassPlayer(
 
         if (playlistItems.isEmpty()) {
             freeStream()
-            invalidateState()
+            publishState()
             return Futures.immediateVoidFuture()
         }
 
-        val item = playlistItems[currentIndex]
-        currentMediaItem = item
+        currentMediaItem = playlistItems[currentIndex]
+        syncShuffle()
 
-        loadBassStream(item)
+        loadBassStream()
+        if (bassHandle != 0) {
+            val plan = PlaybackRules.planReplace(oldId, currentMediaItem?.mediaId, wasPlaying, oldPositionMs, startPos,
+                oldUri, currentMediaItem?.let(::uriOf))
+            plan.seekToMs?.let { ms ->
+                BASS.BASS_ChannelSetPosition(bassHandle, BASS.BASS_ChannelSeconds2Bytes(bassHandle, ms / 1000.0), BASS.BASS_POS_BYTE)
+            }
+            // The audio focus is held while the music plays, so the new stream just goes on
+            if (plan.play) startPlayback(requestFocus = false)
+        }
+        publishState()
 
         return Futures.immediateVoidFuture()
     }
@@ -231,11 +387,13 @@ class BassPlayer(
         if (wasEmpty && playlistItems.isNotEmpty()) {
             currentIndex = 0
             currentMediaItem = playlistItems[0]
-            loadBassStream(playlistItems[0])
-        } else if (index <= currentIndex) {
-            currentIndex += newItems.size
+            syncShuffle()
+            loadBassStream()
+        } else {
+            if (index <= currentIndex) currentIndex += newItems.size
+            syncShuffle()
         }
-        invalidateState()
+        publishState()
         return Futures.immediateVoidFuture()
     }
 
@@ -247,7 +405,8 @@ class BassPlayer(
 
     // When the loaded song is removed, the one that followed it is loaded (the first one when it was the last)
     // and keeps playing if the removed one was playing. A paused one stays paused (Next starts it in handleSeek)
-    private fun removeItems(fromIndex: Int, toIndex: Int) {
+    // nextId (shuffle only) is the song that follows in the play order: it is loaded instead of the song at fromIndex
+    private fun removeItems(fromIndex: Int, toIndex: Int, nextId: String? = null) {
         val currentRemoved = currentIndex in fromIndex until toIndex
         val wasPlaying = BASS.BASS_ChannelIsActive(bassHandle) == BASS.BASS_ACTIVE_PLAYING
         playlistItems.subList(fromIndex, toIndex).clear()
@@ -261,21 +420,49 @@ class BassPlayer(
                 freeStream()
             }
             currentRemoved -> {
-                currentIndex = if (fromIndex < playlistItems.size) fromIndex else 0
+                val shuffled = nextId?.let { id -> playlistItems.indexOfFirst { it.mediaId == id } }?.takeIf { it >= 0 }
+                currentIndex = shuffled ?: if (fromIndex < playlistItems.size) fromIndex else 0
                 currentMediaItem = playlistItems[currentIndex]
-                loadBassStream(playlistItems[currentIndex])
+                syncShuffle()
+                loadBassStream()
                 if (wasPlaying) {
-                    BASS.BASS_ChannelPlay(bassHandle, false)
+                    // The music goes on, so the audio focus is held
+                    startPlayback(requestFocus = false)
                 }
             }
-            currentIndex >= toIndex -> currentIndex -= toIndex - fromIndex
+            else -> {
+                if (currentIndex >= toIndex) currentIndex -= toIndex - fromIndex
+                syncShuffle()
+            }
         }
-        invalidateState()
+        publishState()
+    }
+
+    // The play order follows the queue after any change of it, with the loaded song as the fixed point
+    private fun syncShuffle() {
+        shuffleOrder.sync(playlistItems.map { it.mediaId }, playlistItems.getOrNull(currentIndex)?.mediaId)
+    }
+
+    // Switching the mode never touches the stream: only the order of the songs that follow changes
+    private fun applyShuffle(enabled: Boolean) {
+        shuffleOrder.setEnabled(enabled, playlistItems.map { it.mediaId }, currentMediaItem?.mediaId)
+    }
+
+    override fun handleSetShuffleModeEnabled(shuffleModeEnabled: Boolean): ListenableFuture<*> {
+        if (shuffleModeEnabled != shuffleEnabled) {
+            applyShuffle(shuffleModeEnabled)
+            // Saved for the next start. Every controller (screen, notification, car) comes through here
+            scope.launch(Dispatchers.IO) { userPreferencesRepository.setMusicShuffle(shuffleModeEnabled) }
+        }
+        publishState()
+        return Futures.immediateVoidFuture()
     }
 
     private fun freeStream() {
         currentMediaItem = null
         isPrepared = false
+        // No queue, so nothing to report
+        playerError = null
         if (bassHandle != 0) {
             BASS.BASS_StreamFree(bassHandle)
             bassHandle = 0
@@ -284,7 +471,11 @@ class BassPlayer(
         trackInfoInt.value = null
     }
 
-    private fun loadBassStream(item: MediaItem) {
+    // Opens the song at currentIndex, or the first readable one after it. One attempt is bounded (see
+    // PlaybackRules.scan): when no song opens, the player stays idle with an error until Play, prepare or Previous
+    // tries again from currentIndex, which then is the song after the last one tried. The auto-advance passes
+    // autoAdvance: running out of songs at the end of the queue is then its normal end, not an error
+    private fun loadBassStream(autoAdvance: Boolean = false) {
         isPrepared = false
         invalidateState()
 
@@ -293,18 +484,43 @@ class BassPlayer(
             bassHandle = 0
         }
 
-        bassHandle = createBassStream(item)
-        // An unreadable song is skipped to the next one in this loop. Skipping with seekToNext() would recurse
+        // An unreadable song is skipped to the next one by the loop in scan. Skipping with seekToNext() would recurse
         // once per song and block the main thread (or overflow its stack) when the whole folder is gone
-        while (bassHandle == 0 && currentIndex < playlistItems.size - 1) {
-            currentIndex++
-            currentMediaItem = playlistItems[currentIndex]
-            bassHandle = createBassStream(playlistItems[currentIndex])
-        }
-        if (bassHandle != 0) {
-            isPrepared = true
-            setupAutoAdvance(bassHandle)
-            queueMeasurements()
+        val startIndex = currentIndex
+        when (val scan = PlaybackRules.scan(startIndex, playlistItems.size) { index -> openStream(playlistItems[index]) }) {
+            is OpenScan.Opened -> {
+                currentIndex = scan.index
+                currentMediaItem = playlistItems[currentIndex]
+                // A song skipped as unreadable (or chosen from the list) is where the order goes on from
+                shuffleOrder.focus(playlistItems[currentIndex].mediaId)
+                bassHandle = scan.handle
+                soundChain.attach(bassHandle)
+                // A new stream starts at BASS's full volume, so the user volume is set before anything plays
+                applyVolume()
+                isPrepared = true
+                playerError = null
+                setupAutoAdvance(bassHandle)
+                queueMeasurements()
+            }
+            is OpenScan.NothingPlayable -> {
+                if (autoAdvance && scan.reachedEnd) {
+                    // The songs after the one that just ended are all unreadable: stop at the end of the queue like
+                    // after its last song, instead of an error and a queue position back at the start
+                    currentIndex = playlistItems.size - 1
+                    currentMediaItem = playlistItems[currentIndex]
+                    playerError = null
+                    Log.i("BassPlayer", "End of the queue: no readable song from #${startIndex + 1}, tried ${scan.tried}, ${scan.failure}")
+                } else {
+                    currentIndex = scan.nextIndex
+                    currentMediaItem = playlistItems.getOrNull(currentIndex)
+                    Log.e("BassPlayer", "No song could be opened: tried ${scan.tried} from #${startIndex + 1}, ${scan.failure}")
+                    // A new object on every failed attempt: a failed Play is announced again
+                    playerError = PlaybackException(errorMessage(scan.failure), null, scan.failure.errorCode)
+                }
+                // Nothing is left to start, so nothing waits for the audio focus and none is held
+                resumeOnFocusGain = false
+                audioManager.abandonAudioFocusRequest(audioFocusRequest)
+            }
         }
         // Before the callers start the new stream
         applyGain(slide = false)
@@ -312,16 +528,25 @@ class BassPlayer(
         invalidateState()
     }
 
-    private fun createBassStream(item: MediaItem): Int {
+    // Says what the user can do about it
+    private fun errorMessage(failure: OpenFailure): String = context.getString(
+        when (failure) {
+            OpenFailure.NO_PERMISSION -> R.string.player_error_no_access
+            OpenFailure.NOT_FOUND -> R.string.player_error_not_found
+            OpenFailure.IO, OpenFailure.UNPLAYABLE -> R.string.player_error_cannot_play
+        }
+    )
+
+    private fun openStream(item: MediaItem): OpenAttempt {
         val path = item.mediaMetadata.displayTitle ?: ""
         // The file may be gone since the last scan (deleted, renamed, SD card removed) or the folder grant lost
         val pfd = try {
             context.contentResolver.openFileDescriptor(item.localConfiguration?.uri!!, "r")
         } catch (e: Exception) {
             Log.e("BassPlayer", "Open File Error: $e")
-            null
+            return OpenAttempt(0, PlaybackRules.openFailureOf(e))
         }
-        if (pfd == null) return 0
+        if (pfd == null) return OpenAttempt(0, OpenFailure.IO)
 
         // BASS keeps its own copy of the descriptor, so it is closed once the stream is created
         val handle = pfd.use {
@@ -334,23 +559,38 @@ class BassPlayer(
         if (handle == 0) {
             val error = BASS.BASS_ErrorGetCode()
             Log.e("BassPlayer", "BASS File Error: $error.")
+            return OpenAttempt(0, OpenFailure.UNPLAYABLE)
         }
-        return handle
+        return OpenAttempt(handle)
+    }
+
+    // The user volume (lowered while ducked) is a property of the stream, not of the player
+    private fun applyVolume() {
+        BASS.BASS_ChannelSetAttribute(bassHandle, BASS.BASS_ATTRIB_VOL, PlaybackRules.targetVolume(userVolume, ducked, duckPercent))
     }
 
     private fun setupAutoAdvance(handle: Int) {
         BASS.BASS_ChannelSetSync(handle, BASS.BASS_SYNC_END, 0, { _, _, _, _ ->
             handler.post {
-                if (currentIndex < playlistItems.size - 1) {
-                    currentIndex++
+                // The song that ended may have been replaced before this ran (Next, a dislike, a new queue)
+                if (PlaybackRules.isStaleEnd(handle, bassHandle)) return@post
+                // With shuffle the next song of the play order, and its end is the end of the queue as before
+                val shuffledNext = if (shuffleEnabled) {
+                    shuffleOrder.next(playlistItems.map { it.mediaId }, wrapAround = false)
+                        ?.let { id -> playlistItems.indexOfFirst { it.mediaId == id } }?.takeIf { it >= 0 }
+                } else null
+                if (shuffledNext != null || (!shuffleEnabled && currentIndex < playlistItems.size - 1)) {
+                    currentIndex = shuffledNext ?: (currentIndex + 1)
                     currentMediaItem = playlistItems[currentIndex]
-                    loadBassStream(playlistItems[currentIndex])
-                    BASS.BASS_ChannelPlay(bassHandle, false)
-                    invalidateState()
+                    loadBassStream(autoAdvance = true)
+                    // The song that ended was playing, so the audio focus is held. No stream is open when the rest of
+                    // the queue is unreadable
+                    if (isPrepared) startPlayback(requestFocus = false)
+                    publishState()
                 } else {
                     BASS.BASS_ChannelStop(bassHandle)
                     isPrepared = false
-                    invalidateState()
+                    publishState()
                 }
             }
         }, 0)
@@ -455,6 +695,7 @@ class BassPlayer(
     }
 
     override fun handlePrepare(): ListenableFuture<*> {
+        loadAgainWhenEmpty()
         if (bassHandle != 0) {
             isPrepared = true
             invalidateState()
@@ -462,21 +703,90 @@ class BassPlayer(
         return Futures.immediateVoidFuture()
     }
 
-    override fun handleSetPlayWhenReady(playWhenReady: Boolean): ListenableFuture<*> {
-        if (playWhenReady && bassHandle != 0) {
-            val result = audioManager.requestAudioFocus(audioFocusRequest)
-            // A delayed focus (e.g. during a call) starts playback on the later AUDIOFOCUS_GAIN,
-            // even though the stream has never played yet
-            resumeOnFocusGain = result == AudioManager.AUDIOFOCUS_REQUEST_DELAYED
-            if (result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
-                BASS.BASS_ChannelPlay(bassHandle, false)
+    // Only Play, prepare and Previous try again (each attempt is bounded), so an unreadable folder costs nothing
+    // while nobody asks for music
+    private fun loadAgainWhenEmpty() {
+        if (PlaybackRules.shouldReload(bassHandle != 0, playlistItems.size)) {
+            loadBassStream()
+        }
+    }
+
+    private fun isBassPlaying() = BASS.BASS_ChannelIsActive(bassHandle) == BASS.BASS_ACTIVE_PLAYING
+
+    // Playing or about to play: a start that waits for the audio focus counts too
+    private fun isPlayingOrWaiting() = isBassPlaying() || resumeOnFocusGain
+
+    // Ends every change of what plays: Media3 gets the new state and the noisy receiver follows it
+    private fun publishState() {
+        OwnMusic.set(isBassPlaying())
+        updateNoisyReceiver()
+        invalidateState()
+    }
+
+    private fun updateNoisyReceiver(needed: Boolean = isPlayingOrWaiting()) {
+        try {
+            noisyRegistration.update(needed)
+        } catch (e: RuntimeException) {
+            // The music matters more than reacting to a route change
+            Log.e("BassPlayer", "Noisy receiver error: $e")
+        }
+    }
+
+    // The one place that starts the loaded stream, so that the music never plays without the audio focus.
+    // requestFocus = false: the music was playing until now (the next song, a skip) or the focus has just come back,
+    // so it is held already. Asking again would take it back from a navigation prompt that ducks the music, and the
+    // ducked volume would not be restored
+    private fun startPlayback(requestFocus: Boolean) {
+        if (bassHandle == 0) return
+        // Every start clears the old error: a refused focus sets it again below
+        playerError = null
+        if (!requestFocus) {
+            BASS.BASS_ChannelPlay(bassHandle, false)
+            return
+        }
+        val answer = PlaybackRules.focusAnswer(audioManager.requestAudioFocus(audioFocusRequest))
+        // A delayed focus (e.g. during a call) starts playback on the later AUDIOFOCUS_GAIN,
+        // even though the stream has never played yet
+        resumeOnFocusGain = answer == FocusAnswer.WAIT_FOR_FOCUS
+        when (answer) {
+            FocusAnswer.PLAY -> BASS.BASS_ChannelPlay(bassHandle, false)
+            FocusAnswer.STAY_PAUSED -> {
+                Log.w("BassPlayer", "Audio focus refused: the music stays paused")
+                // Tell the user why the player is silent. A new object on every refusal: a repeated Play is announced again
+                PlaybackRules.focusErrorCode(answer)?.let { code ->
+                    val error = PlaybackException(context.getString(R.string.player_error_focus_refused), null, code)
+                    playerError = error
+                    // Only for a short time: with an error set the notification and its Play button are hidden.
+                    // A newer error (or a start, which clears it) must not be cleared by this older callback
+                    clearFocusError?.let { handler.removeCallbacks(it) }
+                    val clear = Runnable {
+                        clearFocusError = null
+                        if (playerError === error) {
+                            playerError = null
+                            publishState()
+                        }
+                    }
+                    clearFocusError = clear
+                    handler.postDelayed(clear, PlaybackRules.FOCUS_ERROR_SHOWN_MS)
+                }
+                BASS.BASS_ChannelPause(bassHandle)
             }
+            FocusAnswer.WAIT_FOR_FOCUS -> {}
+        }
+    }
+
+    override fun handleSetPlayWhenReady(playWhenReady: Boolean): ListenableFuture<*> {
+        if (playWhenReady) {
+            loadAgainWhenEmpty()
+        }
+        if (playWhenReady && bassHandle != 0) {
+            startPlayback(requestFocus = true)
         } else {
             resumeOnFocusGain = false
             audioManager.abandonAudioFocusRequest(audioFocusRequest)
             BASS.BASS_ChannelPause(bassHandle)
         }
-        invalidateState()
+        publishState()
         return Futures.immediateVoidFuture()
     }
 
@@ -493,49 +803,104 @@ class BassPlayer(
                 playlistItems[currentIndex].mediaId.toLongOrNull()?.let { id ->
                     scope.launch(Dispatchers.IO) { playerRepository.setBlacklisted(id, true) }
                 }
-                removeItems(currentIndex, currentIndex + 1)
+                // With shuffle the song to load is the next one of the play order (a new order at its end)
+                val nextId = if (shuffleEnabled) shuffleOrder.next(playlistItems.map { it.mediaId }, wrapAround = true) else null
+                removeItems(currentIndex, currentIndex + 1, nextId)
                 // Next also starts the music when it was paused, as before (through the audio focus).
                 // A start that waits for the focus happens when the focus comes back
-                if (bassHandle != 0 && !resumeOnFocusGain && BASS.BASS_ChannelIsActive(bassHandle) != BASS.BASS_ACTIVE_PLAYING) {
+                if (PlaybackRules.startAfterItemChange(isBassPlaying(), resumeOnFocusGain, bassHandle != 0) == ItemChangeStart.START) {
                     handleSetPlayWhenReady(true)
                 }
             }
             return Futures.immediateVoidFuture()
         }
 
-        if (mediaItemIndex == C.INDEX_UNSET || mediaItemIndex >= playlistItems.size) {
+        val isPrevious = seekCommand == COMMAND_SEEK_TO_PREVIOUS || seekCommand == COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM
+        // With shuffle Previous goes back through the songs that were played (the index Media3 computes is the natural
+        // neighbour and means nothing here). At the start of the history the song starts again
+        var shuffledPrevious: Int? = null
+        if (shuffleEnabled && isPrevious && playlistItems.isNotEmpty()) {
+            shuffledPrevious = shuffleOrder.previous()
+                ?.let { id -> playlistItems.indexOfFirst { it.mediaId == id } }?.takeIf { it >= 0 }
+            if (shuffledPrevious == null && bassHandle != 0) {
+                BASS.BASS_ChannelSetPosition(bassHandle, 0, BASS.BASS_POS_BYTE)
+                publishState()
+                return Futures.immediateVoidFuture()
+            }
+        }
+
+        if (shuffledPrevious == null && (mediaItemIndex == C.INDEX_UNSET || mediaItemIndex >= playlistItems.size)) {
             return Futures.immediateVoidFuture()
         }
 
-        var effectiveMediaItemIndex = mediaItemIndex
+        var effectiveMediaItemIndex = shuffledPrevious ?: mediaItemIndex
 
-        if (mediaItemIndex == currentIndex && positionMs == 0L && (seekCommand == COMMAND_SEEK_TO_PREVIOUS || seekCommand == COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)) {
+        if (shuffledPrevious == null && mediaItemIndex == currentIndex && positionMs == 0L && isPrevious) {
             if (currentIndex > 0) {
                 effectiveMediaItemIndex = currentIndex - 1
             }
         }
 
-        if (effectiveMediaItemIndex != currentIndex) {
+        // Previous on the first song restarts it. With no stream (the last try found no readable song) it loads the
+        // song again instead, like Play does
+        if (effectiveMediaItemIndex != currentIndex || (bassHandle == 0 && isPrevious)) {
+            val wasPlaying = isBassPlaying()
             currentIndex = effectiveMediaItemIndex
             currentMediaItem = playlistItems[currentIndex]
-            loadBassStream(playlistItems[currentIndex])
-            BASS.BASS_ChannelPlay(bassHandle, false)
+            loadBassStream()
+            // A skip starts the music even when it was paused, but through the audio focus. Music that was playing
+            // goes on with the focus it holds
+            when (PlaybackRules.startAfterItemChange(wasPlaying, resumeOnFocusGain, bassHandle != 0)) {
+                ItemChangeStart.CONTINUE -> startPlayback(requestFocus = false)
+                ItemChangeStart.START -> startPlayback(requestFocus = true)
+                ItemChangeStart.NOTHING -> {}
+            }
         } else {
             val bytes = BASS.BASS_ChannelSeconds2Bytes(bassHandle, positionMs / 1000.0)
             BASS.BASS_ChannelSetPosition(bassHandle, bytes, BASS.BASS_POS_BYTE)
         }
-        invalidateState()
+        publishState()
         return Futures.immediateVoidFuture()
     }
 
     override fun handleRelease(): ListenableFuture<*> {
+        // Nothing plays after the release, so the route does not matter any more. A state published later must not
+        // register the receiver again
+        resumeOnFocusGain = false
+        // The delayed clearing of the focus error must not run on a released player
+        clearFocusError?.let { handler.removeCallbacks(it) }
+        clearFocusError = null
+        updateNoisyReceiver(needed = false)
         audioManager.abandonAudioFocusRequest(audioFocusRequest)
         scope.cancel()
         analyzer.shutdownNow()
         BASS.BASS_StreamFree(bassHandle)
         bassHandle = 0
+        OwnMusic.set(false)
         trackInfoInt.value = null
-        BASS.BASS_Free()
+        // The voice prompts may still use the output: BASS is freed with its last user
+        if (outputAcquired) BassOutput.release()
         return Futures.immediateVoidFuture()
+    }
+}
+
+// Play/pause keys of headsets and remotes are a plain toggle. Without this Media3 waits for a second press and turns it
+// into Next, which blacklists the song. Next still comes from the Next keys and the notification button
+@UnstableApi
+class MediaButtonCallback : MediaSession.Callback {
+    override fun onMediaButtonEvent(
+        session: MediaSession,
+        controllerInfo: MediaSession.ControllerInfo,
+        intent: Intent,
+    ): Boolean {
+        val event = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_KEY_EVENT, KeyEvent::class.java)
+            ?: return false
+        if (!PlaybackRules.isToggleKey(event.keyCode)) return false
+        // The press acts once, on the down event; the key-up and repeats are swallowed
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+            val player = session.player
+            if (player.playWhenReady) player.pause() else player.play()
+        }
+        return true
     }
 }

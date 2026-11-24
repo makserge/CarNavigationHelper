@@ -1,0 +1,118 @@
+package com.smsoft.carnavigationhelper.data.maps
+
+import android.content.Context
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import java.io.File
+
+// Where the offline map files (one PMTiles file per region) are kept, and what is installed.
+// The map layer reads installedFiles() and reloads when version changes
+// Folder of each file kind
+typealias KindDirs = (RegionFileKind) -> File
+
+object RegionStore {
+    const val EXTENSION = ".pmtiles"
+    const val PART_EXTENSION = ".part"
+    // What a partial file was started from (SHA-256, size, validators), see PartMeta
+    const val META_SUFFIX = ".part.meta"
+    // Older builds kept only the ETag
+    private const val LEGACY_ETAG_SUFFIX = ".part.etag"
+
+    fun partFile(dir: File, fileName: String) = File(dir, fileName + PART_EXTENSION)
+
+    fun metaFile(dir: File, fileName: String) = File(dir, fileName + META_SUFFIX)
+
+    // Bytes of a partial download that are really there. A part that was preallocated for parallel ranges is as long as the
+    // whole file, so its meta file's written ranges say; without ranges (older builds, a single stream) it is the length
+    fun partBytes(dir: File, fileName: String, size: Long): Long {
+        val part = partFile(dir, fileName)
+        if (!part.isFile) return 0L
+        val length = part.length()
+        if (length > size) return 0L
+        val meta = com.smsoft.carnavigationhelper.data.transfer.PartFiles.loadMeta(metaFile(dir, fileName))
+        // As long as the file but without a meta file: a preallocated part nothing was recorded for (RegionDownloader starts
+        // it again)
+        if (meta == null && length == size) return 0L
+        val ranges = meta?.ranges
+        return if (ranges != null) minOf(length, ranges.total()) else length
+    }
+
+    // Removes the partial download of a file together with its meta file, and the temporary files of a compressed
+    // transfer of it (<name>.gz.part + meta, <name>.unpack)
+    fun deletePart(dir: File, fileName: String) {
+        deletePartFiles(dir, fileName)
+        deletePartFiles(dir, TransferNames.gzName(fileName))
+        TransferNames.unpackFile(dir, fileName).delete()
+    }
+
+    // Removes only the partial download of exactly this name (plain, or the ".gz" transfer unit) and its meta files
+    fun deletePartFiles(dir: File, fileName: String) {
+        partFile(dir, fileName).delete()
+        metaFile(dir, fileName).delete()
+        File(dir, fileName + META_SUFFIX + ".tmp").delete()
+        File(dir, fileName + LEGACY_ETAG_SUFFIX).delete()
+    }
+
+    private val _version = MutableStateFlow(0)
+
+    // Incremented whenever the app adds or deletes a region file
+    val version: StateFlow<Int> = _version.asStateFlow()
+
+    // Created when missing
+    fun mapsDir(context: Context): File {
+        val dir = context.getExternalFilesDir("maps") ?: File(context.filesDir, "maps")
+        dir.mkdirs()
+        return dir
+    }
+
+    // All *.pmtiles files, sorted by name. Unfinished downloads (*.part) are not included
+    fun installedFiles(context: Context): List<File> = installedFiles(mapsDir(context))
+
+    fun installedFiles(dir: File): List<File> =
+        dir.listFiles { file -> file.isFile && file.name.endsWith(EXTENSION) }
+            ?.sortedBy { it.name }
+            ?: emptyList()
+
+    // Removes a region file and a leftover partial download. True when no file with that name is left
+    fun delete(dir: File, fileName: String): Boolean {
+        val file = File(dir, fileName)
+        val removed = !file.exists() || file.delete()
+        deletePart(dir, fileName)
+        notifyChanged()
+        return removed
+    }
+
+    // The folder of one file kind (maps, routing, places). Same folders as MapLayer, RoutingFiles and PlacesStore use
+    fun dirFor(context: Context, kind: RegionFileKind): File {
+        val dir = context.getExternalFilesDir(kind.dirName) ?: File(context.filesDir, kind.dirName)
+        dir.mkdirs()
+        return dir
+    }
+
+    fun dirs(context: Context): KindDirs = { kind -> dirFor(context, kind) }
+
+    // The kinds of the pack whose file is installed (finished files only, not *.part)
+    fun installedKinds(dirs: KindDirs, pack: RegionPack): Set<RegionFileKind> =
+        pack.files.filter { File(dirs(it.kind), it.name).isFile }.map { it.kind }.toSet()
+
+    // Removes the files of the pack and leftover partial downloads, except the files for which keep is true (shared
+    // with another region that still needs them: neither the file nor a download of it is touched). True when no file
+    // of the pack that was meant to go is left
+    fun deletePack(dirs: KindDirs, pack: RegionPack, keep: (RegionFile) -> Boolean = { false }): Boolean {
+        var removed = true
+        for (file in pack.files) {
+            if (keep(file)) continue
+            val target = File(dirs(file.kind), file.name)
+            if (target.exists() && !target.delete()) removed = false
+            deletePart(dirs(file.kind), file.name)
+        }
+        notifyChanged()
+        return removed
+    }
+
+    fun notifyChanged() {
+        _version.update { it + 1 }
+    }
+}

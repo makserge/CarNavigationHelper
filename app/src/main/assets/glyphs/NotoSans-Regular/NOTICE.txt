@@ -1,0 +1,6 @@
+Map label glyphs
+
+Font: Noto Sans Regular. Noto Sans is licensed under the SIL Open Font License, Version 1.1
+(https://openfontlicense.org).
+Glyph files (Protocol Buffer glyph ranges): from https://github.com/openmaptiles/fonts, release v2.0.
+Only the ranges 0-255, 256-511, 512-767 and 8192-8447 are bundled (Latin text, German umlauts, punctuation).

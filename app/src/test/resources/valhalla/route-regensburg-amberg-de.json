@@ -1,0 +1,309 @@
+{
+ "trip": {
+  "locations": [
+   {
+    "type": "break",
+    "lat": 49.0134,
+    "lon": 12.1016,
+    "original_index": 0
+   },
+   {
+    "type": "break",
+    "lat": 49.4425,
+    "lon": 11.8628,
+    "side_of_street": "right",
+    "original_index": 1
+   }
+  ],
+  "legs": [
+   {
+    "maneuvers": [
+     {
+      "type": 1,
+      "instruction": "Auf D.-Martin-Luther-Straße Richtung Süden fahren.",
+      "verbal_succinct_transition_instruction": "Richtung Süden fahren. Dann Rechts auf Friedenstraße abbiegen.",
+      "verbal_pre_transition_instruction": "Auf D.-Martin-Luther-Straße Richtung Süden fahren. Dann Rechts auf Friedenstraße abbiegen.",
+      "verbal_post_transition_instruction": "400 Meter weiter der Route folgen.",
+      "street_names": [
+       "D.-Martin-Luther-Straße"
+      ],
+      "bearing_after": 168,
+      "time": 28.566,
+      "length": 0.355,
+      "cost": 35.137,
+      "begin_shape_index": 0,
+      "end_shape_index": 18,
+      "verbal_multi_cue": true,
+      "travel_mode": "drive",
+      "travel_type": "car"
+     },
+     {
+      "type": 10,
+      "instruction": "Rechts auf Friedenstraße/Rs 4 abbiegen.",
+      "verbal_transition_alert_instruction": "Rechts auf Friedenstraße abbiegen.",
+      "verbal_succinct_transition_instruction": "Rechts abbiegen.",
+      "verbal_pre_transition_instruction": "Rechts auf Friedenstraße, Rs 4 abbiegen.",
+      "verbal_post_transition_instruction": "3 Kilometer weiter der Route folgen.",
+      "street_names": [
+       "Friedenstraße",
+       "Rs 4"
+      ],
+      "bearing_before": 190,
+      "bearing_after": 275,
+      "time": 188.569,
+      "length": 2.807,
+      "cost": 276.307,
+      "begin_shape_index": 18,
+      "end_shape_index": 117,
+      "travel_mode": "drive",
+      "travel_type": "car"
+     },
+     {
+      "type": 15,
+      "instruction": "Links auf Dr.-Gessler-Straße abbiegen.",
+      "verbal_transition_alert_instruction": "Links auf Dr.-Gessler-Straße abbiegen.",
+      "verbal_succinct_transition_instruction": "Links abbiegen.",
+      "verbal_pre_transition_instruction": "Links auf Dr.-Gessler-Straße abbiegen.",
+      "verbal_post_transition_instruction": "200 Meter weiter der Route folgen.",
+      "street_names": [
+       "Dr.-Gessler-Straße"
+      ],
+      "bearing_before": 269,
+      "bearing_after": 182,
+      "time": 18.979,
+      "length": 0.238,
+      "cost": 34.338,
+      "begin_shape_index": 117,
+      "end_shape_index": 125,
+      "travel_mode": "drive",
+      "travel_type": "car"
+     },
+     {
+      "type": 18,
+      "instruction": "Auf die Auffahrt nach rechts auf A 93 abbiegen.",
+      "verbal_transition_alert_instruction": "Auf die Auffahrt nach rechts auf A 93 abbiegen.",
+      "verbal_pre_transition_instruction": "Auf die Auffahrt nach rechts auf A 93 abbiegen.",
+      "verbal_post_transition_instruction": "4 Kilometer weiter der Route folgen.",
+      "street_names": [
+       "A 93"
+      ],
+      "bearing_before": 193,
+      "bearing_after": 278,
+      "time": 204.96,
+      "length": 4.47,
+      "cost": 241.903,
+      "begin_shape_index": 125,
+      "end_shape_index": 216,
+      "highway": true,
+      "sign": {
+       "exit_branch_elements": [
+        {
+         "text": "A 93"
+        }
+       ]
+      },
+      "travel_mode": "drive",
+      "travel_type": "car"
+     },
+     {
+      "type": 24,
+      "instruction": "Auf A 93 links halten.",
+      "verbal_transition_alert_instruction": "Auf A 93 links halten.",
+      "verbal_pre_transition_instruction": "Auf A 93 links halten.",
+      "verbal_post_transition_instruction": "36 Kilometer weiter der Route folgen.",
+      "street_names": [
+       "A 93"
+      ],
+      "bearing_before": 56,
+      "bearing_after": 52,
+      "time": 1194.507,
+      "length": 35.567,
+      "cost": 1111.797,
+      "begin_shape_index": 216,
+      "end_shape_index": 623,
+      "highway": true,
+      "travel_mode": "drive",
+      "travel_type": "car"
+     },
+     {
+      "type": 20,
+      "instruction": "Auf B 85 Richtung Schwandorf-Frohnberg/Nürnberg/Amberg über die Ausfahrt 32 rechts abfahren.",
+      "verbal_transition_alert_instruction": "An der Ausfahrt 32 rechts abfahren.",
+      "verbal_pre_transition_instruction": "Auf B 85 Richtung Schwandorf-Frohnberg, Nürnberg über die Ausfahrt 32 rechts abfahren.",
+      "bearing_before": 356,
+      "bearing_after": 6,
+      "time": 33.574,
+      "length": 0.875,
+      "cost": 30.625,
+      "begin_shape_index": 623,
+      "end_shape_index": 656,
+      "sign": {
+       "exit_number_elements": [
+        {
+         "text": "32"
+        }
+       ],
+       "exit_branch_elements": [
+        {
+         "text": "B 85",
+         "consecutive_count": 1
+        }
+       ],
+       "exit_toward_elements": [
+        {
+         "text": "Schwandorf-Frohnberg"
+        },
+        {
+         "text": "Nürnberg"
+        },
+        {
+         "text": "Amberg"
+        }
+       ],
+       "exit_name_elements": [
+        {
+         "text": "Schwandorf-Nord"
+        }
+       ]
+      },
+      "travel_mode": "drive",
+      "travel_type": "car"
+     },
+     {
+      "type": 8,
+      "instruction": "Weiter auf B 85.",
+      "verbal_transition_alert_instruction": "Weiter auf B 85.",
+      "verbal_pre_transition_instruction": "Weiter auf B 85.",
+      "verbal_post_transition_instruction": "25 Kilometer weiter der Route folgen.",
+      "street_names": [
+       "B 85"
+      ],
+      "bearing_before": 311,
+      "bearing_after": 317,
+      "time": 975.382,
+      "length": 24.515,
+      "cost": 941.762,
+      "begin_shape_index": 656,
+      "end_shape_index": 1085,
+      "travel_mode": "drive",
+      "travel_type": "car"
+     },
+     {
+      "type": 26,
+      "instruction": "Auf Nabburger Torplatz fahren und die 2. Ausfahrt in Richtung Schmidmühlen/Kümmersbruck nehmen.",
+      "verbal_transition_alert_instruction": "Auf Nabburger Torplatz fahren und die zweite Ausfahrt in Richtung Schmidmühlen nehmen.",
+      "verbal_succinct_transition_instruction": "In den Kreisverkehr fahren und die zweite Ausfahrt in Richtung Schmidmühlen, Kümmersbruck nehmen.",
+      "verbal_pre_transition_instruction": "Auf Nabburger Torplatz fahren und die zweite Ausfahrt in Richtung Schmidmühlen, Kümmersbruck nehmen.",
+      "street_names": [
+       "Nabburger Torplatz"
+      ],
+      "bearing_before": 274,
+      "bearing_after": 339,
+      "time": 10.808,
+      "length": 0.116,
+      "cost": 12.269,
+      "begin_shape_index": 1085,
+      "end_shape_index": 1099,
+      "roundabout_exit_count": 2,
+      "travel_mode": "drive",
+      "travel_type": "car"
+     },
+     {
+      "type": 27,
+      "instruction": "Aus dem Kreisverkehr in Richtung Schmidmühlen/Kümmersbruck ausfahren.",
+      "verbal_succinct_transition_instruction": "Aus dem Kreisverkehr in Richtung Schmidmühlen, Kümmersbruck ausfahren. Dann, in 100 Meter, Rechts auf Gasfabrikstraße abbiegen.",
+      "verbal_pre_transition_instruction": "Aus dem Kreisverkehr in Richtung Schmidmühlen, Kümmersbruck ausfahren. Dann, in 100 Meter, Rechts auf Gasfabrikstraße abbiegen.",
+      "verbal_post_transition_instruction": "100 Meter weiter der Route folgen.",
+      "street_names": [
+       "Schlachthausstraße",
+       "St 2165"
+      ],
+      "bearing_before": 143,
+      "bearing_after": 145,
+      "time": 8.104,
+      "length": 0.112,
+      "cost": 16.267,
+      "begin_shape_index": 1099,
+      "end_shape_index": 1104,
+      "sign": {},
+      "verbal_multi_cue": true,
+      "travel_mode": "drive",
+      "travel_type": "car"
+     },
+     {
+      "type": 10,
+      "instruction": "Rechts auf Gasfabrikstraße abbiegen.",
+      "verbal_transition_alert_instruction": "Rechts auf Gasfabrikstraße abbiegen.",
+      "verbal_succinct_transition_instruction": "Rechts abbiegen. Dann, in 200 Meter, Das Ziel befindet sich auf der rechten Seite.",
+      "verbal_pre_transition_instruction": "Rechts auf Gasfabrikstraße abbiegen. Dann, in 200 Meter, Das Ziel befindet sich auf der rechten Seite.",
+      "verbal_post_transition_instruction": "200 Meter weiter der Route folgen.",
+      "street_names": [
+       "Gasfabrikstraße"
+      ],
+      "bearing_before": 126,
+      "bearing_after": 226,
+      "time": 18.443,
+      "length": 0.166,
+      "cost": 35.762,
+      "begin_shape_index": 1104,
+      "end_shape_index": 1107,
+      "verbal_multi_cue": true,
+      "travel_mode": "drive",
+      "travel_type": "car"
+     },
+     {
+      "type": 5,
+      "instruction": "Ziel befindet sich auf der rechten Seite.",
+      "verbal_transition_alert_instruction": "Das Ziel befindet sich auf der rechten Seite.",
+      "verbal_pre_transition_instruction": "Ziel befindet sich auf der rechten Seite.",
+      "bearing_before": 232,
+      "time": 0.0,
+      "length": 0.0,
+      "cost": 0.0,
+      "begin_shape_index": 1107,
+      "end_shape_index": 1107,
+      "travel_mode": "drive",
+      "travel_type": "car"
+     }
+    ],
+    "summary": {
+     "level_changes": [
+      [
+       5,
+       1.0
+      ]
+     ],
+     "has_time_restrictions": false,
+     "has_toll": false,
+     "has_highway": true,
+     "has_ferry": false,
+     "min_lat": 49.008119,
+     "min_lon": 11.86304,
+     "max_lat": 49.444399,
+     "max_lon": 12.154722,
+     "time": 2681.897,
+     "length": 69.223,
+     "cost": 2736.171
+    },
+    "shape": "ohpn|A_}raV|A_@pDy@tDaA|QmFzGaB|HcCdJcBzGg@l}@SrE^|H~@~Df@`OtBnDj@pGdARDf@HhF`A]rPRjp@@rF@tDB|HHzNLnFRrELxJd@vRFlO@hDb@v~AD~Pr@x}ALfa@Rnx@U|Qi@~OuB~_@WvEa@tHYxFwKrpBu@bPq@`WKhEK~KEpIKfb@@rD@rDHjGv@vOd@~I|@bONrCh@pJ~@bRh@xJP|Dl@rL~C|d@VxDd@hJ~@lZn@f`@FxFt@lw@lCbcCN~ZKhRElC[nOaArUM`Dm@xN_AdMaBdTmKtgAwD`d@mDhi@aCfc@GlAwAn`@qAje@eA|`@u@vd@IxKOhMOdVUp_@CfCKrMCzOH~`@V`w@`@pVr@nXb@hLrAr\\t@dPr@fP|Br]PnCv@jL`AhL|Gh|@fDzi@rCxd@h@nTRtIZnOApKAbVE`Y?~DA|FB~GrFTxEJbJ\\vIh@`LbBbTvDvo@~NxKjCOrDQrF}Bzp@iB|V}@lKaBjH{AfGgC|E{BhCcGhE{DvAkGt@oGlBm\\iEkR{DgWeGmRcHgUwIkZmNw^{Tec@m[aZeVyHsGkQePk^g\\uKaJstAanAcLiJmfGw`EaVoLeYiJq`@iG_Eo@gSuBca@_FiRcBkr@wE}TcCoKwAu_@aHaMgDiZiLqLaGwNwIiR{NuOyMkM}McNyOgImMqUi`@mKsSsQ_d@eIyVaOii@cHqXsKce@o]e~Aao@gtC_H_Y{G{UcDcKaCuHsFuNiLqV_JgSqJoRkM_UeMcT}Wo_@gLaOoMgNsUsUc^s\\}v@uq@uv@_r@_YaXsKqKmLeMqQ{TcRwVk\\kj@sOcZeJmSwIgSaOe^wNm`@wKc[yUwr@oOkf@qJcYaQ_h@qJoU}L_X}Oe[iN{R}Y_]{QsQaMoKwM_J{PaKaQwHuN}EgM_EkOoDwPcCuJaAeNg@sIQyTTgLb@oTvBqPlCyOtDgX~ImTzJuP|JgPnL{SbPqVtS{S~RkXpToJnIgUnPq\\zTe^xQq[nMeXhIg]lI{\\bFg`@vDkc@zAe]]q`@qBko@wGkRaCcU_E_tA}Tyh@{Eif@iCwd@Csh@xAof@jCee@xE{u@hJkt@jJay@pJod@xDqSbAcZbBkYL_[Cg\\{@mWwAoX_Cg]cEg]_GsYwGc\\qIik@eSmb@_R_`@_SmYyPsc@uZ{WySmYwVg]o\\srAiuAwj@wl@{i@gh@_YiViRgNqNsK_QaLmNgIgWyNqTgKaUeJsPuGgl@cPue@{Keq@{Hus@_E}b@Ey`@z@ul@fF_k@~Hqk@fMs_@jLwa@lO_q@hYad@zTm{Ad{@kt@de@{h@b]ugAhs@kxAf_AufAnn@{QbKco@bY}m@|T{o@vPor@tKen@nEwi@h@}q@cCuf@wFou@sNmn@gSc]qNgu@{_@{~@ol@yv@sj@_k@ab@gh@w`@wo@}e@koB_xA_~@oo@cv@kh@e|@ak@q~@ik@a~BapAsi@gYu|@qc@ir@e\\udBeu@_NsFsj@uU}JwDwl@qSk}Awi@whAq]qb@oM_y@aTwt@sPgDs@_p@eJip@sHaz@wGo`AcDc`@y@wc@[u[xB{s@~Dcv@dGmo@`I_p@nLwx@zQcy@pTeaBvh@yyAxe@ko@nS_n@zPafAhUcf@lIel@nHgf@vEyd@tC_f@pBeu@j@o`AeAg`@sAqg@oDwd@mEwe@uGycAwQa~@wUgzBs~@wN}Hcy@gg@c{@em@g^iXypAedAkKgIkMeKotBkzA}f@_[yV{Oad@sUeb@{Ry[kMcReHuRaG}^yK{r@sOit@qMmq@aHmw@qFumBuGeh@yB}j@yCax@{GiEo@}O{Ba_A_TwUgHk[qLgM_GuV}LaZgPiXuRo]yVuTqSc_@o_@qd@ih@wUiXuWoZiEsEwa@gf@o[i^ka@a`@e^yY{e@s[wj@sZe`@mOq[qKuo@yO_q@}J}c@}Bok@s@mOUcaAvFedAfNew@zQiU|HuNtE_`@`Qyv@|`@{MvIw]zS}_@tWa}@np@qvBdaByLdJkkAtr@oj@`Zm]|N}k@bWwe@zPseAvXmg@vLsl@lL{bA|MkNx@cg@r@gg@m@}|@oDu`AuPaw@uZyq@yZiZsQiYsRqp@yj@am@_l@su@ey@ovAo}Ao_Am~@}`A_{@eZ{Uq\\kVyg@}]q~@gl@aa@eTsg@wZkYgOie@sUiv@m`@yaAgc@{vAml@_rAef@m~Aqj@mkAs\\ylAq[omB_c@{qBg_@{gAeRyjAuNkhAyL_nAqK}jAeHapAcFydAw@sdAx@ohA|Fug@zEsb@tF{i@nJsl@pLsp@dP}g@`PgPfGkh@zRiv@h\\ioAbr@ujAlt@elAry@ajAzy@oqBtwAko@fa@mv@jb@ot@h]mn@`V_cAfZi}@|QqkAjNig@hDgg@v@ydAAw_AyEocAcL{`A}Q_p@}P}n@_TwaAq`@ye@gVgjAco@}`@qVgh@}^ka@yYaj@ob@wKoIkd@e_@c^sZcs@co@ge@ib@{oBslBsg@ef@yb@qb@saDo|CyrAunAiT_S}JuJodB{{Au`Acz@wu@{n@gQyNsMaKiRmOmq@_i@cg@s_@uw@kk@{GwE}|@an@cy@ci@{t@sd@}nBuiAoQiKir@_^}_Ace@mbAee@mq@g[wu@m[ui@aTou@oZe^yMsMcEugD_hA{sAs^snAmZc|@oRq\\_Hs\\{GogAsRwoBa[}MmAaqByUyLiAsGu@{Hs@{XcC}\\iC{l@{EcHe@ue@wCob@_Cya@kBsg@aBcEM{s@_B_t@u@mQKgSJufAnAyp@nB{SpAilAjIkzAnOkm@xJwr@nMueBb`@czAx_@e}Apb@sy@|SktA`[w|@~Pq_AzO{mBfUigA~I{kAzFoNkAmEq@kNwBqOsCeRsKoQuSoOcU}FoG{HwEgD{AiDs@iIG}EfBqHlFcEvFeDtJoC`OaAtLq@nN}B|r@{B`p@yCni@gCv[{A`OsBjOyCdRyDxSoD~OmGfTsIxXuC`IaLvWkNzYmCjEaTn`@}R~[oe@lv@}KbSoDxGaQj]qN|[eN`_@uNfc@oMtb@kL~e@sGp[mH~c@{Gve@{Fjk@_Fdk@qCpk@mAjb@gAbe@i@ns@Fti@\\|j@hAdl@`Bxj@bCxk@|FtfAvAxSrFrr@|Dvd@tDha@xMhvAdQl~A~Wl`ChS`mBxGjx@jEvi@jEbo@pCfe@pBvh@rAfl@`AxbALvc@Wpb@}@|k@u@j]}Bjq@cB`^oFdz@gDnc@YbEiJzdAen@ldGiKzoAyE|q@cEhu@oAx^_A|^gAf}@Ibs@LtM\\x]j@b^l@p[|EvsAjIhlBhOfxCrGl}A|Bx{@fAdbA^jlAg@vfAsE|pByDtcAeIdpAeJzkAsIbz@sDzYqDvYeKtu@wNzz@yIdf@eFnVcNlo@iQfu@yMzg@mMnc@}a@vrAq`@rjAgUzo@k|@d~ByOh`@wKlXgf@`iAwSff@w]ru@m`AxrBgaAnnBuoArfCck@bjAsi@zfA}cAbrBa^ts@_c@nw@sWbe@iGrKyM~RuK`OsOrQmVtVoNhMaLlIyLdEy_@`SySxI}TnH}S|Fe|@tV}RzGeRdI{NrH_MhIuMtKmLfLaJrK{ChE}KhQaJjQgHtP_I|UwGnUkDpO}CrPiDdW{ApMiArNcBjWs@fP]rNQfQOvNMzRI`P[dp@Kf\\WhPe@tPsAlZkCn[mEf^}EbXiGbXyElP}FhPuFbN}I`QmKtQ_PzTgK~Lab@zd@of@`j@_PzS}ElHkF~ImBpDmDlHwCtG}ErMgIhVeI|YmKnc@iIz_@me@j~BoMvl@cHhYmIxYuHlUiIzTsFlMkEvJ{Uza@gPbVoHbKyZr`@uGxHkJrKmFzFmIlJsJtLmy@xbAag@rn@m_@zi@aj@hhAmJ|WsG|R{GzUcIh[cZpmAeX~gAg^`{Akh@fvBah@vyBif@bsB{`@hwAeq@btByb@|vAiZnhA}^fxAy]~|AeYjmAe[znAgk@|sBac@tyAc_@fkAic@`rA_Y|s@oYvk@oOvXqV`^mMhPmP~PcS~QyVrQsKjHi_@pUqV~MuHbEqEbCme@lW_UtMw^`Uo_@pWmj@lb@m`@n^uZd[cUnUmWxYkWb[cRjVeMrPqLjQaDzFuPfZeEnKyDrF{@nAqGfJsOvSkRlVcSpWyDlFc]le@ilAxaB{l@jaAeXbe@k`@rt@au@r~AcPp`@q`@v`Agf@twA{Ttu@aTzi@wOzw@_Qty@}Qr}@}SduAmQ~wAyIt~@kGzy@iGjdAmQtrD_Fny@mNjdB_TxlBa]zyB{DbUgZp~A}]z`Bof@vwBub@frBs[twAsNpn@qa@bhBa_@d|A_sBlzH}fCfdIq{@hjCid@zzA{ZhhAuQ~r@mBjGoTfz@kZ`hAoP~g@wRbg@yUvf@qH~N{g@|w@aHvI_P`R}NbPwM|Po`@|h@iNbUgc@~|@qTlb@{Uhd@a_@pt@{|ArpDaYpn@mZry@oHbW{Jn`@}Hl_@eKbi@uNhgAiEzh@}Cph@uCdlAk@~sAYjcBw@r~BmAza@qAnTwFfl@{Fh^aIn^gIrZmHdUuE|JuS~b@k@nAaB~C{ErJsB`EuCvF_K|SqKbTmSna@o\\rp@qU~d@g@fAcE|F_EpI{Oh\\gPbb@mLba@kFvToIlc@wHbd@}A`PwD|UuBpMG\\{Ifi@yGrZuJ`\\{BtHoIdYy@lC]hAoGbT}AlFQf@cBvFeBhF_HrTyTbs@}ApEeDlJ}DhJuAbDeGrLwGlKgUtYmFnG}LnOsHnKq@z@qFpHgGhJk@|@iGtKsF~JwE`JaAjBuBvDol@`pAsBfEyW|r@cMb_@gNna@aYfu@c@jAwAtDaDxIa@hAkJjW{G`R_DpIsQfi@sHnT_GpR{BjJeBxHu@~D]tBmC~PgChTy@~Kq@nJ[~EKdBq@~KgBla@k@dMg@bJgBxVq@pKe@~FEn@eDpa@kArN}ArR}BtZO`IIjMIfECnByCVmBrAuBhC{A~Co@`EKlEBjEf@xDbAtChCfB`Dt@jC{@zDqDdCcEnCyB`EqFdA{DlAiCfWsr@n[zk@|^hq@bCbG"
+   }
+  ],
+  "summary": {
+   "has_time_restrictions": false,
+   "has_toll": false,
+   "has_highway": true,
+   "has_ferry": false,
+   "min_lat": 49.008119,
+   "min_lon": 11.86304,
+   "max_lat": 49.444399,
+   "max_lon": 12.154722,
+   "time": 2681.897,
+   "length": 69.223,
+   "cost": 2736.171
+  },
+  "status_message": "Found route between points",
+  "status": 0,
+  "units": "kilometers",
+  "language": "de-DE"
+ }
+}

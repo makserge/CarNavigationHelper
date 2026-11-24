@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_show_speed_limit">Tempolimit anzeigen</string>
+    <string name="limits_sign_cd">Tempolimit %1$d Kilometer pro Stunde</string>
+    <string name="limits_exit_number">Ausfahrt %1$s</string>
+</resources>

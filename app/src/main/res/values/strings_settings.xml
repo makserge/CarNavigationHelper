@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_tab_navigation">Navigation</string>
+    <string name="settings_tab_voice">Voice &amp; audio</string>
+    <string name="settings_tab_map">Map</string>
+    <string name="settings_tab_road_events">Road events</string>
+    <string name="settings_tab_offline">Offline data</string>
+    <string name="settings_tab_ev">Electric vehicle</string>
+    <string name="settings_tab_vehicle">Vehicle adapter</string>
+    <string name="settings_tab_sync">Home Assistant sync</string>
+    <string name="settings_tab_music">Music</string>
+    <string name="settings_tab_about">About</string>
+    <string name="settings_home_work_title">Home and work</string>
+    <string name="settings_display_title">Display</string>
+    <string name="settings_map_display_title">Map display</string>
+    <string name="settings_sync_trips_title">Trips</string>
+    <string name="settings_sync_ev_title">EV settings</string>
+    <string name="search_history_count">Saved: %1$d</string>
+    <string name="settings_interface_size">Interface size</string>
+    <string name="settings_interface_size_description">Size of the cards, buttons and texts over the map and of the map labels. The standard for the car screen is 100.</string>
+    <string name="settings_interface_size_value">%1$d %%</string>
+    <string name="settings_colours_title">Map and interface colours</string>
+    <string name="settings_colours_description">Automatic switches to the night colours after sunset and back after sunrise at the current position.</string>
+    <string name="settings_colours_auto">Automatic</string>
+    <string name="settings_colours_day">Day</string>
+    <string name="settings_colours_night">Night</string>
+</resources>

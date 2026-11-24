@@ -1,0 +1,7 @@
+#carnav-scenario proto=1.0 id=7 name=low_12v
+# Shared scenario format (protocol doc section 5.1). A blank cell keeps the value of the row before.
+t_s,mode,bus_fps,v12_mV,bus_err,uds,ble,SOC_DISPLAY,SOC_BMS,HV_VOLTAGE,HV_CURRENT,HV_POWER,HV_TEMP_MIN,HV_TEMP_MAX,CELL_V_MIN,CELL_V_MAX,CELL_V_DELTA,CELL_T_MIN,CELL_T_MAX,V12_CAR,V12_SOC_EST,ODOMETER,SPEED,OUTSIDE_TEMP,CHARGE_STATE,CHARGE_POWER,RANGE_REMAINING,DRIVE_STATE,CELL_COUNT,expect_state
+0,ramp,0,12400,0,ok,up,64.0,62.5,372.0,0,0,14.0,15.5,3815,3829,14,14.0,15.0,12.4,70,12345.6,0,11.0,0,0,280,0,96,LISTEN_ONLY_ASLEEP
+900,step,,11900,,,,,,,,,,,,,,,,11.9,30,,,,,,,,,
+960,,,,,,,,,,,,,,,,,,,,,,,,,,,,,ADAPTER_SLEEP
+1200,,,,,,,,,,,,,,,,,,,,,,,,,,,,,

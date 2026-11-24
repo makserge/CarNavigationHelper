@@ -1,19 +1,33 @@
 <?xml version="1.0" encoding="utf-8"?><!--
-   Sample data extraction rules file; uncomment and customize as necessary.
+   Backup and transfer rules for Android 12 and newer (backup_rules.xml covers older versions).
    See https://developer.android.com/about/versions/12/backup-restore#xml-changes
-   for details.
 -->
 <data-extraction-rules>
+    <!-- Sync token, server key, server switch and the sync's records of the files it added stay on this device
+         (repository/PrivatePreferences.kt). The trip queue and journal (location history) and the large downloaded
+         map, routing, place and charger data are left out too. Everything else, user_prefs included, is backed up -->
     <cloud-backup>
-        <!-- TODO: Use <include> and <exclude> to control what is backed up.
-        <include .../>
-        <exclude .../>
-        -->
+        <exclude domain="file" path="datastore/private_prefs.preferences_pb" />
+        <exclude domain="file" path="trips_queue.jsonl" />
+        <exclude domain="file" path="trips_queue.jsonl.tmp" />
+        <exclude domain="file" path="trip_open.json" />
+        <exclude domain="file" path="trip_open.json.tmp" />
+        <exclude domain="sharedpref" path="trips.xml" />
+        <exclude domain="external" path="maps/" />
+        <exclude domain="external" path="routing/" />
+        <exclude domain="external" path="places/" />
+        <exclude domain="external" path="chargers/" />
     </cloud-backup>
-    <!--
     <device-transfer>
-        <include .../>
-        <exclude .../>
+        <exclude domain="file" path="datastore/private_prefs.preferences_pb" />
+        <exclude domain="file" path="trips_queue.jsonl" />
+        <exclude domain="file" path="trips_queue.jsonl.tmp" />
+        <exclude domain="file" path="trip_open.json" />
+        <exclude domain="file" path="trip_open.json.tmp" />
+        <exclude domain="sharedpref" path="trips.xml" />
+        <exclude domain="external" path="maps/" />
+        <exclude domain="external" path="routing/" />
+        <exclude domain="external" path="places/" />
+        <exclude domain="external" path="chargers/" />
     </device-transfer>
-    -->
 </data-extraction-rules>

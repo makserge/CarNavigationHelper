@@ -1,0 +1,98 @@
+package com.smsoft.carnavigationhelper.module
+
+import android.content.Context
+import com.smsoft.carnavigationhelper.nav.AndroidSpeaker
+import com.smsoft.carnavigationhelper.nav.FusedLocationSource
+import com.smsoft.carnavigationhelper.nav.LocationSource
+import com.smsoft.carnavigationhelper.nav.NavLanguage
+import com.smsoft.carnavigationhelper.nav.NoSpeedLimits
+import com.smsoft.carnavigationhelper.nav.SpeedLimitProvider
+import com.smsoft.carnavigationhelper.nav.NavigationController
+import com.smsoft.carnavigationhelper.nav.Speaker
+import com.smsoft.carnavigationhelper.nav.RoutingEngine
+import com.smsoft.carnavigationhelper.nav.ValhallaRoutingEngine
+import com.smsoft.carnavigationhelper.nav.events.HttpAutobahnClient
+import com.smsoft.carnavigationhelper.nav.events.RoadEventTracker
+import com.smsoft.carnavigationhelper.repository.UserPreferencesRepository
+import dagger.Module
+import dagger.Provides
+import dagger.hilt.InstallIn
+import dagger.hilt.android.qualifiers.ApplicationContext
+import dagger.hilt.components.SingletonComponent
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import javax.inject.Singleton
+
+@Module
+@InstallIn(SingletonComponent::class)
+object NavigationModule {
+    /** One speaker for the navigation and the EV trip, so that their prompts do not overlap. */
+    @Provides
+    @Singleton
+    fun provideSpeaker(@ApplicationContext context: Context, preferences: UserPreferencesRepository): Speaker {
+        val speaker = AndroidSpeaker(context)
+        // The voice volume setting is applied as it changes (and once at the start)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        scope.launch { preferences.voiceVolumeFlow.collect { speaker.setVolume(it) } }
+        // The voice gain follows its setting the same way
+        scope.launch { preferences.voiceGainDbFlow.collect { speaker.setVoiceGainDb(it) } }
+        // The audio path delay (prompts are spoken earlier by it)
+        scope.launch { preferences.audioLagMsFlow.collect { com.smsoft.carnavigationhelper.nav.AudioLag.currentMs = it } }
+        // Keep the audio path awake during a trip (the keep-alive stream; the BASS device itself may stop between trips)
+        scope.launch { preferences.keepPathAwakeFlow.collect { speaker.setKeepPathAwake(it) } }
+        // Engine and voice per language
+        scope.launch { preferences.voiceSelectionFlow.collect { speaker.setVoiceSelection(it) } }
+        // Engine and render path warm up at app start (a throwaway phrase, no sound), in the language and with the voice
+        // of the settings, so the first real prompt does not pay the engine start and the voice loading
+        scope.launch {
+            speaker.setVoiceSelection(preferences.voiceSelectionFlow.first())
+            speaker.warmUp(NavLanguage.fromTag(preferences.navLanguageFlow.first()))
+        }
+        // The mute button of the navigation screen: prompts are dropped while muted, a running one is cut
+        com.smsoft.carnavigationhelper.nav.VoiceMute.onMute { speaker.stop() }
+        return com.smsoft.carnavigationhelper.nav.MutingSpeaker(speaker)
+    }
+
+    /** The ONE routing engine of the process: the navigation and the EV trip share it (one native Valhalla actor, serialised calls). */
+    @Provides
+    @Singleton
+    fun provideRoutingEngine(@ApplicationContext context: Context): RoutingEngine = ValhallaRoutingEngine(context)
+
+    @Provides
+    @Singleton
+    fun provideNavigationController(
+        @ApplicationContext context: Context,
+        speaker: Speaker,
+        engine: RoutingEngine,
+        preferences: UserPreferencesRepository,
+        trips: com.smsoft.carnavigationhelper.trips.TripRecorder,
+    ): NavigationController {
+        val locations: LocationSource = FusedLocationSource(context)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + CoroutineExceptionHandler { _, e -> android.util.Log.e("CarNav", "Unhandled error in a navigation coroutine", e) })
+        return NavigationController(
+            engine = engine,
+            speaker = speaker,
+            locations = locations,
+            language = { NavLanguage.fromTag(preferences.navLanguageFlow.first()) },
+            scope = scope,
+            trips = trips,
+            speedLimits = engine as? SpeedLimitProvider ?: NoSpeedLimits,
+            roadEvents = RoadEventTracker(
+                client = HttpAutobahnClient().let { http ->
+                    // Debuggable builds only: fixed events from files in Android/data/<app>/files/autobahn-fixture
+                    val debuggable = (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+                    if (debuggable) com.smsoft.carnavigationhelper.nav.events.FixtureAutobahnClient(context.getExternalFilesDir("autobahn-fixture"), http)
+                    else http
+                },
+                enabled = { preferences.roadEventsEnabledFlow.first() },
+                scope = scope,
+            ),
+        )
+    }
+}

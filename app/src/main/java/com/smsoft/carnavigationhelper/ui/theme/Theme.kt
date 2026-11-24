@@ -8,6 +8,7 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.platform.LocalContext
 
 private val DarkColorScheme = darkColorScheme(
@@ -21,6 +22,12 @@ private val LightColorScheme = lightColorScheme(
     secondary = White,
     tertiary = Pink40
 )
+
+/**
+ * True while the app shows its night colours ([DayNightViewModel]). The map style, the cards over the map and the
+ * Material theme all read this one value, not the system theme (the car box never changes that).
+ */
+val LocalNight = staticCompositionLocalOf { false }
 
 @Composable
 fun CarNavigationHelperTheme(

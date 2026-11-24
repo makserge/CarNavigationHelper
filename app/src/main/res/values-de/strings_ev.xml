@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ev_settings_title">E-Auto-Routenplanung</string>
+    <string name="ev_enable">E-Auto-Fahrten anbieten</string>
+    <string name="ev_enable_hint">Nach der Ortswahl die Schaltfläche für E-Auto-Fahrten zeigen, auch ohne Fahrzeugdaten.</string>
+    <string name="ev_vehicle">Batterie des Autos</string>
+    <string name="ev_vehicle_preset">%1$d (%2$d) kWh</string>
+    <string name="ev_vehicle_custom">Benutzerdefiniert</string>
+    <string name="ev_operators_entry">Bevorzugte Betreiber</string>
+
+    <string name="ops_title">Bevorzugte Betreiber</string>
+    <string name="ops_builtin_note">Es ist keine Ladesäulen-Datenbank installiert. Dies ist eine eingebaute Liste häufiger deutscher Betreiber, nicht aus den eigenen Daten.</string>
+    <string name="ops_db_note">Betreiber in der installierten Ladesäulen-Datenbank, die meisten Ladepunkte zuerst.</string>
+    <string name="ops_restrict">Nur Betreiber nutzen, bei denen bezahlt werden kann</string>
+    <string name="ops_restrict_hint">Betreiber ohne passende Karte oder passenden Tarif werden im Plan ausgelassen.</string>
+    <string name="ops_cards">Meine Ladekarten und Apps</string>
+    <string name="ops_card_hint">Name der Karte oder App</string>
+    <string name="ops_card_add">Hinzufügen</string>
+    <string name="ops_card_remove">Entfernen</string>
+    <string name="ops_default_tariff">Standardtarif</string>
+    <string name="ops_default_hint">Wird verwendet, wenn ein Betreiber keinen eigenen Preis hat. Kosten sind dann als geschätzt markiert.</string>
+    <string name="ops_ac">AC-Preis pro kWh</string>
+    <string name="ops_dc">DC-Preis pro kWh</string>
+    <string name="ops_fee">Ladevorgangsgebühr</string>
+    <string name="ops_operators">Betreiber</string>
+    <string name="ops_points">%1$d Ladepunkte</string>
+    <string name="ops_mode_prefer">Bevorzugen</string>
+    <string name="ops_mode_neutral">Neutral</string>
+    <string name="ops_mode_avoid">Meiden</string>
+    <string name="ops_mode_exclude">Ausschließen</string>
+    <string name="ops_tariff_title">Eigener Tarif hier (optional)</string>
+    <string name="ops_cards_here">Karten, die hier funktionieren (durch Komma getrennt)</string>
+
+    <string name="place_go">Los</string>
+    <string name="ev_trip_button">E-Auto-Fahrt</string>
+
+    <string name="ev_sheet_title">E-Auto-Fahrt nach %1$s</string>
+    <string name="ev_sheet_title_unnamed">E-Auto-Fahrt</string>
+    <string name="ev_planning">Fahrt wird geplant ...</string>
+    <string name="ev_mode_fastest">Schnellste</string>
+    <string name="ev_mode_cheapest">Günstigste nach eigenen Tarifen</string>
+    <string name="ev_mode_fewest">Wenigste Stopps</string>
+    <string name="ev_soc_needed">Kein Live-Batteriewert. Aktuellen Ladestand der Batterie eingeben.</string>
+    <string name="ev_soc_label">Batterie jetzt (Prozent)</string>
+    <string name="ev_soc_apply">Planen</string>
+    <string name="ev_soc_live">Batterie %1$d %% (live)</string>
+    <string name="ev_soc_mock">Batterie %1$d %% (simulierte Daten)</string>
+    <string name="ev_soc_manual">Batterie %1$d %% (manuell eingegeben)</string>
+    <string name="ev_no_stops">Kein Ladestopp nötig.</string>
+    <string name="ev_stop_title">%1$d. %2$s</string>
+    <string name="ev_stop_detail">%1$d %% auf %2$d %%, %3$d Min. Laden, %4$d kW</string>
+    <string name="ev_stop_cost">Kosten ca. %1$s</string>
+    <string name="ev_price_estimated">Preis geschätzt</string>
+    <string name="ev_arrival">Ankunft am Ziel mit %1$d %%</string>
+    <string name="ev_totals">Gesamt %1$s: Fahren %2$s, Stopps %3$s, Kosten ca. %4$s</string>
+    <string name="ev_cost_incomplete">Die Kosten nutzen bei einigen Stopps Standardpreise.</string>
+    <string name="ev_failure_title">Kein Plan möglich</string>
+    <string name="ev_failure_reach">Am weitesten erreichter Punkt: %1$s vom Start.</string>
+    <string name="ev_failure_nearby">Ladesäulen in der Nähe: %1$s</string>
+    <string name="ev_start">Starten</string>
+    <string name="ev_continue">Weiter</string>
+    <string name="ev_cancel">Abbrechen</string>
+
+    <string name="ev_notice_no_location">Die Position des Autos ist noch nicht bekannt.</string>
+    <string name="ev_notice_no_route">Keine Route zu diesem Ort.</string>
+    <string name="ev_notice_no_tiles">Keine Routingdaten installiert.</string>
+    <string name="ev_notice_route_failed">Die Route konnte nicht berechnet werden.</string>
+    <string name="ev_notice_no_charger_data">Keine Ladesäulen-Datenbank installiert (Ordner chargers). Der Plan kann nur sagen, ob die Fahrt Laden erfordert, nicht wo.</string>
+    <string name="ev_notice_replanned_soc">Batterie niedriger als geplant: Ladestopps neu berechnet.</string>
+    <string name="ev_notice_replanned_route">Route geändert: Ladestopps neu berechnet.</string>
+    <string name="ev_notice_replan_failed">Neuberechnung fehlgeschlagen, der alte Plan bleibt.</string>
+
+    <string name="ev_banner_next">Nächster Ladestopp: %1$s, %2$s</string>
+    <string name="ev_banner_at_stop">Ladestopp %1$s: auf %2$d %% laden, ca. %3$d Min.</string>
+</resources>

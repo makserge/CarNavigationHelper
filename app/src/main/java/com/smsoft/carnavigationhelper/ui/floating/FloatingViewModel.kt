@@ -4,7 +4,6 @@ import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.smsoft.carnavigationhelper.repository.UserPreferencesRepository
-import com.smsoft.carnavigationhelper.service.ButtonService
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -25,7 +24,8 @@ class FloatingViewModel(
     }
 
     suspend fun showApp(context: Context) {
+        // The button is not hidden here: when the app is already in front (waiting for the internet) it would
+        // stay hidden. When the app comes to the front, AppNavigation hides the button itself (ON_START).
         _navigateToNext.emit(true)
-        ButtonService.hideButton(context)
     }
 }

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="server_key_show">Serverschlüssel anzeigen</string>
+    <string name="server_key_hide">Serverschlüssel verbergen</string>
+    <string name="permission_granted_tap_again">Berechtigung erteilt. Erneut tippen.</string>
+    <string name="permission_answered">Berechtigung beantwortet. Erneut tippen.</string>
+    <string name="notifications_off_note">Benachrichtigungen sind aus, daher wird eine zurückgehaltene Entfernung nicht angezeigt. In den App-Einstellungen zulassen.</string>
+    <string name="sync_wifi_skipped">Automatischer Sync übersprungen: Der WLAN-Name passt nicht zum gewählten Netzwerk.</string>
+</resources>

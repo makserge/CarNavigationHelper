@@ -1,5 +1,6 @@
 package com.github.only52607.compose.core
 
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.provider.Settings
@@ -21,7 +22,17 @@ fun requestOverlayPermission(context: Context) {
         "package:${context.packageName}".toUri(),
     )
 
-    context.startActivity(intent)
+    try {
+        context.startActivity(intent)
+    } catch (_: ActivityNotFoundException) {
+        // Some builds have no overlay screen, the app details page is the closest place to find the setting
+        context.startActivity(
+            Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                "package:${context.packageName}".toUri(),
+            ),
+        )
+    }
 }
 
 /**

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="server_key_show">Show server key</string>
+    <string name="server_key_hide">Hide server key</string>
+    <string name="permission_granted_tap_again">Permission granted. Tap again.</string>
+    <string name="permission_answered">Permission answered. Tap again.</string>
+    <string name="notifications_off_note">Notifications are off, so a held removal is not shown. Allow them in the app settings.</string>
+    <string name="sync_wifi_skipped">Automatic sync skipped: the Wi-Fi name does not match the chosen network.</string>
+</resources>

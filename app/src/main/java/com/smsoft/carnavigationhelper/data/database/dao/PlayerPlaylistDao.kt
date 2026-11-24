@@ -7,9 +7,6 @@ import androidx.room.Transaction
 import com.smsoft.carnavigationhelper.data.database.entity.Song
 import kotlinx.coroutines.flow.Flow
 
-// Measured loudness of a file, without the image blob
-data class SongLoudness(val contentUri: String, val loudness: Double, val peak: Double)
-
 @Dao
 interface PlayerPlaylistDao {
     // Playable songs only, blacklisted ones are never played
@@ -22,8 +19,13 @@ interface PlayerPlaylistDao {
     @Query("SELECT * FROM ${Song.TABLE_NAME} WHERE id = :id")
     fun get(id: Long): Song?
 
-    @Query("SELECT contentUri, loudness, peak FROM ${Song.TABLE_NAME} WHERE loudness IS NOT NULL AND peak IS NOT NULL")
-    suspend fun getMeasured(): List<SongLoudness>
+    // What a rescan carries over per file, without the image blob
+    @Query("SELECT id, contentUri, isBlacklisted, loudness, peak FROM ${Song.TABLE_NAME}")
+    suspend fun getKept(): List<SongKeep>
+
+    // Every file in the playlist, blacklisted ones included
+    @Query("SELECT contentUri FROM ${Song.TABLE_NAME}")
+    suspend fun getUris(): List<String>
 
     @Query("UPDATE ${Song.TABLE_NAME} SET isBlacklisted = :blacklisted WHERE id = :id")
     suspend fun setBlacklisted(id: Long, blacklisted: Boolean)
@@ -41,13 +43,12 @@ interface PlayerPlaylistDao {
     suspend fun clear()
 
     // One transaction, so a failed insert keeps the old playlist instead of leaving it empty.
-    // Loudness of a file is carried over by its uri, the blacklist resets because new rows default to false
+    // A file that is still there keeps its id, blacklist flag and loudness (by uri, PlaylistRules.carryOver), so a
+    // rescan does not disturb the running player session; files that are gone lose their row
     @Transaction
     suspend fun replaceAll(entities: List<Song>) {
-        val measured = getMeasured().associateBy { it.contentUri }
+        val rows = PlaylistRules.carryOver(entities, getKept())
         clear()
-        insertAll(entities.map { song ->
-            measured[song.contentUri]?.let { song.copy(loudness = it.loudness, peak = it.peak) } ?: song
-        })
+        insertAll(rows)
     }
 }

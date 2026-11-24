@@ -1,0 +1,122 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="vehicle_title">Fahrzeug</string>
+    <string name="vehicle_open_dashboard">Fahrzeug-Dashboard</string>
+
+    <string name="vehicle_adapter_title">Fahrzeugadapter</string>
+    <string name="vehicle_adapter_mock">Mock (simulierte Daten)</string>
+    <string name="vehicle_adapter_real">Echter Adapter (Bluetooth)</string>
+    <string name="vehicle_adapter_paired">Gekoppelter Adapter: %1$s</string>
+    <string name="vehicle_adapter_none">Kein Adapter gekoppelt</string>
+    <string name="vehicle_pair_button">Adapter koppeln</string>
+    <string name="vehicle_forget_button">Adapter entfernen</string>
+    <string name="vehicle_forget_note">Auch in den Android-Bluetooth-Einstellungen entfernen</string>
+    <string name="vehicle_pair_title">Adapter koppeln</string>
+    <string name="vehicle_pair_scanning">Suche nach CarNav-Adaptern…</string>
+    <string name="vehicle_pair_none_found">Noch kein Adapter gefunden. Die Adaptertaste 3 Sekunden halten, um das Kopplungsfenster zu öffnen.</string>
+    <string name="vehicle_pair_hint">Den Adapter wählen, dann den 6-stelligen Passkey vom Etikett im Android-Kopplungsdialog eingeben.</string>
+    <string name="vehicle_pair_pairing">Kopplung läuft…</string>
+    <string name="vehicle_pair_done">Gekoppelt: %1$s</string>
+    <string name="vehicle_pair_scan_again">Erneut suchen</string>
+    <string name="vehicle_close">Schließen</string>
+    <string name="vehicle_problem_permission">Die Bluetooth-Berechtigung fehlt</string>
+    <string name="vehicle_problem_bt_off">Bluetooth ist aus</string>
+    <string name="vehicle_problem_scan_failed">Die Suche ist fehlgeschlagen</string>
+    <string name="vehicle_problem_bond_failed">Kopplung fehlgeschlagen. Passkey prüfen und sicherstellen, dass das Kopplungsfenster des Adapters offen ist.</string>
+    <string name="vehicle_allow_bluetooth">Bluetooth zulassen</string>
+
+    <string name="vehicle_mock_banner">MOCK: simulierte Daten, nicht von einem Auto</string>
+    <string name="vehicle_mock_watermark">MOCK-DATEN</string>
+    <string name="vehicle_link_disconnected">Nicht verbunden</string>
+    <string name="vehicle_link_connecting">Verbindung wird hergestellt…</string>
+    <string name="vehicle_link_connected">Verbunden</string>
+    <string name="vehicle_link_retry">Verbindung wird neu aufgebaut…</string>
+    <string name="vehicle_link_failed">Nicht verfügbar</string>
+    <string name="vehicle_status_line">%1$s · Adapter: %2$s · Auto: %3$s</string>
+    <string name="vehicle_last_error">Letzter Fehler: %1$s (Code %2$s)</string>
+    <string name="vehicle_value_none">—</string>
+    <string name="vehicle_invalid">ungültig</string>
+    <string name="vehicle_age_s">vor %1$d s</string>
+    <string name="vehicle_age_min">vor %1$d Min.</string>
+    <string name="vehicle_age_h">vor %1$d Std.</string>
+    <string name="vehicle_age_unknown">älter als 109 Min.</string>
+
+    <string name="vehicle_tile_soc_display">Ladestand (angezeigt)</string>
+    <string name="vehicle_tile_soc_real">Ladestand (real)</string>
+    <string name="vehicle_tile_hv_power">HV-Leistung</string>
+    <string name="vehicle_tile_battery_temp">Batterietemperatur min. / max.</string>
+    <string name="vehicle_tile_cell_voltage">Zellspannung min. / max. / Delta</string>
+    <string name="vehicle_tile_v12">12-V-Batterie</string>
+    <string name="vehicle_tile_v12_soc">12-V-Ladestand (Schätzung)</string>
+    <string name="vehicle_tile_speed">Geschwindigkeit</string>
+    <string name="vehicle_tile_outside_temp">Außentemperatur</string>
+    <string name="vehicle_tile_odometer">Kilometerstand</string>
+    <string name="vehicle_tile_range">Restreichweite</string>
+    <string name="vehicle_tile_charge_state">Laden</string>
+    <string name="vehicle_tile_charge_power">Ladeleistung</string>
+
+    <string name="vehicle_cells_tap">Tippen für alle Zellen</string>
+    <string name="vehicle_cells_loading">Zellen werden gelesen… %1$d von %2$d</string>
+    <string name="vehicle_cells_failed">Die Zellen konnten nicht gelesen werden</string>
+    <string name="vehicle_cells_title">Alle Zellen (mV)</string>
+    <string name="vehicle_cells_summary">%1$d Zellen, min. %2$d, max. %3$d, Delta %4$d mV</string>
+    <string name="vehicle_cells_unread">–</string>
+
+    <string name="vehicle_scenario_title">Szenario (nur Mock)</string>
+    <string name="vehicle_scenario_speed">Wiedergabegeschwindigkeit</string>
+    <string name="vehicle_scenario_speed_value">×%1$d</string>
+
+    <string name="vehicle_state_boot">startet</string>
+    <string name="vehicle_state_listen_asleep">hört zu, Auto schläft</string>
+    <string name="vehicle_state_awake_passive">Auto wach, hört zu</string>
+    <string name="vehicle_state_active">Abfrage läuft</string>
+    <string name="vehicle_state_charging">Abfrage läuft, lädt</string>
+    <string name="vehicle_state_adapter_sleep">Adapter schläft</string>
+    <string name="vehicle_state_fault">FEHLER</string>
+    <string name="vehicle_state_unknown">unbekannt</string>
+    <string name="vehicle_car_asleep">schläft</string>
+    <string name="vehicle_car_awake_parked">wach, geparkt</string>
+    <string name="vehicle_car_driving">bereit / fährt</string>
+    <string name="vehicle_car_charging_ac">lädt mit AC</string>
+    <string name="vehicle_car_charging_dc">lädt mit DC</string>
+    <string name="vehicle_car_going_to_sleep">schläft gleich ein</string>
+    <string name="vehicle_car_unknown">unbekannt</string>
+
+    <string name="vehicle_charge_unplugged">Nicht angesteckt</string>
+    <string name="vehicle_charge_plugged_idle">Angesteckt, inaktiv</string>
+    <string name="vehicle_charge_ac">AC-Laden</string>
+    <string name="vehicle_charge_dc">DC-Schnellladen</string>
+    <string name="vehicle_charge_complete">Abgeschlossen</string>
+    <string name="vehicle_charge_fault">Ladefehler</string>
+    <string name="vehicle_charge_unknown">unbekannt</string>
+
+    <string name="vehicle_error_none">keiner</string>
+    <string name="vehicle_error_bus_off">CAN-Bus-off</string>
+    <string name="vehicle_error_error_passive">CAN-Error-passive</string>
+    <string name="vehicle_error_bitrate">CAN-Bitrate unbestätigt</string>
+    <string name="vehicle_error_uds_timeout">Auto antwortet nicht (Pause vor erneutem Versuch)</string>
+    <string name="vehicle_error_nrc">Auto lehnte eine Anfrage ab (Pause vor erneutem Versuch)</string>
+    <string name="vehicle_error_watchdog">Adapter-Watchdog-Reset</string>
+    <string name="vehicle_error_brownout">Adapter-Brownout-Reset</string>
+    <string name="vehicle_error_undervoltage">12-V-Unterspannungsschutz</string>
+    <string name="vehicle_error_tx_gate">Sicherheitssperre des Adapters hat ein Frame abgelehnt</string>
+    <string name="vehicle_error_ble_auth">Bluetooth-Authentifizierung fehlgeschlagen</string>
+    <string name="vehicle_error_mock_scenario">Fehler im Mock-Szenario</string>
+    <string name="vehicle_error_unknown">unbekannter Fehler</string>
+
+    <string name="vehicle_issue_not_paired">Kein Adapter gekoppelt. Unter Einstellungen, Fahrzeugadapter koppeln.</string>
+    <string name="vehicle_issue_bluetooth_off">Bluetooth ist aus. Einschalten, die App verbindet sich selbst neu.</string>
+    <string name="vehicle_issue_permission">Die Bluetooth-Berechtigung fehlt.</string>
+    <string name="vehicle_issue_auth_failed">Adapter wurde zurückgesetzt: in den Android-Bluetooth-Einstellungen entfernen und erneut koppeln.</string>
+    <string name="vehicle_issue_protocol_mismatch">Firmware und App-Protokoll passen nicht zusammen. Adapter-Firmware aktualisieren.</string>
+    <string name="vehicle_issue_app_update">App aktualisieren: Der Adapter braucht ein neueres Protokoll. Nur sein Status wird angezeigt.</string>
+    <string name="vehicle_issue_connect_timeout">Adapter nicht gefunden. Er schläft auch, wenn das Auto schläft, und erscheint, sobald das Auto aufwacht.</string>
+    <string name="vehicle_issue_gatt_error">Bluetooth-Verbindungsfehler %1$d</string>
+    <string name="vehicle_issue_service_missing">Dieses Gerät ist kein CarNav-Adapter (Dienst fehlt).</string>
+    <string name="vehicle_issue_mtu_small">Die Bluetooth-Paketgröße ist zu klein (%1$d).</string>
+    <string name="vehicle_issue_adapter_asleep">Adapter schläft. Er erscheint, sobald das Auto aufwacht.</string>
+    <string name="vehicle_issue_cell_unsupported">Dieser Adapter kann keine einzelnen Zellen lesen.</string>
+    <string name="vehicle_issue_cell_timeout">Der Adapter hat die Zellen nicht rechtzeitig gesendet.</string>
+    <string name="vehicle_issue_control_rejected">Der Adapter hat den Befehl abgelehnt (Fehler 0x%1$02X).</string>
+    <string name="vehicle_issue_bad_frames">Der Adapter sendet Daten, die die App nicht lesen kann.</string>
+</resources>

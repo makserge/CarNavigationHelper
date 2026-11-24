@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="button_launch_blocked">Das System hat das Öffnen der App über die schwebende Schaltfläche blockiert. Öffne sie über den Launcher.</string>
+    <string name="button_channel_name">Schwebende Schaltfläche</string>
+    <string name="button_notification_title">Navigationsschaltfläche ist aktiv</string>
+    <string name="button_notification_text">Schaltfläche über der Karte tippen, um zurückzukehren</string>
+    <string name="search_button">Suchen</string>
+    <string name="search_hint">Adresse oder Ort</string>
+    <string name="search_no_data">Keine Adressdaten - unter „Offline-Karten“ herunterladen</string>
+    <string name="search_no_results">Nichts gefunden</string>
+    <string name="search_online_mark">online</string>
+    <string name="search_online_error">Online-Suche fehlgeschlagen</string>
+    <string name="online_search_title">Online-Adresssuche</string>
+    <string name="online_search_switch">Online-Suche nutzen, wenn die Offline-Suche nichts findet</string>
+    <string name="online_search_url_label">Suchserver</string>
+    <string name="online_search_invalid">Eine http://- oder https://-Adresse eingeben</string>
+    <string name="online_search_privacy">Wenn eingeschaltet, werden der in der Suche eingegebene Text und die ungefähre Position (auf etwa 1 km gerundet) an diesen Server gesendet, aber nur, wenn die Offline-Suche nichts findet. Ausgeschaltet bleibt alles auf dem Handy.</string>
+    <string name="road_events_switch">Verkehrsmeldungen (Autobahn)</string>
+    <string name="road_events_privacy">Nur Straßennamen wie A93 werden an die Autobahn-API gesendet, nie die Position. Nur Autobahnen (A) werden abgedeckt: Baustellen auf Bundes- und Landstraßen sind nicht verfügbar und werden nicht angesagt.</string>
+    <string name="road_event_roadworks">Baustelle in %1$s</string>
+    <string name="road_event_warning">Warnung in %1$s</string>
+    <string name="road_event_closure">Sperrung in %1$s</string>
+    <string name="road_event_roadworks_left">Baustelle, noch %1$s</string>
+    <string name="road_event_warning_left">Warnung, noch %1$s</string>
+    <string name="road_event_closure_left">Sperrung, noch %1$s</string>
+    <string name="maps_total_size">Gesamt %1$s</string>
+    <string name="maps_part_line">%1$s, %2$s: %3$s</string>
+    <string name="maps_part_installed">installiert</string>
+    <string name="maps_part_missing">nicht installiert</string>
+    <string name="maps_partial">Teilweise installiert, fehlt: %1$s</string>
+    <string name="maps_complete">Vollständig</string>
+    <string name="maps_kind_map">Karte</string>
+    <string name="maps_kind_routing">Routing</string>
+    <string name="maps_kind_places">Adressen</string>
+    <string name="maps_pack_delete_message">Alle heruntergeladenen Dateien von %1$s löschen (Karte, Routing, Adressen)?</string>
+    <string name="maps_routing_limit">Das Routing nutzt jeweils eine Region (die größte installierte Routingdatei). Routen können noch keine Regionsgrenzen überqueren.</string>
+</resources>
