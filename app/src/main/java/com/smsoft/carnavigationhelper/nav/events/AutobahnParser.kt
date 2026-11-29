@@ -61,18 +61,50 @@ object AutobahnParser {
         val title = text(obj["title"])
         val subtitle = text(obj["subtitle"])
         val identifier = text(obj["identifier"]).ifEmpty { "${type.path}:$lat,$lon:$title" }
+        val displayType = text(obj["display_type"])
+        val desc = lines(obj["description"])
+        val length = geometryLength(geometry).takeIf { it > 0.0 } ?: EventSchedule.lengthMeters(desc) ?: 0.0
+        val symbols = ((obj["impact"] as? JsonObject)?.get("symbols") as? JsonArray)?.mapNotNull { text(it).takeIf { s -> s.isNotEmpty() } }.orEmpty()
         return RoadEvent(
             identifier = identifier,
             type = type,
             title = title,
             subtitle = subtitle,
-            description = lines(obj["description"]),
+            description = desc,
             lat = lat,
             lon = lon,
             blocked = flag(obj["isBlocked"]),
             future = flag(obj["future"]),
             geometry = geometry,
+            displayType = displayType,
+            kind = if (EventSchedule.isRamp(displayType, subtitle, length)) EventKind.RAMP else EventKind.MAINLINE,
+            windows = EventSchedule.windows(desc),
+            maxSpeedKmh = EventSchedule.maxSpeedKmh(desc),
+            lengthMeters = length,
+            startedAtMs = timestamp(obj["startTimestamp"]),
+            delayMinutes = number(obj["delayTimeValue"])?.toInt()?.takeIf { it >= 0 },
+            averageSpeedKmh = number(obj["averageSpeed"])?.toInt()?.takeIf { it > 0 },
+            moving = EventSchedule.isMoving(displayType, length, desc),
+            source = text(obj["source"]).ifEmpty { null },
+            closedLanes = symbols.any { it.equals("CLOSED", ignoreCase = true) },
         )
+    }
+
+    private fun geometryLength(g: List<RoutePoint>): Double {
+        var sum = 0.0
+        for (i in 1 until g.size) sum += g[i - 1].distanceTo(g[i])
+        return sum
+    }
+
+    /** An ISO timestamp with offset or Z, null when missing or unreadable. */
+    private fun timestamp(e: JsonElement?): Long? {
+        val s = text(e)
+        if (s.isEmpty()) return null
+        return try {
+            java.time.OffsetDateTime.parse(s).toInstant().toEpochMilli()
+        } catch (x: Exception) {
+            null
+        }
     }
 
     /** GeoJSON LineString [[lon, lat], ...] of the stretch; bad points are skipped. */

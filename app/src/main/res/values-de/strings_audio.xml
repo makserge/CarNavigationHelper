@@ -46,8 +46,12 @@
     <string name="voice_engine_settings">Einstellungen der Sprachausgabe</string>
     <string name="voice_engine_settings_failed">Dieses Gerät hat keine Einstellungsseite für die Sprachausgabe.</string>
     <string name="audio_lag_title">Audioverzögerung ausgleichen</string>
-    <string name="audio_lag_description">Spricht die Ansagen um diese Zeit früher, wenn der Tonweg den Ton verzögert: Android Auto puffert den Ton 1-2 s, ein langsames Autoradio fügt 0,2-0,5 s hinzu. 0 ms ist aus.</string>
+    <string name="audio_lag_description">Spricht die Ansagen um diese Zeit früher, wenn der Tonweg den Ton verzögert: Android Auto puffert den Ton 1-2 s, ein langsames Autoradio fügt 0,2-0,5 s hinzu. 0 ms ist aus. Ein Wert über 600 ms verlängert auch das unhörbare Wecksignal, das nach Stille vor einer Ansage gespielt wird (bis 1,5 s); erhöhe ihn, wenn das erste Wort noch abgeschnitten wird.</string>
     <string name="audio_lag_value">%1$d ms</string>
+    <string name="prompt_output_title">Ansageausgabe</string>
+    <string name="prompt_output_description">Wohin die gesprochenen Ansagen spielen. Android-Navigationsstream: Die Ansagen kommen wie die Stimme einer Navigations-App (Navigationsstream), nach einem kurzen stillen Vorlauf und ohne Wecksignal. BASS (alt): Die Ansagen spielen im Medienstream dieser App neben der Musik, nach einer Pause mit dem Wecksignal davor. Wirkt ab der nächsten Ansage.</string>
+    <string name="prompt_output_nav">Android-Navigationsstream (Standard)</string>
+    <string name="prompt_output_bass">BASS (alt)</string>
     <string name="keep_path_title">Audiopfad während der Navigation wach halten</string>
     <string name="keep_path_description">Spielt während du navigierst oder eine E-Auto-Etappe fährst (nicht beim Laden) und zwei Minuten danach ein unhörbares Signal in den Audioausgang, damit die Verbindung zum Auto zwischen den Ansagen nicht einschläft und die ersten Worte nicht abgeschnitten werden. Ausgeschaltet spielt dazwischen nichts: Findet eine Ansage die Verbindung schlafend vor, spielt nur kurz davor und während sie gesprochen wird ein unhörbares Signal. Wirkt sofort. Bleibt das Auto nach einer Fahrt auf dieser Box als Audioquelle stehen, schalte das aus.</string>
     <string name="audio_diag_title">Audio-Diagnose</string>
@@ -63,11 +67,12 @@
     <string name="audio_diag_failed">Das Protokoll konnte nicht exportiert werden.</string>
     <string name="audio_diag_share_title">Audio-Diagnose</string>
     <string name="audio_test_title">Audiopfad-Test</string>
-    <string name="audio_test_description">Spielt nach der gewählten Pause 10 kurze Pieptöne im Abstand von 100 ms. Zähle, wie viele du hörst: Jeder fehlende Ton am Anfang sind etwa 100 ms, die verloren gehen, während der Audiopfad aufwacht. Nicht während einer Navigation ausführen.</string>
+    <string name="audio_test_description">Spielt nach der gewählten Pause 10 kurze Pieptöne im Abstand von 100 ms. Zähle, wie viele du hörst: Jeder fehlende Ton am Anfang sind etwa 100 ms, die verloren gehen, während der Audiopfad aufwacht. Mit eingeschaltetem Wecksignal sollten alle 10 zu hören sein; wenn nicht, stelle „Audioverzögerung ausgleichen“ über 600 ms und versuche es noch einmal. Nicht während einer Navigation ausführen.</string>
     <string name="audio_test_idle">Pause vor den Pieptönen</string>
     <string name="audio_test_seconds">%1$d s</string>
     <string name="audio_test_minutes">%1$d min</string>
     <string name="audio_test_keeper">Mit Keep-alive</string>
+    <string name="audio_test_wake">Mit dem Wecksignal vor den Pieptönen (wie bei den Ansagen)</string>
     <string name="audio_test_start">Test starten</string>
     <string name="audio_test_cancel">Abbrechen</string>
     <string name="audio_test_waiting">Warten, Pieptöne in %1$d s</string>

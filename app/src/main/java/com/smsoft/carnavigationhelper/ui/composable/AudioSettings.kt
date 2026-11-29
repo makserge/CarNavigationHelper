@@ -54,6 +54,7 @@ import com.smsoft.carnavigationhelper.audio.Equalizer
 import com.smsoft.carnavigationhelper.audio.MusicSound
 import com.smsoft.carnavigationhelper.audio.MusicSoundRules
 import com.smsoft.carnavigationhelper.nav.MusicDuck
+import com.smsoft.carnavigationhelper.nav.PromptOutputMode
 import com.smsoft.carnavigationhelper.nav.VoiceGain
 import com.smsoft.carnavigationhelper.ui.screen.settings.LocalSettingsPaneHeight
 import com.smsoft.carnavigationhelper.ui.screen.settings.SettingsTabs
@@ -380,6 +381,49 @@ internal fun MusicDuckSection(viewModel: SettingsViewModel) {
     )
 }
 
+/**
+ * "Prompt output": the navigation stream (default: the prompts play as the guidance voice of a navigation app) or the
+ * old BASS output (media stream with the wake pre-roll). Takes effect with the next prompt.
+ */
+@Composable
+internal fun PromptOutputSection(viewModel: SettingsViewModel) {
+    val scope = rememberCoroutineScope()
+    val mode by viewModel.promptOutput.collectAsStateWithLifecycle(initialValue = PromptOutputMode.DEFAULT)
+    SettingsHeader(stringResource(R.string.prompt_output_title))
+    Text(
+        stringResource(R.string.prompt_output_description),
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Row(
+        Modifier.fillMaxWidth().height(SettingsTabs.MIN_ROW_DP.dp).horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        PromptOutputMode.entries.forEach { option ->
+            FilterChip(
+                modifier = Modifier.heightIn(min = 56.dp),
+                selected = option == mode,
+                onClick = { scope.launch { viewModel.setPromptOutput(option) } },
+                label = {
+                    Text(
+                        stringResource(
+                            when (option) {
+                                PromptOutputMode.NAV -> R.string.prompt_output_nav
+                                PromptOutputMode.BASS -> R.string.prompt_output_bass
+                            },
+                        ),
+                    )
+                },
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = MaterialTheme.colorScheme.primary,
+                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                ),
+            )
+        }
+    }
+}
+
 /** "Keep audio path awake during navigation": the switch (default on) with the hint for a car that stays on the box. */
 @Composable
 internal fun KeepPathAwakeSection(viewModel: SettingsViewModel) {
@@ -495,6 +539,7 @@ private fun AudioPathTestSection(diag: AnnounceDiagLog) {
     val scope = rememberCoroutineScope()
     var idleMs by remember { mutableStateOf(PathTestPlan.IDLE_OPTIONS_MS[2]) }
     var withKeeper by remember { mutableStateOf(true) }
+    var withWake by remember { mutableStateOf(false) }
     var job by remember { mutableStateOf<Job?>(null) }
     var status by remember { mutableStateOf<AudioPathTestRunner.Status?>(null) }
     val running = job?.isActive == true
@@ -533,6 +578,11 @@ private fun AudioPathTestSection(diag: AnnounceDiagLog) {
         checked = withKeeper,
         onChange = { if (!running) withKeeper = it },
     )
+    SwitchRow(
+        title = stringResource(R.string.audio_test_wake),
+        checked = withWake,
+        onChange = { if (!running) withWake = it },
+    )
     Row(
         Modifier.fillMaxWidth().padding(top = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -547,7 +597,7 @@ private fun AudioPathTestSection(diag: AnnounceDiagLog) {
                 } else {
                     job = scope.launch {
                         try {
-                            AudioPathTestRunner(context).run(idleMs, withKeeper) { status = it }
+                            AudioPathTestRunner(context).run(idleMs, withKeeper, withWake) { status = it }
                         } catch (e: CancellationException) {
                             throw e
                         }

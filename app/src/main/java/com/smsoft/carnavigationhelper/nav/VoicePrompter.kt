@@ -52,9 +52,17 @@ object AnnounceDistances {
     const val NOW_MAX_METERS = 350.0
     const val MIN_GAP_METERS = 60.0
 
-    fun thresholds(speedMps: Float, speech: SpeechSeconds = SpeechSeconds.DEFAULT): AnnounceThresholds {
+    /**
+     * [extraStartSeconds]: the first word comes this much later than usual after the prompt was handed over (the wake
+     * pre-roll of a path that is not proven awake, [PathWake.extraStartDelayMs]): the prompt starts that much earlier.
+     */
+    fun thresholds(
+        speedMps: Float,
+        speech: SpeechSeconds = SpeechSeconds.DEFAULT,
+        extraStartSeconds: Double = 0.0,
+    ): AnnounceThresholds {
         val v = if (speedMps.isNaN() || speedMps <= 0f) VoicePrompter.DEFAULT_SPEED_MPS.toDouble() else speedMps.toDouble()
-        val lag = AudioLag.seconds()
+        val lag = AudioLag.seconds() + (if (extraStartSeconds.isNaN()) 0.0 else extraStartSeconds.coerceIn(0.0, PathWake.MAX_MS / 1000.0))
         val now = (v * (NOW_LEAD_SECONDS + speech.now + ALLOWANCE_SECONDS + lag)).coerceIn(NOW_MIN_METERS, NOW_MAX_METERS)
         val near = (v * (NEAR_LEAD_SECONDS + speech.near + ALLOWANCE_SECONDS + lag)).coerceIn(NEAR_MIN_METERS, NEAR_MAX_METERS)
             .coerceAtLeast(now + MIN_GAP_METERS)
@@ -73,6 +81,8 @@ object AnnounceDistances {
 class VoicePrompter(
     route: Route,
     private val language: NavLanguage,
+    /** Seconds the first word of a prompt started now would come later than usual ([Speaker.extraStartDelaySeconds]). */
+    private val extraStartSeconds: () -> Double = { 0.0 },
     /** The length in seconds of a phrase when it is known (rendered audio), else null: it is estimated from the text. */
     private val knownSpeechSeconds: (String) -> Double? = { null },
 ) {
@@ -113,7 +123,7 @@ class VoicePrompter(
         val nowText = m.instruction.ifBlank { long }.trim()
         // The distance phrase of the far and near prompts is about "In 500 meters. " long
         val far = speechSeconds(DistancePhrases.inDistance(500.0, language) + ". " + long)
-        return AnnounceDistances.thresholds(speed, SpeechSeconds(far = far, near = far, now = speechSeconds(nowText)))
+        return AnnounceDistances.thresholds(speed, SpeechSeconds(far = far, near = far, now = speechSeconds(nowText)), extraStartSeconds())
     }
 
     // Per maneuver: the highest stage spoken or skipped (0 none, 1 far, 2 near, 3 now)

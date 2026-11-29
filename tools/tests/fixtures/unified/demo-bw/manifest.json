@@ -1,0 +1,18 @@
+{
+  "id": "demo-bw",
+  "name": {
+    "de": "demo-bw",
+    "en": "demo-bw"
+  },
+  "bounds": [
+    8.9,
+    47.5,
+    13.9,
+    50.6
+  ],
+  "version": "2026-11-25",
+  "source": "fixture",
+  "license": "ODbL",
+  "created": "2026-11-25T10:00:00Z",
+  "routingGroup": "germany"
+}

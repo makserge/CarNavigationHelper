@@ -135,6 +135,7 @@ class UserPreferencesRepository @Inject constructor(
         // Road events from the Autobahn open API during own navigation, on by default. Only road names are sent
         const val DEFAULT_ROAD_EVENTS_ENABLED = true
         val ROAD_EVENTS_ENABLED = booleanPreferencesKey("road_events_enabled")
+        val ROAD_SOURCES_DISABLED = stringPreferencesKey("road_sources_disabled")
         // Bottom bar of the navigation: the arrival clock time (true) or the time left is the big value
         const val DEFAULT_NAV_SHOW_ARRIVAL = true
         val NAV_SHOW_ARRIVAL = booleanPreferencesKey("nav_show_arrival")
@@ -154,6 +155,8 @@ class UserPreferencesRepository @Inject constructor(
         val VOICE_GAIN_DB = doublePreferencesKey("voice_gain_db")
         // Delay of the audio path in ms: prompts are spoken this much earlier
         val AUDIO_LAG_MS = intPreferencesKey("audio_lag_ms")
+        // Where the rendered prompts play: "nav" = AudioTrack on the navigation guidance usage (default), "bass" = the old BASS output
+        val PROMPT_OUTPUT = stringPreferencesKey("prompt_output")
         // Keeps the audio path to the car awake during a navigation or EV trip (an inaudible keep-alive stream)
         const val DEFAULT_KEEP_PATH_AWAKE = true
         val KEEP_PATH_AWAKE = booleanPreferencesKey("keep_audio_path_awake")
@@ -309,6 +312,10 @@ class UserPreferencesRepository @Inject constructor(
     val roadEventsEnabledFlow: Flow<Boolean> = preferencesFlow
         .map { preferences -> preferences[ROAD_EVENTS_ENABLED] ?: DEFAULT_ROAD_EVENTS_ENABLED }
 
+    /** Ids of the road data sources the user switched off (all are on by default). */
+    val disabledRoadSourcesFlow: Flow<Set<String>> = preferencesFlow
+        .map { preferences -> preferences[ROAD_SOURCES_DISABLED].orEmpty().split(',').filter { it.isNotBlank() }.toSet() }
+
     val onlineSearchEnabledFlow: Flow<Boolean> = preferencesFlow
         .map { preferences -> preferences[ONLINE_SEARCH_ENABLED] ?: DEFAULT_ONLINE_SEARCH_ENABLED }
 
@@ -340,6 +347,13 @@ class UserPreferencesRepository @Inject constructor(
 
     val audioLagMsFlow: Flow<Int> = preferencesFlow
         .map { preferences -> com.smsoft.carnavigationhelper.nav.AudioLag.clamp(preferences[AUDIO_LAG_MS] ?: com.smsoft.carnavigationhelper.nav.AudioLag.DEFAULT_MS) }
+
+    val promptOutputFlow: Flow<com.smsoft.carnavigationhelper.nav.PromptOutputMode> = preferencesFlow
+        .map { preferences -> com.smsoft.carnavigationhelper.nav.PromptOutputMode.fromKey(preferences[PROMPT_OUTPUT]) }
+
+    suspend fun setPromptOutput(mode: com.smsoft.carnavigationhelper.nav.PromptOutputMode) {
+        dataStore.edit { preferences -> preferences[PROMPT_OUTPUT] = mode.key }
+    }
 
     val keepPathAwakeFlow: Flow<Boolean> = preferencesFlow
         .map { preferences -> preferences[KEEP_PATH_AWAKE] ?: DEFAULT_KEEP_PATH_AWAKE }
@@ -588,6 +602,14 @@ class UserPreferencesRepository @Inject constructor(
 
     suspend fun setRoadEventsEnabled(enabled: Boolean) {
         dataStore.edit { preferences -> preferences[ROAD_EVENTS_ENABLED] = enabled }
+    }
+
+    suspend fun setRoadSourceEnabled(id: String, enabled: Boolean) {
+        dataStore.edit { preferences ->
+            val off = preferences[ROAD_SOURCES_DISABLED].orEmpty().split(',').filter { it.isNotBlank() }.toMutableSet()
+            if (enabled) off.remove(id) else off.add(id)
+            preferences[ROAD_SOURCES_DISABLED] = off.sorted().joinToString(",")
+        }
     }
 
     suspend fun setNavLanguage(tag: String) {

@@ -423,6 +423,7 @@ class RegionDownloader(
             if (unpack.exists() && !coroutineContext.isActive) unpack.delete()
         }
         RegionStore.deletePart(dir, region.fileName)
+        RegionStore.deleteSupersededRouting(dir, region.fileName)
         onChanged()
         return Attempt(null, false)
     }
@@ -664,6 +665,7 @@ class RegionDownloader(
             return RegionDownloadError.Storage
         }
         RegionStore.deletePart(dir, region.fileName)
+        RegionStore.deleteSupersededRouting(dir, region.fileName)
         onChanged()
         return null
     }

@@ -24,12 +24,12 @@ class EventFilterTest {
     }
 
     @Test
-    fun keepsOnlyEventsWithin300MetersOfTheLine() {
-        // 0.002 degrees of longitude at 49 N are about 146 m, 0.005 are about 365 m
-        val events = listOf(event("beside", 49.05, 11.002), event("farAside", 49.05, 11.005), event("online", 49.06))
+    fun keepsOnlyPointEventsWithin40MetersOfTheLine() {
+        // 0.0003 degrees of longitude at 49 N are about 22 m, 0.002 are about 146 m
+        val events = listOf(event("beside", 49.05, 11.0003), event("farAside", 49.05, 11.002), event("online", 49.06))
         val result = EventFilter.filter(events, shape, 0.0)
         assertEquals(listOf("beside", "online"), result.map { it.event.identifier })
-        assertEquals(146.0, result[0].offsetMeters, 5.0)
+        assertEquals(22.0, result[0].offsetMeters, 3.0)
     }
 
     @Test
@@ -41,7 +41,7 @@ class EventFilterTest {
 
     @Test
     fun eventsBeforeStartOrAfterEndOutsideReachAreDropped() {
-        val events = listOf(event("beforeStart", 48.99), event("afterEnd", 49.11), event("justAfterEnd", 49.1005))
+        val events = listOf(event("beforeStart", 48.99), event("afterEnd", 49.11), event("justAfterEnd", 49.1003))
         val result = EventFilter.filter(events, shape, 0.0)
         assertEquals(listOf("justAfterEnd"), result.map { it.event.identifier })
         assertEquals(11_120.0, result[0].distanceAlongMeters, 5.0)
@@ -92,9 +92,9 @@ class EventFilterTest {
             val start = rnd.nextInt(19_000)
             when (i % 4) {
                 // along the route, 20 m aside, same direction, 1 to 6 km long
-                0, 1 -> events += geoEvent("on$i", (start until start + 70 + rnd.nextInt(330)).map { RoutePoint(long[it].lat, 11.0003) })
+                0, 1 -> events += geoEvent("on$i", (start until start + 70 + rnd.nextInt(330)).map { RoutePoint(long[it].lat, 11.00015) })
                 // the other carriageway: runs south
-                2 -> events += geoEvent("opp$i", (start until start + 200).reversed().map { RoutePoint(long[it].lat, 11.0003) })
+                2 -> events += geoEvent("opp$i", (start until start + 200).reversed().map { RoutePoint(long[it].lat, 11.00015) })
                 // a point far away from the route
                 else -> events += RoadEvent("far$i", RoadEventType.WARNING, "x", "", emptyList(), 48.0 + rnd.nextDouble() * 2.7, 12.5, false, false)
             }
@@ -113,7 +113,7 @@ class EventFilterTest {
     fun geometryIsThinnedToAtMostAFewSamples() {
         // 100 km geometry with 5000 points beside the route; still matched along its whole length
         val long = (0 until 7000).map { RoutePoint(48.0 + it * 0.000135, 11.0) }
-        val e = geoEvent("long", (500 until 5500).map { RoutePoint(long[it].lat, 11.0003) })
+        val e = geoEvent("long", (500 until 5500).map { RoutePoint(long[it].lat, 11.00015) })
         val r = EventFilter.project(listOf(e), long).single()
         assertEquals(500 * 15.0, r.distanceAlongMeters, 200.0)
         assertEquals(5499 * 15.0, r.endAlongMeters, 200.0)
@@ -121,7 +121,7 @@ class EventFilterTest {
 
     @Test
     fun otherCarriagewayIsIgnoredButSameDirectionAndPointEventsStay() {
-        val north = (0..40).map { RoutePoint(49.0 + it * 0.001, 11.0003) }
+        val north = (0..40).map { RoutePoint(49.0 + it * 0.001, 11.00015) }
         val south = north.reversed()
         val result = EventFilter.project(
             listOf(geoEvent("same", north), geoEvent("against", south), event("point", 49.02)), shape,
@@ -130,16 +130,64 @@ class EventFilterTest {
     }
 
     @Test
-    fun crossingAtRightAngleIsNotTreatedAsOtherCarriageway() {
+    fun aCrossingRoadAtRightAngleTouchesTheRouteInOneSampleOnlyAndIsNotPlaced() {
         // A bridge over the route: west to east, 90 degrees from the route
         val cross = (-5..5).map { RoutePoint(49.05, 11.0 + it * 0.0003) }
-        assertEquals(1, EventFilter.project(listOf(geoEvent("cross", cross)), shape).size)
+        assertTrue(EventFilter.project(listOf(geoEvent("cross", cross)), shape).isEmpty())
     }
 
     @Test
     fun geometryEventAside100mIsDroppedButPointEventAt146mStays() {
         val aside = (0..10).map { RoutePoint(49.03 + it * 0.001, 11.0025) } // about 183 m aside
         assertTrue(EventFilter.project(listOf(geoEvent("aside", aside)), shape).isEmpty())
+    }
+
+    private fun placed(id: String, start: Double, end: Double = start) =
+        RouteEvent(event(id, 49.0), start, 0.0, end)
+
+    @Test
+    fun theNextEventIsTheOneWhoseBeginningComesFirst() {
+        val events = listOf(placed("long", 1_000.0, 26_000.0), placed("site", 18_000.0, 19_000.0), placed("point", 30_000.0))
+        // Ahead of everything: the nearest beginning
+        assertEquals("long", EventFilter.next(events, 0.0)!!.event.identifier)
+        // Inside the long stretch with 21 km left, the site begins in 3 km: its beginning is shown, not the far end
+        assertEquals("site", EventFilter.next(events, 15_000.0)!!.event.identifier)
+        // Inside both: the end that comes first
+        assertEquals("site", EventFilter.next(events, 18_500.0)!!.event.identifier)
+        // Behind the site: the long stretch again, although the site is still in the list (not yet filtered)
+        assertEquals("long", EventFilter.next(events, 19_500.0)!!.event.identifier)
+        // The end of the stretch in 500 m is nearer than the next beginning in 4.5 km
+        assertEquals("long", EventFilter.next(events, 25_500.0)!!.event.identifier)
+        assertEquals("point", EventFilter.next(events, 26_500.0)!!.event.identifier)
+        assertEquals(null, EventFilter.next(events, 30_500.0))
+        assertEquals(null, EventFilter.next(emptyList(), 0.0))
+    }
+
+    @Test
+    fun insideAnyStretchTheNoticeKeepsItsRankWhateverEventItShows() {
+        val events = listOf(placed("long", 1_000.0, 26_000.0), placed("site", 18_000.0, 19_000.0), placed("point", 30_000.0))
+        // Ahead of everything: the distance to the first beginning
+        assertEquals(1_000.0, EventFilter.noticeMeters(events, 0.0)!!, 1e-6)
+        // Inside the long stretch the pill shows the site that begins in 3 km, but the car IS in roadworks: rank 0, so
+        // a charging stop in 2 km does not take the pill (it never did inside a stretch)
+        assertEquals("site", EventFilter.next(events, 15_000.0)!!.event.identifier)
+        assertEquals(0.0, EventFilter.noticeMeters(events, 15_000.0)!!, 0.0)
+        assertEquals(0.0, EventFilter.noticeMeters(events, 18_500.0)!!, 0.0)
+        // Behind the stretches: the distance to the point event; behind everything: nothing
+        assertEquals(3_500.0, EventFilter.noticeMeters(events, 26_500.0)!!, 1e-6)
+        assertEquals(null, EventFilter.noticeMeters(events, 30_500.0))
+        assertEquals(null, EventFilter.noticeMeters(emptyList(), 0.0))
+        // A point event the car stands on is no stretch
+        assertEquals(0.0, EventFilter.noticeMeters(listOf(placed("p", 500.0)), 500.0)!!, 0.0)
+    }
+
+    @Test
+    fun ofABeginningAndAnEndAtTheSamePlaceTheBeginningWins() {
+        // One stretch ends where the next begins
+        val events = listOf(placed("first", 0.0, 5_000.0), placed("second", 5_000.0, 9_000.0))
+        assertEquals("second", EventFilter.next(events, 4_000.0)!!.event.identifier)
+        // A stretch the car has just entered is shown with what is left of it
+        assertEquals("second", EventFilter.next(events, 5_001.0)!!.event.identifier)
     }
 
     @Test

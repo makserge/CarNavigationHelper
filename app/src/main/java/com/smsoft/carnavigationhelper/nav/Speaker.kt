@@ -17,10 +17,10 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
 import android.util.Log
-import com.smsoft.carnavigationhelper.audio.KeepAliveSignal
 import com.smsoft.carnavigationhelper.audio.PathReadiness
 import com.smsoft.carnavigationhelper.audio.Pcm
 import com.smsoft.carnavigationhelper.audio.VoiceChain
+import com.smsoft.carnavigationhelper.audio.WakeSignal
 import com.smsoft.carnavigationhelper.diag.AnnounceDiagLog
 import com.smsoft.carnavigationhelper.diag.PromptDiag
 import com.un4seen.bass.BassPromptPlayer
@@ -62,6 +62,16 @@ interface Speaker {
 
     /** The setting "keep audio path awake during navigation". Default: ignored. */
     fun setKeepPathAwake(enabled: Boolean) {}
+
+    /** The setting "Prompt output": navigation stream (AudioTrack) or the old BASS output. Default: ignored. */
+    fun setPromptOutput(mode: PromptOutputMode) {}
+
+    /**
+     * Seconds the first word of a prompt handed over now would come later than usual: the duck pad next to the own
+     * music on the navigation stream ([NavStreamStart]), or, with the BASS output, the wake pre-roll of a path that is
+     * not proven awake ([PathWake]). The prompts are started that much earlier. Default: 0.
+     */
+    fun extraStartDelaySeconds(): Double = 0.0
 
     /**
      * Speaks [text] now with the voice [voiceName] ("" or null = automatic), cutting what is spoken: the play button
@@ -137,14 +147,19 @@ class UtteranceTracker {
  * own BASS output ([BassPromptPlayer]), mixed with the app's music, which is lowered in the app ([OwnAnnouncement] ->
  * BassPlayer) by the "music level during announcements" setting. So the car sees one media player only: no player of
  * the engine, no new player per prompt, and no audio focus request while the own music plays. Without own music the
- * output has to start first. During a navigation or EV trip (and two minutes after) the [AudioPathKeeper] holds the
+ * output has to start first. (That is the old "BASS" output; since 2026-11-26 the default output of the rendered
+ * prompts is an AudioTrack on the navigation guidance usage, see [PromptPlayer], [AudioTrackPromptSink] and the setting
+ * "Prompt output". Everything below about the wake pre-roll applies to the BASS output only.) During a navigation or EV trip (and two minutes after) the [AudioPathKeeper] holds the
  * audio path awake with a permanent inaudible keep-alive stream in the same output, so the first prompt of a burst needs
  * a short lead-in only; without it the prompt first waits for the output to run (a primer stream whose position must
- * advance, [AudioPathPolicy]) and gets a longer lead-in. When another app plays music the transient MAY_DUCK focus with
- * the navigation guidance usage is requested, so that app lowers its music (as Waze does).
+ * advance, [AudioPathPolicy]) and gets a longer lead-in. None of this proves that what sits behind Android (adapter,
+ * head unit, amplifier) is awake, so a prompt that starts when no sound with a real level left the output a moment ago
+ * begins with the wake pre-roll instead of silence ([PathWake], [com.smsoft.carnavigationhelper.audio.WakeSignal]).
+ * When another app plays music the transient MAY_DUCK focus with the navigation guidance usage is requested, so that
+ * app lowers its music (as Waze does).
  *
  * A prompt whose rendering fails (or comes too late) falls back to the "system voice": the engine plays it itself on
- * the navigation guidance channel (focus unless the own music plays, a real silent lead-in).
+ * the navigation guidance channel (focus unless the own music plays, the wake tone as a primer until the engine starts).
  *
  * A routine prompt waits behind the open ones (also while they are still rendered); a more urgent one cuts them
  * ([PromptQueue], [InterruptRule]). Each prompt writes one line to the log: adb logcat -s AnnounceAudio.
@@ -175,6 +190,15 @@ class AndroidSpeaker(context: Context) : Speaker {
         // The wait for the path to run before the prompt started (cold start): ms and how it ended
         var readyWaitMs: Long? = null
         var readyResult: String? = null
+        // Ms of wake signal played before the words ([PathWake]; the primer of the system voice), 0 = none; how long the
+        // output had been without sound when the prompt started, null = never had any
+        var wakeMs = 0
+        var silentMs: Long? = null
+        // The start rule of the burst for this prompt, and what the output in use made of it (lead-in, pad, wake)
+        var begin: PromptStartRule.Start? = null
+        var out: PromptOutputMode = PromptOutputMode.BASS
+        var outFallback: String? = null
+        var started: PromptStartRule.Start? = null
     }
 
     private val appContext = context.applicationContext
@@ -221,7 +245,6 @@ class AndroidSpeaker(context: Context) : Speaker {
 
     // What plays: a BASS stream, or an utterance of the engine (after its lead-in)
     private var playingId = -1L
-    private var playingHandle = 0
     private var playingUtterance: String? = null
     private var primer: AudioTrack? = null
     private var primerDone: Runnable? = null
@@ -248,6 +271,11 @@ class AndroidSpeaker(context: Context) : Speaker {
     private var cutPending = false
     // End of the last own prompt (elapsedRealtime), 0 = none yet in this process
     private var lastSoundEndMs = 0L
+    // From when the mixed prompt that plays now is sound of the output: its start with a wake pre-roll, else its first
+    // word (after the silent lead-in and pad); 0 = nothing plays
+    private var soundFromMs = 0L
+    private var soundStartedMs = 0L
+    private var soundRate = 0
     // The diagnostics line of a system voice prompt, written when the engine starts (or the prompt ends)
     private var systemTrace: PromptDiag? = null
 
@@ -265,6 +293,12 @@ class AndroidSpeaker(context: Context) : Speaker {
         configureEngine(engine, request.language, request.voiceName)
     }
     private val promptPlayer = BassPromptPlayer()
+    // Plays the rendered prompts: an AudioTrack on the navigation guidance usage (default) or the BASS push stream
+    private val promptOutput = PromptPlayer(
+        create = { out -> if (out == PromptOutputMode.NAV) AudioTrackPromptSink() else BassPromptSink(promptPlayer, mainHandler) },
+        post = { mainHandler.post(it) },
+        log = { Log.w(TAG, it) },
+    )
 
     private val progress = object : UtteranceProgressListener() {
         override fun onStart(utteranceId: String?) {
@@ -301,10 +335,10 @@ class AndroidSpeaker(context: Context) : Speaker {
 
     override fun setVolume(percent: Int) = onMain {
         volumePercent = VoiceVolume.clamp(percent)
-        if (playingHandle != 0) {
-            com.un4seen.bass.BASS.BASS_ChannelSetAttribute(playingHandle, com.un4seen.bass.BASS.BASS_ATTRIB_VOL, volumePercent / 100f)
-        }
+        promptOutput.setVolume(volumePercent / 100f)
     }
+
+    override fun setPromptOutput(mode: PromptOutputMode) = onMain { promptOutput.setMode(mode) }
 
     override fun setVoiceGainDb(db: Double) = onMain { voiceGainDb = VoiceGain.clamp(db) }
 
@@ -317,6 +351,12 @@ class AndroidSpeaker(context: Context) : Speaker {
     override fun setTripActive(source: String, active: Boolean) = onMain { keeper.setTripActive(source, active) }
 
     override fun setKeepPathAwake(enabled: Boolean) = onMain { keeper.setEnabled(enabled) }
+
+    // Read by the navigation loop on its own thread: only synchronized and volatile state is touched
+    override fun extraStartDelaySeconds(): Double = when (promptOutput.effectiveMode()) {
+        PromptOutputMode.NAV -> NavStreamStart.extraStartDelayMs(OwnMusic.playing.value) / 1000.0
+        PromptOutputMode.BASS -> OutputSound.extraStartDelayMs(SystemClock.elapsedRealtime()) / 1000.0
+    }
 
     // ---- Engine ----
 
@@ -591,7 +631,10 @@ class AndroidSpeaker(context: Context) : Speaker {
 
     private fun start(entry: PromptQueue.Entry<Job>) {
         val job = entry.item
-        val mixedOk = job.rendered != null && promptPlayer.ensureOutput()
+        val out = promptOutput.effectiveMode()
+        job.out = out
+        // The BASS output has to start first; an AudioTrack is made when the prompt starts (a failure there falls back)
+        val mixedOk = job.rendered != null && (out == PromptOutputMode.NAV || promptPlayer.ensureOutput())
         val first = !burstOpen
         if (first && !openBurst(mixedOk)) return
         // Decided per prompt, not per burst: a prompt that replaces a cut one may meet a path that only just started
@@ -605,9 +648,12 @@ class AndroidSpeaker(context: Context) : Speaker {
             followsCut = cutPending,
         )
         cutPending = false
-        val lead = begin.leadMs
-        val pad = begin.padMs
-        val wait = begin.waitForReady
+        job.begin = begin
+        // BASS output: whatever the rule says about the keep-alive and the music, only sound that really left the output
+        // a moment ago proves the path awake. Otherwise the time before the words becomes the wake pre-roll ([PathWake]).
+        // Navigation stream: no pre-roll, no wait for the path, a short lead-in ([NavStreamStart])
+        val woken = startFor(job, out)
+        val wait = woken.waitForReady
         // A keep-alive that plays now stays until the burst ends, however long the prompts take
         if (!wait && keeper.running) keeper.ensureRunning()
         queue.markPlaying(entry.id)
@@ -615,11 +661,23 @@ class AndroidSpeaker(context: Context) : Speaker {
         OwnAnnouncement.edge(SystemClock.elapsedRealtime())
         // Nothing keeps the path awake: the keep-alive starts now and the prompt waits until its position advances
         if (wait && keeper.ensureRunning()) {
-            waitForPath(entry.id, job) { launch(entry, job, lead, pad, mixedOk) }
+            waitForPath(entry.id, job) { launch(entry, job, mixedOk) }
         } else {
             if (wait) job.readyResult = "skip"
-            launch(entry, job, lead, pad, mixedOk)
+            launch(entry, job, mixedOk)
         }
+    }
+
+    // Lead-in, pad and wake of the prompt for the output [out] (the BASS output after a fallback asks again)
+    private fun startFor(job: Job, out: PromptOutputMode): PromptStartRule.Start {
+        val begin = job.begin ?: PromptStartRule.Start(0, 0, false)
+        val nowMs = SystemClock.elapsedRealtime()
+        val silent = OutputSound.activity.silentMs(nowMs)
+        job.silentMs = silent
+        val st = if (out == PromptOutputMode.NAV) NavStreamStart.decide(begin)
+        else PathWake.apply(begin, silent, OutputSound.activity.runMs(), AudioLag.currentMs)
+        job.started = st
+        return st
     }
 
     // Polls the position of the keep-alive stream every 10 ms until it shows the output runs, at most READY_TIMEOUT_MS
@@ -644,24 +702,27 @@ class AndroidSpeaker(context: Context) : Speaker {
         poll.run()
     }
 
-    // The prompt starts to sound: BASS stream, or the engine
-    private fun launch(entry: PromptQueue.Entry<Job>, job: Job, lead: Int, pad: Int, mixedOk: Boolean) {
+    // The prompt starts to sound: the navigation stream or the BASS stream, or the engine
+    private fun launch(entry: PromptQueue.Entry<Job>, job: Job, mixedOk: Boolean) {
         val pcm = job.rendered
         val idle = sinceLastPromptMs()
-        if (mixedOk && pcm != null && startMixed(entry.id, pcm, lead + pad)) {
+        if (mixedOk && pcm != null && startMixed(entry.id, job, pcm)) {
+            val st = job.started ?: PromptStartRule.Start(0, 0, false)
+            if (st.wake) job.wakeMs = st.leadMs + st.padMs
             val route = if (OwnMusic.playing.value) AnnouncementRoute.MIX_WITH_MUSIC else AnnouncementRoute.MIX_ALONE
-            logPrompt(job, route, lead, pcm.durationMs)
-            traceMixed(job, route, lead, pad, pcm, idle)
+            logPrompt(job, route, st.leadMs, pcm.durationMs)
+            traceMixed(job, route, st.leadMs, st.padMs, pcm, idle)
             return
         }
-        // Not rendered, or the BASS output does not play: the engine speaks it itself
+        // Not rendered, or no output plays it: the engine speaks it itself
         job.systemFallback = true
         job.fallbackReason = when {
             job.deadlineMissed -> PromptDeadline.REASON
             pcm == null -> "render-failed"
-            else -> "bass-refused"
+            else -> if (job.out == PromptOutputMode.NAV) "nav-and-bass-refused" else "bass-refused"
         }
         Log.w(TAG, "prompt falls back to the system voice (${job.fallbackReason})")
+        val lead = job.started?.leadMs ?: 0
         startSystem(entry.id, job, lead)
         logPrompt(job, AnnouncementRoute.SYSTEM_VOICE, lead, 0)
         if (playingId == entry.id) systemTrace = baseDiag(job, AnnouncementRoute.SYSTEM_VOICE, lead, 0, idle)
@@ -719,18 +780,38 @@ class AndroidSpeaker(context: Context) : Speaker {
         OwnAnnouncement.set(false)
     }
 
-    private fun startMixed(id: Long, pcm: Pcm, leadMs: Int): Boolean {
-        val samples = VoiceChain.playback(pcm, voiceGainDb, leadMs)
-        val handle = promptPlayer.play(samples, pcm.sampleRate, volumePercent / 100f) { channelHandle ->
-            mainHandler.post { if (channelHandle == playingHandle) promptDone(id) }
-        }
-        if (handle == 0) return false
-        playingHandle = handle
-        armWatchdog(id, samples.size * 1000L / pcm.sampleRate + WATCHDOG_EXTRA_MS)
+    // Plays the rendered prompt on the output in use. The lead-in is part of the samples; the wake pre-roll only exists
+    // for the BASS output ([PathWake]): it is asked for there, also when the navigation stream failed and BASS takes over
+    private fun startMixed(id: Long, job: Job, pcm: Pcm): Boolean {
+        val volume = volumePercent / 100f
+        val gainDb = voiceGainDb
+        val started = promptOutput.play(
+            requestFor = { out ->
+                val st = if (out == job.out) job.started ?: startFor(job, out) else startFor(job, out)
+                job.started = st
+                // The voice gain is in the samples (limiter after it); the track volume is the voice volume setting only
+                PromptRequest(VoiceChain.playback(pcm, gainDb, st.leadMs + st.padMs, st.wake, WakeSignal.gainFor(volume)), pcm.sampleRate, volume)
+            },
+            onEnd = { ended ->
+                if (!ended.completed) Log.w(TAG, "prompt output ${ended.out} ended with an error")
+                promptDone(id)
+            },
+        ) ?: return false
+        job.out = started.out
+        job.outFallback = started.fallbackReason
+        val st = job.started ?: PromptStartRule.Start(0, 0, false)
+        val leadMs = st.leadMs + st.padMs
+        val startedMs = SystemClock.elapsedRealtime()
+        soundFromMs = if (st.wake) startedMs else startedMs + leadMs
+        soundStartedMs = startedMs
+        soundRate = pcm.sampleRate
+        armWatchdog(id, leadMs + pcm.durationMs + WATCHDOG_EXTRA_MS)
         return true
     }
 
     private fun startSystem(id: Long, job: Job, leadMs: Int) {
+        // The wake tone as a primer belongs to the old output only; on the navigation stream the engine starts after a short silence
+        val primerAllowed = job.out == PromptOutputMode.BASS
         val engine = tts
         if (engine == null || !ready) {
             promptDone(id)
@@ -774,7 +855,11 @@ class AndroidSpeaker(context: Context) : Speaker {
                 mainHandler.postDelayed(safety, PrimerRule.safetyDelayMs(true) ?: PrimerRule.SAFETY_MS)
             }
         }
-        if (leadMs > 0 && startPrimer(attributes)) {
+        if (leadMs > 0 && primerAllowed && startPrimer(attributes)) {
+            job.wakeMs = leadMs
+            primerDone = speakNow
+            mainHandler.postDelayed(speakNow, leadMs.toLong())
+        } else if (leadMs > 0 && !primerAllowed) {
             primerDone = speakNow
             mainHandler.postDelayed(speakNow, leadMs.toLong())
         } else {
@@ -782,8 +867,9 @@ class AndroidSpeaker(context: Context) : Speaker {
         }
     }
 
-    // Plays real sound with [attributes] until it is released: very low dither in a loop (it wakes the output, unlike the
-    // engine's silence, which only waits, and unlike zeros, which a level-detecting adapter does not count as sound)
+    // Plays real sound with [attributes] until it is released: the wake tone with the dither in a loop (it wakes the
+    // output, unlike the engine's silence, which only waits, and unlike zeros or the dither alone, which a level-detecting
+    // adapter does not count as sound)
     private fun startPrimer(attributes: AudioAttributes): Boolean {
         val frames = LEAD_IN_RATE
         val samples = frames * 2
@@ -806,7 +892,7 @@ class AndroidSpeaker(context: Context) : Speaker {
         }
         return try {
             val data = ShortArray(samples)
-            KeepAliveSignal().fillPcm16(data)
+            WakeSignal.fillLoopPcm16(data, 2, LEAD_IN_RATE)
             track.write(data, 0, samples)
             track.setLoopPoints(0, frames, -1)
             track.play()
@@ -866,8 +952,16 @@ class AndroidSpeaker(context: Context) : Speaker {
         watchdog = null
         pendingStart?.let { mainHandler.removeCallbacks(it) }
         pendingStart = null
-        if (playingHandle != 0) promptPlayer.free(playingHandle)
-        playingHandle = 0
+        // The wake pre-roll and the words of a mixed prompt were sound of the output, whether it ended by itself or is cut
+        // now: a prompt that replaces a cut one only gets the rest of the pre-roll ([PathWake.preRollMs])
+        val nowMs = SystemClock.elapsedRealtime()
+        // A prompt that is still playing is cut here (it fades out); one that ended by itself has no output left
+        val cutFrames = promptOutput.stop(CUT_FADE_MS)
+        if (soundFromMs != 0L) {
+            val end = PlayedSpan.endMs(soundStartedMs, nowMs, cutFrames, soundRate)
+            if (end > soundFromMs) OutputSound.activity.heardSpan(soundFromMs, end)
+        }
+        soundFromMs = 0L
         // The primer plays until the engine started (or this): whatever ended the prompt, it goes now
         releasePrimer()
         systemTrace?.let { systemTrace = null; diagLog.prompt(it) }
@@ -899,7 +993,9 @@ class AndroidSpeaker(context: Context) : Speaker {
                 priority = job.priority,
                 text = job.text,
                 fallbackReason = job.fallbackReason,
-            ) + " gain=${voiceGainDb}dB vol=$volumePercent%",
+                out = if (route == AnnouncementRoute.SYSTEM_VOICE) null else job.out.key,
+            ) + (job.outFallback?.let { " outFallback=$it" } ?: "") + " gain=${voiceGainDb}dB vol=$volumePercent%" +
+                " wake=" + (if (job.wakeMs > 0) "${job.wakeMs}ms" else "no") + " silent=" + (job.silentMs?.let { "${it}ms" } ?: "never"),
         )
     }
 
@@ -960,20 +1056,21 @@ class AndroidSpeaker(context: Context) : Speaker {
         )
     }
 
-    // The line of a mixed prompt is written when the position of its stream has shown how fast the output started
+    // The line of a mixed prompt is written when the position of its output has shown how fast it started
     private fun traceMixed(job: Job, route: AnnouncementRoute, lead: Int, pad: Int, pcm: Pcm, idle: Long?) {
-        val handle = playingHandle
-        if (handle == 0) return
-        val base = baseDiag(job, route, lead, pad, idle).copy(bassStartedBefore = promptPlayer.startedBeforeLastPlay)
-        val readiness = PathReadiness(pcm.sampleRate * 4 / 1000.0)
+        if (!promptOutput.isPlaying) return
+        val generation = promptOutput.generation
+        val base = baseDiag(job, route, lead, pad, idle).copy(bassStartedBefore = promptOutput.startedBefore)
+        // Frames of the output (the unit of the position of both outputs)
+        val readiness = PathReadiness(pcm.sampleRate / 1000.0)
         val begin = SystemClock.elapsedRealtime()
-        val leadBytes = pcm.sampleRate * 4L * (lead + pad) / 1000
+        val leadFrames = pcm.sampleRate.toLong() * (lead + pad) / 1000
         val poll = object : Runnable {
             override fun run() {
                 val now = SystemClock.elapsedRealtime()
-                val pos = com.un4seen.bass.BASS.BASS_ChannelGetPosition(handle, com.un4seen.bass.BASS.BASS_POS_BYTE)
+                val pos = if (promptOutput.generation == generation) promptOutput.positionFrames() else -1L
                 if (pos >= 0) readiness.add(now, pos)
-                val reachedLead = readiness.reachedMs(leadBytes.coerceAtLeast(1L))
+                val reachedLead = readiness.reachedMs(leadFrames.coerceAtLeast(1L))
                 if (pos < 0 || now - begin >= DIAG_POLL_MS || reachedLead != null) {
                     diagLog.prompt(base.copy(posAdvanceMs = readiness.firstAdvanceMs(), posLeadMs = reachedLead))
                 } else {
@@ -1015,6 +1112,7 @@ class AndroidSpeaker(context: Context) : Speaker {
         renderer.cancelAll()
         renderer.engine = null
         keeper.release()
+        promptOutput.stop(0)
         promptPlayer.release()
         try {
             tts?.stop()
@@ -1035,6 +1133,8 @@ class AndroidSpeaker(context: Context) : Speaker {
         const val VOICES_REFRESH_MS = 60_000L
         // The BASS end report may come a little late; only a lost one is caught by the watchdog
         const val WATCHDOG_EXTRA_MS = 1500L
+        // A prompt that is cut fades out this long (the sink frees its output a little after that)
+        const val CUT_FADE_MS = 30
 
         fun infoOf(v: Voice): VoiceInfo = VoiceInfo(
             name = v.name,

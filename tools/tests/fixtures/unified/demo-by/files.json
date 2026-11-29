@@ -1,0 +1,41 @@
+{
+  "layout": 1,
+  "created": "2026-11-25T10:00:00Z",
+  "writer": "fixture",
+  "files": {
+    "map.pmtiles": {
+      "kind": "map",
+      "bytes": 200,
+      "sha256": "28a35db84a750ebcd6fca020d34249d282431c1d624d127a73307a22f015d010",
+      "storage": {
+        "encoding": "identity",
+        "bytes": 200,
+        "sha256": "28a35db84a750ebcd6fca020d34249d282431c1d624d127a73307a22f015d010",
+        "parts": [
+          {
+            "file": "map.pmtiles",
+            "bytes": 200,
+            "sha256": "28a35db84a750ebcd6fca020d34249d282431c1d624d127a73307a22f015d010"
+          }
+        ]
+      }
+    },
+    "places.sqlite": {
+      "kind": "places",
+      "bytes": 3000,
+      "sha256": "2744acd69fd86caf43f32d0b5c96b3221dff76501d0eb78767e7c778973d0170",
+      "storage": {
+        "encoding": "gzip",
+        "bytes": 39,
+        "sha256": "e60fc1f3df08362812453565e52ff8921a5ac66a4bebe0aa160d722280617b3a",
+        "parts": [
+          {
+            "file": "places.sqlite.gz",
+            "bytes": 39,
+            "sha256": "e60fc1f3df08362812453565e52ff8921a5ac66a4bebe0aa160d722280617b3a"
+          }
+        ]
+      }
+    }
+  }
+}

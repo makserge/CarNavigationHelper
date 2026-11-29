@@ -102,9 +102,11 @@ import com.smsoft.carnavigationhelper.nav.ev.EvNotice
 import com.smsoft.carnavigationhelper.nav.ev.EvPhase
 import com.smsoft.carnavigationhelper.nav.ev.EvSpeech
 import com.smsoft.carnavigationhelper.nav.ev.EvTripState
+import com.smsoft.carnavigationhelper.nav.events.ClosureStatus
 import com.smsoft.carnavigationhelper.nav.events.RoadEventType
 import com.smsoft.carnavigationhelper.nav.events.EventMarkerIcon
 import com.smsoft.carnavigationhelper.nav.events.EventMarkers
+import com.smsoft.carnavigationhelper.nav.events.EventFilter
 import com.smsoft.carnavigationhelper.ui.map.RoadEventMarkerIcons
 import com.smsoft.carnavigationhelper.ui.theme.LocalNight
 import com.smsoft.carnavigationhelper.nav.events.RouteEvent
@@ -643,13 +645,10 @@ fun NavigationOverlay(
     val metrics = NavLayout.metrics(mode, screen)
     val wide = mode == LayoutMode.WIDE_LANDSCAPE
     val following = if (nav.offRoute) null else ManeuverArrow.following(state.route.maneuvers, nav.maneuverIndex)
-    val roadEvent = events.firstOrNull()
-    val roadEventMeters = roadEvent?.let {
-        when (val st = NavUiLogic.roadEventStatus(it.distanceAlongMeters, it.endAlongMeters, nav.progressMeters)) {
-            is NavUiLogic.RoadEventStatus.Inside -> 0.0
-            is NavUiLogic.RoadEventStatus.Ahead -> st.meters
-        }
-    }
+    // The event whose beginning (or, inside it, whose end) comes next, not simply the one that started first
+    val roadEvent = EventFilter.next(events, nav.progressMeters)
+    // Inside any stretch the road event notice keeps its place before the other notices, as it always did
+    val roadEventMeters = EventFilter.noticeMeters(events, nav.progressMeters)
     val kind = NavLayout.noticeKind(
         roadEventMeters = roadEventMeters,
         evAtStop = ev?.phase == EvPhase.AT_STOP && ev.nextStop != null,
@@ -779,7 +778,8 @@ private class EtaTexts(val values: List<String>, val cdArgs: List<String>)
 private fun etaTexts(nav: NavState, showArrival: Boolean): EtaTexts {
     val dateFormat = remember { DateFormat.getTimeInstance(DateFormat.SHORT) }
     val arrival = NavUiLogic.arrivalClock(System.currentTimeMillis(), nav.timeRemainingSeconds, dateFormat)
-    val left = NavUiLogic.remainingTimeText(nav.timeRemainingSeconds)
+    // "~" marks a time that includes a guess by event type
+    val left = (if (nav.etaEstimated) "~" else "") + NavUiLogic.remainingTimeText(nav.timeRemainingSeconds)
     val distance = NavFormat.distanceText(nav.distanceRemainingMeters)
     return EtaTexts(
         if (showArrival) listOf(arrival, left, distance) else listOf(left, arrival, distance),
@@ -1111,7 +1111,7 @@ private fun NavMenuPanel(
                         RoadEventsList(events, nav.progressMeters, metrics)
                     } else {
                         // The lines that may not have a pill on the map right now: the next road event and the EV trip
-                        events.firstOrNull()?.takeIf { showEventLine }?.let { event ->
+                        EventFilter.next(events, nav.progressMeters)?.takeIf { showEventLine }?.let { event ->
                             MenuInfoLine(
                                 Icons.Default.Warning,
                                 if (event.event.type == RoadEventType.CLOSURE) StopRed else EventAmber,
@@ -1325,6 +1325,18 @@ fun SettingsMapButton(onClick: () -> Unit, size: Dp, modifier: Modifier = Modifi
 fun roadEventLabel(event: RouteEvent, progressMeters: Double): String {
     val status = NavUiLogic.roadEventStatus(event.distanceAlongMeters, event.endAlongMeters, progressMeters)
     val type = event.event.type
+    val base = roadEventBaseLabel(event, status, type)
+    val note = when (event.closureStatus) {
+        ClosureStatus.REROUTED -> R.string.road_event_closure_rerouted
+        ClosureStatus.NO_ALTERNATIVE -> R.string.road_event_closure_no_alt
+        ClosureStatus.WARNING_ONLY -> R.string.road_event_closure_warn_only
+        null -> return base
+    }
+    return base + " (" + stringResource(note) + ")"
+}
+
+@Composable
+private fun roadEventBaseLabel(event: RouteEvent, status: NavUiLogic.RoadEventStatus, type: RoadEventType): String {
     return when (status) {
         is NavUiLogic.RoadEventStatus.Inside -> stringResource(
             when (type) {
@@ -1421,6 +1433,8 @@ private fun RoadEventsList(events: List<RouteEvent>, progressMeters: Double, met
         return
     }
     Column(Modifier.padding(horizontal = (4f * s).dp), verticalArrangement = Arrangement.spacedBy((10f * s).dp)) {
+        // Licence attribution of the sources that delivered these events, and the note about estimates in the ETA
+        val attributions = events.mapNotNull { it.event.attribution }.distinct()
         for (event in events) {
             Row(verticalAlignment = Alignment.Top) {
                 Icon(
@@ -1452,6 +1466,12 @@ private fun RoadEventsList(events: List<RouteEvent>, progressMeters: Double, met
                     }
                 }
             }
+        }
+        if (events.any { it.event.impact != null }) {
+            Text(stringResource(R.string.navui_events_estimate_note), color = colors.subText, fontSize = fixedSp(text * 0.85f))
+        }
+        for (a in attributions) {
+            Text(stringResource(R.string.navui_events_attribution, a), color = colors.subText, fontSize = fixedSp(text * 0.8f))
         }
     }
 }

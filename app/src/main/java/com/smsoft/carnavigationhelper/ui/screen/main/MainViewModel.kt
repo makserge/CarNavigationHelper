@@ -102,6 +102,18 @@ class MainViewModel @Inject constructor(
     /** The app left the foreground or this screen went away. */
     fun backgrounded() = StartCountdownState.send(StartCountdown.Event.Backgrounded)
 
+    /** The screen is back (call before [startNavigationForLocation]): inside the launch grace this re-arms a countdown the display change suspended. */
+    fun resumed() = StartCountdownState.send(StartCountdown.Event.Resumed)
+
+    // Retries of a failed position wait (no fix, location failed), see StartCountdown.retryDelayMs
+    private var retryCount = 0
+    private var retryClient: FusedLocationProviderClient? = null
+    private var retryContext: Context? = null
+    private val retryRunnable = Runnable {
+        val client = retryClient ?: return@Runnable
+        startNavigationForLocation(client, retryContext, isRetry = true)
+    }
+
     // Declared before init: its collectors run at once on the main thread and reach stopFixUpdates()
     private var fixCallback: LocationCallback? = null
     private var fixClient: FusedLocationProviderClient? = null
@@ -148,6 +160,13 @@ class MainViewModel @Inject constructor(
         problemPrivate.value = problem
         isCountdownArmed = false
         stopFixUpdates()
+        // A cold GPS or a box not yet in view of the sky is no reason to give up for good
+        val retryable = problem == StartCountdownRules.StartProblem.NO_FIX || problem == StartCountdownRules.StartProblem.LOCATION_FAILED
+        val delay = if (retryable) StartCountdown.retryDelayMs(retryCount) else null
+        if (delay != null && retryClient != null && StartCountdown.mayRun(StartCountdownState.phase.value)) {
+            retryCount++
+            fixHandler.postDelayed(retryRunnable, delay)
+        }
     }
 
     /** The waiting window is over: when no countdown runs by now, say why. */
@@ -189,7 +208,12 @@ class MainViewModel @Inject constructor(
     fun startNavigationForLocation(
         fusedLocationClient: FusedLocationProviderClient,
         context: Context? = null,
+        isRetry: Boolean = false,
     ) {
+        if (!isRetry) retryCount = 0
+        fixHandler.removeCallbacks(retryRunnable)
+        retryClient = fusedLocationClient
+        retryContext = context?.applicationContext
         // A running (or just ended) own navigation: the dialog with the countdown is hidden, so no hidden countdown
         if (!countdownAllowed() || !StartCountdown.mayRun(StartCountdownState.phase.value)) return
         isCountdownArmed = true
@@ -337,6 +361,7 @@ class MainViewModel @Inject constructor(
     }
 
     fun cancelCountDownTimer() {
+        fixHandler.removeCallbacks(retryRunnable)
         isCountdownArmed = false
         stopFixUpdates()
         countDownTimer?.cancel()

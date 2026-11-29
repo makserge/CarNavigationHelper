@@ -37,7 +37,8 @@ class SpeedLimitsTest {
         assertEquals(
             listOf(
                 SpeedLimitSegment(0.0, 1000.0, 30),
-                SpeedLimitSegment(1000.0, 13000.0, null),
+                SpeedLimitSegment(1000.0, 3000.0, null), // untagged
+                SpeedLimitSegment(3000.0, 13000.0, null, unlimited = true), // "unlimited" is kept apart from a gap
                 SpeedLimitSegment(13000.0, 18000.0, 120),
             ),
             s,

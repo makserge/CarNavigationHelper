@@ -55,6 +55,24 @@ object RegionStore {
         File(dir, fileName + LEGACY_ETAG_SUFFIX).delete()
     }
 
+    // A grouped routing file is named "<group>-<sha8>-tiles.tar". After a new one is installed, an older file of the
+    // same group (another hash) is garbage: it is deleted with its tile folder and partial files, so the router
+    // never sees two Germanys. Files of other groups and of other names are left alone.
+    private val GROUPED_ROUTING = Regex("^(.+)-[0-9a-f]{8}-tiles\\.tar$")
+
+    fun deleteSupersededRouting(dir: File, keepName: String): Int {
+        val group = GROUPED_ROUTING.matchEntire(keepName)?.groupValues?.get(1) ?: return 0
+        var removed = 0
+        dir.listFiles()?.forEach { f ->
+            val base = f.name.removeSuffix(".d").removeSuffix(".d.tmp")
+            val m = GROUPED_ROUTING.matchEntire(base)
+            if (m == null || m.groupValues[1] != group || base == keepName) return@forEach
+            if (f.isDirectory) f.deleteRecursively() else if (f.name == base) { deletePart(dir, f.name); if (f.delete()) removed++ } else f.delete()
+        }
+        if (removed > 0) notifyChanged()
+        return removed
+    }
+
     private val _version = MutableStateFlow(0)
 
     // Incremented whenever the app adds or deletes a region file

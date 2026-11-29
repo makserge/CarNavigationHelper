@@ -20,6 +20,8 @@ data class NavState(
     val offRoute: Boolean,
     val needsReroute: Boolean,
     val arrived: Boolean,
+    /** The time remaining includes a guess by event type (see EtaEstimator.Estimate.estimated): the UI marks it. */
+    val etaEstimated: Boolean = false,
 )
 
 /**

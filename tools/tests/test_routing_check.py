@@ -115,8 +115,9 @@ def test_make_usb_pack_refuses_a_flat_routing_file(tmp_path, capsys):
     good = extract(tmp_path / 'src2' / 'germany-89abcdef01234567-tiles.tar', [0, 1, 2])
     assert make_usb_pack.main(['--out', str(tmp_path / 'out2'), '--package', 'com.example.app', '--version', '2026-11',
                                '--routing', good]) == 0
-    manifest = json.loads((tmp_path / 'out2' / 'carnav-update' / 'MANIFEST.json').read_text(encoding='utf-8'))
-    assert manifest['items'][0]['file'] == 'germany-89abcdef01234567-tiles.tar'
+    folder = tmp_path / 'out2' / 'carnav-update' / 'germany'  # routing-only folder of the group
+    assert json.loads((folder / 'manifest.json').read_text(encoding='utf-8'))['routingGroup'] == 'germany'
+    assert 'routing.tar' in json.loads((folder / 'files.json').read_text(encoding='utf-8'))['files']
 
 
 def test_build_region_pack_refuses_a_flat_routing_file(tmp_path, capsys):

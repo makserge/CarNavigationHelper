@@ -55,6 +55,15 @@ object MusicDuck {
     const val DOWN_MS = 150
     const val UP_MS = 300
 
+    /**
+     * The music has to be down for this long before the first word: a sound that was loud a moment ago still masks a
+     * soft first consonant.
+     */
+    const val SETTLE_MS = 120
+
+    /** The pause before the first word of a prompt next to the own music: the ramp down and [SETTLE_MS]. */
+    const val PAD_MS = DOWN_MS + SETTLE_MS
+
     fun clamp(percent: Int): Int = percent.coerceIn(MIN_PERCENT, MAX_PERCENT)
 
     /** The factor the music volume is multiplied with while ducked: a level of 20 % gives 0.2. */
@@ -88,8 +97,18 @@ object OwnAnnouncement {
     var lastEdgeMs: Long = 0L
         private set
 
+    /**
+     * Called at once, on the thread of [set] (the main thread), when the state changes: the music player lowers the
+     * music with it in the same moment the prompt stream starts. A collector of [active] runs only when the main
+     * thread gets to it, and by then a part of the pause before the first word is gone.
+     */
+    @Volatile
+    var onChange: ((Boolean) -> Unit)? = null
+
     fun set(active: Boolean) {
+        val changed = mutableActive.value != active
         mutableActive.value = active
+        if (changed) onChange?.invoke(active)
     }
 
     /** A prompt starts or ends now ([nowMs] = SystemClock.elapsedRealtime()). */
@@ -122,4 +141,22 @@ object OwnMusic {
         fullVolume = full
         duckedVolume = ducked
     }
+
+    /**
+     * The player measured the level of the music as it leaves the stream ([peak] linear, volume and ducking applied)
+     * at [nowMs] (SystemClock.elapsedRealtime). Only music with a real level counts as sound of the output: a song that
+     * plays silence, or at volume 0, does not keep the audio path awake ([PathWake]).
+     */
+    fun level(nowMs: Long, peak: Float) {
+        if (PathWake.isAudible(peak)) OutputSound.activity.heard(nowMs)
+    }
+}
+
+/** When sound last really left the app's output: the music and the prompts (in-process, like [OwnMusic]). */
+object OutputSound {
+    val activity = OutputActivity()
+
+    /** [PathWake.extraStartDelayMs] for a prompt that would start at [nowMs] (SystemClock.elapsedRealtime). */
+    fun extraStartDelayMs(nowMs: Long): Int =
+        PathWake.extraStartDelayMs(activity.silentMs(nowMs), activity.runMs(), AudioLag.currentMs, OwnMusic.playing.value)
 }

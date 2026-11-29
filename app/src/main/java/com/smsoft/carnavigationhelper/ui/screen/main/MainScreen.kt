@@ -95,8 +95,10 @@ fun MainScreen(
                 ButtonService.start(context)
 
                 if (isForceNavigation) {
-                    // Only the first launch of the process arms the start countdown
+                    // Only the first launch of the process arms the start countdown; a resume inside the launch grace
+                    // (display change when Android Auto connects) re-arms a countdown that the pause suspended
                     viewModel.appLaunched()
+                    viewModel.resumed()
                     viewModel.startNavigationForLocation(fusedLocationClient, context)
                 } else {
                     // The launch begins here (Main -> hidden Player -> Main forced): arm the countdown now, the

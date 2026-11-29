@@ -41,12 +41,31 @@ class RoadEventAnnouncer(private val announceMeters: Double = ANNOUNCE_METERS) {
     class Warning(val id: String, val text: String)
 
     /** The warning for the nearest event that is ahead, within range and not yet spoken, or null. Does not mark it as spoken. */
-    fun peek(events: List<RouteEvent>, progressMeters: Double, language: NavLanguage): Warning? {
+    fun peek(
+        events: List<RouteEvent>,
+        progressMeters: Double,
+        language: NavLanguage,
+        /** The clock of the check; with it an event is spoken only when it is still there when the car arrives. */
+        nowMs: Long? = null,
+        speedMps: Float? = null,
+        /** Extra veto, e.g. data that is too old to speak from. */
+        canSpeak: (RouteEvent) -> Boolean = { true },
+    ): Warning? {
         for (e in events) {
+            // A crew that moves along the road (or whose permit covers many kilometres) is no fixed site: map only, no voice
+            if (e.event.moving) continue
             // Inside a long roadwork its start is behind the car, but the works are still ahead until the end of the stretch
             val d = (e.distanceAlongMeters - progressMeters).let { if (it < 0 && e.endAlongMeters >= progressMeters) 0.0 else it }
             if (d < 0 || d > announceMeters) continue
             if (e.event.identifier in announced) continue
+            if (nowMs != null) {
+                // The list is up to a minute old: check the time window again, for the moment the car gets there
+                val arrivalMs = nowMs + (d / maxOf((speedMps ?: 0f).toDouble(), MIN_SPEED_MPS) * 1000.0).toLong()
+                if (!EventSchedule.activeAt(e.event, arrivalMs) || !EventSchedule.activeAt(e.event, nowMs) ||
+                    EventSchedule.isStale(e.event, nowMs)
+                ) continue
+            }
+            if (!canSpeak(e)) continue
             return Warning(e.event.identifier, RoadEventPhrases.text(e.event.type, d, language))
         }
         return null
@@ -61,9 +80,14 @@ class RoadEventAnnouncer(private val announceMeters: Double = ANNOUNCE_METERS) {
     fun next(events: List<RouteEvent>, progressMeters: Double, language: NavLanguage): String? =
         peek(events, progressMeters, language)?.also { commit(it.id) }?.text
 
+    fun notYetSpoken(id: String): Boolean = id !in announced
+
     fun reset() = announced.clear()
 
     companion object {
         const val ANNOUNCE_METERS = 5_000.0
+
+        /** The speed assumed for the arrival time when the car is slower or the speed is unknown (54 km/h). */
+        const val MIN_SPEED_MPS = 15.0
     }
 }

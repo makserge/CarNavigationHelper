@@ -1,0 +1,68 @@
+{
+  "layout": 1,
+  "created": "2026-11-25T10:00:00Z",
+  "writer": "fixture",
+  "files": {
+    "map.pmtiles": {
+      "kind": "map",
+      "bytes": 220,
+      "sha256": "6fb809ca95b6359d634fe1ae9011833e11d7e51ba264147fce24ed399b9e024e",
+      "storage": {
+        "encoding": "identity",
+        "bytes": 220,
+        "sha256": "6fb809ca95b6359d634fe1ae9011833e11d7e51ba264147fce24ed399b9e024e",
+        "parts": [
+          {
+            "file": "map.pmtiles",
+            "bytes": 220,
+            "sha256": "6fb809ca95b6359d634fe1ae9011833e11d7e51ba264147fce24ed399b9e024e"
+          }
+        ]
+      }
+    },
+    "places.sqlite": {
+      "kind": "places",
+      "bytes": 4000,
+      "sha256": "dbbde21298b33b52a8b2a264de456e888f53dceb980d1d48bd6c1e0f6e5af5dd",
+      "storage": {
+        "encoding": "gzip",
+        "bytes": 40,
+        "sha256": "538fcdf32b9064aee8d4579b6e2325e857346d298c24414460e07f9b090a6af1",
+        "parts": [
+          {
+            "file": "places.sqlite.gz",
+            "bytes": 40,
+            "sha256": "538fcdf32b9064aee8d4579b6e2325e857346d298c24414460e07f9b090a6af1"
+          }
+        ]
+      }
+    },
+    "routing.tar": {
+      "kind": "routing",
+      "bytes": 460,
+      "sha256": "53efa3221e50f79eb8eb3100a970bf392a5137fda79d81171bed06e872c9f2d4",
+      "storage": {
+        "encoding": "gzip",
+        "bytes": 296,
+        "sha256": "c5570e54d40a703defaf204516cce11b698ce2b3fa1b7c9f2adb88bb03acd800",
+        "parts": [
+          {
+            "file": "routing.tar.gz.001",
+            "bytes": 100,
+            "sha256": "b19f0c1b98845962733105b6993bc0a705a14d3a068087485d58845e63e26867"
+          },
+          {
+            "file": "routing.tar.gz.002",
+            "bytes": 100,
+            "sha256": "72c0fbf2f93bad2d13c627c42f91a57e0c33f590b37922fd5098aa641b1b1141"
+          },
+          {
+            "file": "routing.tar.gz.003",
+            "bytes": 96,
+            "sha256": "3782f6b6e33855fefdf6189c14d65ab2107ac8dea8713fbe0420d5c1ee2f7e37"
+          }
+        ]
+      }
+    }
+  }
+}

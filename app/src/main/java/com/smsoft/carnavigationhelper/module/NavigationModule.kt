@@ -46,6 +46,8 @@ object NavigationModule {
         scope.launch { preferences.audioLagMsFlow.collect { com.smsoft.carnavigationhelper.nav.AudioLag.currentMs = it } }
         // Keep the audio path awake during a trip (the keep-alive stream; the BASS device itself may stop between trips)
         scope.launch { preferences.keepPathAwakeFlow.collect { speaker.setKeepPathAwake(it) } }
+        // Where the prompts play: navigation stream or the old BASS output
+        scope.launch { preferences.promptOutputFlow.collect { speaker.setPromptOutput(it) } }
         // Engine and voice per language
         scope.launch { preferences.voiceSelectionFlow.collect { speaker.setVoiceSelection(it) } }
         // Engine and render path warm up at app start (a throwaway phrase, no sound), in the language and with the voice
@@ -84,13 +86,18 @@ object NavigationModule {
             trips = trips,
             speedLimits = engine as? SpeedLimitProvider ?: NoSpeedLimits,
             roadEvents = RoadEventTracker(
-                client = HttpAutobahnClient().let { http ->
-                    // Debuggable builds only: fixed events from files in Android/data/<app>/files/autobahn-fixture
-                    val debuggable = (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
-                    if (debuggable) com.smsoft.carnavigationhelper.nav.events.FixtureAutobahnClient(context.getExternalFilesDir("autobahn-fixture"), http)
-                    else http
-                },
+                sources = com.smsoft.carnavigationhelper.nav.events.RoadSources.default(
+                    autobahn = HttpAutobahnClient().let { http ->
+                        // Debuggable builds only: fixed events from files in Android/data/<app>/files/autobahn-fixture
+                        val debuggable = (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+                        if (debuggable) com.smsoft.carnavigationhelper.nav.events.FixtureAutobahnClient(context.getExternalFilesDir("autobahn-fixture"), http)
+                        else http
+                    },
+                    infranode = com.smsoft.carnavigationhelper.nav.events.HttpInfraNodeClient(),
+                    log = { android.util.Log.i("CarNav", it) },
+                ),
                 enabled = { preferences.roadEventsEnabledFlow.first() },
+                sourceEnabled = { id -> id !in preferences.disabledRoadSourcesFlow.first() },
                 scope = scope,
             ),
         )

@@ -112,6 +112,12 @@ object StartCountdown {
         /** Launched and untouched: the countdown may run. */
         ARMED,
 
+        /**
+         * The app left the foreground within [LAUNCH_GRACE_MS] of the launch. That is what a display change does when
+         * Android Auto connects after the app started, so a resume or a car connection inside the grace re-arms.
+         */
+        SUSPENDED,
+
         /** Cancelled for good (until the process dies). */
         CANCELLED,
 
@@ -119,15 +125,39 @@ object StartCountdown {
         FINISHED,
     }
 
-    enum class Event { AppLaunched, UserTouched, ScreenOpened, Backgrounded, NavigationStarted, NavigationStopped, Expired }
+    enum class Event { AppLaunched, UserTouched, ScreenOpened, Backgrounded, NavigationStarted, NavigationStopped, Expired, Resumed, CarConnected }
 
     fun reduce(phase: Phase, event: Event): Phase = when (event) {
         // Only the first launch of the process arms it; a later resume (back from Settings, from the background) never does
         Event.AppLaunched -> if (phase == Phase.FRESH) Phase.ARMED else phase
         Event.Expired -> if (phase == Phase.ARMED) Phase.FINISHED else phase
         Event.UserTouched, Event.ScreenOpened, Event.Backgrounded, Event.NavigationStarted, Event.NavigationStopped ->
-            if (phase == Phase.FRESH || phase == Phase.ARMED) Phase.CANCELLED else phase
+            if (phase == Phase.FRESH || phase == Phase.ARMED || phase == Phase.SUSPENDED) Phase.CANCELLED else phase
+        // Without the launch grace (see reduceInGrace) they change nothing
+        Event.Resumed, Event.CarConnected -> phase
     }
+
+    /** The first [LAUNCH_GRACE_MS] after the launch: the app may leave and come back (car display change) without losing the countdown. */
+    const val LAUNCH_GRACE_MS = 120_000L
+
+    /**
+     * [reduce] with the launch grace: inside it a Backgrounded only suspends an armed countdown, and Resumed or
+     * CarConnected arm a suspended one again. A touch, another screen or a navigation still cancel for good, and
+     * a suspended countdown that is resumed after the grace is cancelled.
+     */
+    fun reduceInGrace(phase: Phase, event: Event, withinGrace: Boolean): Phase = when {
+        event == Event.Backgrounded && phase == Phase.ARMED && withinGrace -> Phase.SUSPENDED
+        event == Event.Backgrounded && phase == Phase.SUSPENDED && withinGrace -> Phase.SUSPENDED
+        (event == Event.Resumed || event == Event.CarConnected) && phase == Phase.SUSPENDED ->
+            if (withinGrace) Phase.ARMED else Phase.CANCELLED
+        else -> reduce(phase, event)
+    }
+
+    /** Pauses before the retries of a failed position wait (no fix, location failed): at most three, in total under a minute and a half. */
+    val RETRY_DELAYS_MS = longArrayOf(5_000L, 15_000L, 45_000L)
+
+    /** The pause before retry number [attempt] (0 based), null when the retries are used up. */
+    fun retryDelayMs(attempt: Int): Long? = RETRY_DELAYS_MS.getOrNull(attempt)
 
     fun mayRun(phase: Phase): Boolean = phase == Phase.ARMED
 
@@ -139,8 +169,14 @@ object StartCountdown {
 object StartCountdownState {
     private val _phase = kotlinx.coroutines.flow.MutableStateFlow(StartCountdown.Phase.FRESH)
     val phase: kotlinx.coroutines.flow.StateFlow<StartCountdown.Phase> = _phase
+    private var launchedAtMs = 0L
 
-    fun send(event: StartCountdown.Event) {
-        _phase.value = StartCountdown.reduce(_phase.value, event)
+    // Monotonic clock: the box may set its wall clock (GPS/network time) within the first minutes after boot
+    fun send(event: StartCountdown.Event, nowMs: Long = System.nanoTime() / 1_000_000L) {
+        val before = _phase.value
+        val grace = before != StartCountdown.Phase.FRESH && nowMs - launchedAtMs <= StartCountdown.LAUNCH_GRACE_MS
+        val after = StartCountdown.reduceInGrace(before, event, grace)
+        if (before == StartCountdown.Phase.FRESH && after == StartCountdown.Phase.ARMED) launchedAtMs = nowMs
+        _phase.value = after
     }
 }

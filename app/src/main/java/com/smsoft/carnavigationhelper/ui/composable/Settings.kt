@@ -158,6 +158,7 @@ fun VoiceSettingsTab(viewModel: SettingsViewModel) {
     VoiceGainSection(viewModel)
     AudioLagSection(viewModel)
     MusicDuckSection(viewModel)
+    PromptOutputSection(viewModel)
     KeepPathAwakeSection(viewModel)
     AudioDiagnosticsSection()
 }
@@ -613,4 +614,27 @@ private fun RoadEventsSection(viewModel: SettingsViewModel) {
         modifier = Modifier.padding(top = 8.dp, end = 16.dp),
         text = stringResource(R.string.road_events_privacy),
     )
+    // One switch per regional source; the sources used on a route are chosen from its area
+    val disabled by viewModel.disabledRoadSources.collectAsStateWithLifecycle(initialValue = emptySet())
+    Text(
+        modifier = Modifier.padding(top = 16.dp, end = 16.dp),
+        text = stringResource(R.string.road_sources_title),
+        fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+    )
+    Text(modifier = Modifier.padding(top = 4.dp, end = 16.dp), text = stringResource(R.string.road_sources_hint))
+    for (info in com.smsoft.carnavigationhelper.nav.events.RoadSources.info) {
+        Row(
+            modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(top = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f).padding(end = 16.dp)) {
+                Text(text = info.name)
+                Text(text = info.attribution, style = androidx.compose.material3.MaterialTheme.typography.bodySmall)
+            }
+            Switch(
+                checked = info.id !in disabled,
+                onCheckedChange = { scope.launch { viewModel.setRoadSourceEnabled(info.id, it) } },
+            )
+        }
+    }
 }

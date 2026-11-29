@@ -20,6 +20,8 @@ object PromptStartRule {
         val padMs: Int,
         /** The keep-alive is started now and the prompt waits for the position to advance ([ReadyWait]). */
         val waitForReady: Boolean,
+        /** The time before the words is the wake pre-roll instead of silence (set by [PathWake.apply]). */
+        val wake: Boolean = false,
     )
 
     /**

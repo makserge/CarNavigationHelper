@@ -44,6 +44,9 @@ class AnnouncementAudioTest {
         assertEquals(0f, MusicDuck.factor(-10), 0f)
         assertTrue(MusicDuck.DOWN_MS in 100..200)
         assertTrue(MusicDuck.UP_MS in 250..400)
+        // The first word waits until the music is down and has been down for at least 100 ms
+        assertTrue(MusicDuck.PAD_MS - MusicDuck.DOWN_MS >= 100)
+        assertTrue(MusicDuck.PAD_MS <= 300)
     }
 
     @Test
@@ -52,6 +55,27 @@ class AnnouncementAudioTest {
         assertTrue(OwnAnnouncement.active.value)
         OwnAnnouncement.set(false)
         assertFalse(OwnAnnouncement.active.value)
+    }
+
+    @Test
+    fun theMusicPlayerIsToldAboutAnAnnouncementInTheSameCall() {
+        // The ramp of the music must start with the prompt, not when a collector gets its turn on the main thread
+        val seen = ArrayList<Boolean>()
+        val old = OwnAnnouncement.onChange
+        try {
+            OwnAnnouncement.set(false)
+            OwnAnnouncement.onChange = { seen.add(it) }
+            OwnAnnouncement.set(true)
+            assertEquals(listOf(true), seen)
+            // Told once per change: the next prompt of the same burst does not start the ramp again
+            OwnAnnouncement.set(true)
+            assertEquals(listOf(true), seen)
+            OwnAnnouncement.set(false)
+            assertEquals(listOf(true, false), seen)
+        } finally {
+            OwnAnnouncement.onChange = old
+            OwnAnnouncement.set(false)
+        }
     }
 
     // ---- Voice gain ----

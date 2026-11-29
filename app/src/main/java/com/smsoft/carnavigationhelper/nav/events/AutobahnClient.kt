@@ -65,7 +65,7 @@ class HttpAutobahnClient(private val baseUrl: String = AutobahnParser.BASE_URL) 
         const val READ_TIMEOUT_MS = 8_000
         const val MAX_BYTES = 4_000_000
         const val USER_AGENT = "CarNavigationHelper/1.0 (Android)"
-        val ROAD = Regex("A\\d{1,3}")
+        val ROAD = Regex("A\\d{1,3}[a-z]?")
     }
 }
 

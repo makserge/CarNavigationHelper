@@ -17,7 +17,15 @@ import kotlin.math.roundToInt
  * The posted speed limit on a stretch of the route: from [startMeters] up to [endMeters] along the route line.
  * [limitKmh] is null where the map data has no limit (or "unlimited").
  */
-data class SpeedLimitSegment(val startMeters: Double, val endMeters: Double, val limitKmh: Int?)
+data class SpeedLimitSegment(
+    val startMeters: Double,
+    val endMeters: Double,
+    val limitKmh: Int?,
+    /** The speed the routing engine drives on this stretch without traffic (Valhalla `edge.speed`), null when unknown. */
+    val freeFlowKmh: Int? = null,
+    /** The map says "unlimited" here (motorway without a limit): a null [limitKmh] that is meant, not a gap. */
+    val unlimited: Boolean = false,
+)
 
 /** Where the speed limit profile of a route comes from. */
 interface SpeedLimitProvider {
@@ -66,7 +74,7 @@ object SpeedLimits {
             put("filters", buildJsonObject {
                 put("attributes", buildJsonArray {
                     for (a in listOf(
-                        "edge.speed_limit", "edge.begin_shape_index", "edge.end_shape_index",
+                        "edge.speed_limit", "edge.speed", "edge.begin_shape_index", "edge.end_shape_index",
                         "edge.length", "edge.names", "edge.road_class",
                     )) add(JsonPrimitive(a))
                 })
@@ -95,10 +103,12 @@ object SpeedLimits {
             val length = (edge["length"] as? JsonPrimitive)?.doubleOrNull ?: continue
             if (length <= 0.0) continue
             val limit = limitOf(edge["speed_limit"], miles)
+            val freeFlow = limitOf(edge["speed"], miles)
+            val unlimited = limit == null && (edge["speed_limit"] as? JsonPrimitive)?.let { it.isString && it.content.equals("unlimited", true) } == true
             val end = at + length * lengthUnit
             val last = out.lastOrNull()
-            if (last != null && last.limitKmh == limit) out[out.size - 1] = last.copy(endMeters = end)
-            else out += SpeedLimitSegment(at, end, limit)
+            if (last != null && last.limitKmh == limit && last.freeFlowKmh == freeFlow && last.unlimited == unlimited) out[out.size - 1] = last.copy(endMeters = end)
+            else out += SpeedLimitSegment(at, end, limit, freeFlow, unlimited)
             at = end
         }
         return out
@@ -117,12 +127,15 @@ object SpeedLimits {
         if (end <= 0.0 || totalMeters <= 0.0) return segments
         val k = totalMeters / end
         if (k < 0.8 || k > 1.25) return segments
-        return segments.map { SpeedLimitSegment(it.startMeters * k, it.endMeters * k, it.limitKmh) }
+        return segments.map { it.copy(startMeters = it.startMeters * k, endMeters = it.endMeters * k) }
     }
 
     /** The limit in km/h at [progressMeters] along the route, null when unknown there. */
-    fun limitAt(segments: List<SpeedLimitSegment>, progressMeters: Double): Int? {
+    fun limitAt(segments: List<SpeedLimitSegment>, progressMeters: Double, tailMeters: Double = 0.0): Int? {
         if (segments.isEmpty() || progressMeters < 0.0) return null
+        // The matched path can end a little before the route line does: the last limit holds for [tailMeters] more
+        val last = segments.last()
+        if (progressMeters > last.endMeters && progressMeters <= last.endMeters + tailMeters) return last.limitKmh
         var lo = 0
         var hi = segments.size - 1
         while (lo < hi) {
@@ -131,5 +144,105 @@ object SpeedLimits {
         }
         val s = segments[lo]
         return if (progressMeters >= s.startMeters && progressMeters <= s.endMeters) s.limitKmh else null
+    }
+
+    /** True where the map says "unlimited" at [progressMeters]: a meant "no limit", which a held limit must not cover. */
+    fun unlimitedAt(segments: List<SpeedLimitSegment>, progressMeters: Double): Boolean =
+        segments.any { it.unlimited && progressMeters >= it.startMeters && progressMeters <= it.endMeters }
+
+    /**
+     * [segments] with the limit of active roadworks laid over their stretch ("Max. 80 km/h" of the description, which
+     * no map has): inside the stretch the lower of the map limit and the roadworks limit counts, the free-flow speed is
+     * capped by it too. Roadworks of ramps and events without a stated limit are ignored.
+     */
+    fun overlay(segments: List<SpeedLimitSegment>, events: List<com.smsoft.carnavigationhelper.nav.events.RouteEvent>, nowMs: Long): List<SpeedLimitSegment> {
+        val works = events.filter {
+            val e = it.event
+            e.kind == com.smsoft.carnavigationhelper.nav.events.EventKind.MAINLINE && e.maxSpeedKmh != null &&
+                e.type == com.smsoft.carnavigationhelper.nav.events.RoadEventType.ROADWORKS &&
+                com.smsoft.carnavigationhelper.nav.events.EventSchedule.activeAt(e, nowMs) && it.endAlongMeters > it.distanceAlongMeters
+        }
+        if (works.isEmpty() || segments.isEmpty()) return segments
+        val cuts = java.util.TreeSet<Double>()
+        for (w in works) { cuts += w.distanceAlongMeters; cuts += w.endAlongMeters }
+        val out = ArrayList<SpeedLimitSegment>()
+        for (s in segments) {
+            var from = s.startMeters
+            for (c in cuts.subSet(s.startMeters, false, s.endMeters, false)) {
+                out += capped(s, from, c, works)
+                from = c
+            }
+            out += capped(s, from, s.endMeters, works)
+        }
+        return out
+    }
+
+    private fun capped(s: SpeedLimitSegment, from: Double, to: Double, works: List<com.smsoft.carnavigationhelper.nav.events.RouteEvent>): SpeedLimitSegment {
+        val mid = (from + to) / 2
+        var n: Int? = null
+        for (w in works) if (mid >= w.distanceAlongMeters && mid <= w.endAlongMeters) {
+            val v = w.event.maxSpeedKmh!!
+            n = if (n == null) v else minOf(n, v)
+        }
+        if (n == null) return s.copy(startMeters = from, endMeters = to)
+        return SpeedLimitSegment(from, to, s.limitKmh?.let { minOf(it, n) } ?: n, s.freeFlowKmh?.let { minOf(it, n) } ?: n)
+    }
+}
+
+/**
+ * Keeps the limit sign steady: a posted limit stays for [holdMeters] or [holdMs] (whichever ends first) after the
+ * data has none (short untagged edge, junction, a gap while the limits of a new route load), and an off-route flag
+ * blanks the sign only after [offRouteMs]. Never invents a limit. Not thread safe, one instance per navigation.
+ */
+class SpeedLimitHold(
+    private val holdMeters: Double = HOLD_METERS,
+    private val holdMs: Long = HOLD_MS,
+    private val offRouteMs: Long = OFF_ROUTE_MS,
+) {
+    private var last: Int? = null
+    private var lastProgress = 0.0
+    private var lastMs = 0L
+    private var anchorPending = false
+
+    /** [limit] is what the data says at [progressMeters] (null: nothing). Returns what the sign shows. */
+    fun update(limit: Int?, progressMeters: Double, nowMs: Long, offRoute: Boolean = false, noLimitMeant: Boolean = false): Int? {
+        val held = last
+        if (offRoute) return if (held != null && nowMs - lastMs <= offRouteMs) held else null.also { last = null }
+        if (limit != null) {
+            last = limit
+            lastProgress = progressMeters
+            lastMs = nowMs
+            anchorPending = false
+            return limit
+        }
+        if (noLimitMeant) { last = null; return null }
+        if (held == null) return null
+        if (anchorPending) {
+            lastProgress = progressMeters
+            anchorPending = false
+        }
+        val gone = progressMeters - lastProgress
+        if (gone in 0.0..holdMeters && nowMs - lastMs <= holdMs) return held
+        last = null
+        return null
+    }
+
+    /** The route was replaced (progress starts again on the new line): the hold starts from the next position. */
+    fun routeChanged() {
+        anchorPending = true
+    }
+
+    fun reset() {
+        last = null
+        anchorPending = false
+    }
+
+    companion object {
+        const val HOLD_METERS = 300.0
+        const val HOLD_MS = 20_000L
+        const val OFF_ROUTE_MS = 5_000L
+
+        /** The last limit also holds this far past the end of the matched path. */
+        const val TAIL_METERS = 300.0
     }
 }

@@ -56,9 +56,13 @@ class UsbImporterTest {
 
     // Writes the file on the "stick" and returns the item for it
     private fun stick(kind: UsbKind, id: String, file: String, bytes: ByteArray, version: String = "2026-11-19", hash: String = sha(bytes)): UsbItem {
-        File(pack, file).writeBytes(bytes)
-        return UsbItem(kind, id, version, file, bytes.size.toLong(), hash)
+        val item = UsbItem(kind, id, version, file, bytes.size.toLong(), hash)
+        dir(item).also { it.mkdirs() }.resolve(file).writeBytes(bytes)
+        return item
     }
+
+    // The folder of the item on the "stick": carnav-update/<regionId> or .resources/chargers
+    private fun dir(item: UsbItem): File = File(pack, item.folder)
 
     private fun importer(
         free: Long = Long.MAX_VALUE,
@@ -148,7 +152,8 @@ class UsbImporterTest {
         val ok = stick(UsbKind.MAP, "oberpfalz", "oberpfalz.pmtiles", data(3000, 3))
         val missing = UsbItem(UsbKind.PLACES, "oberpfalz", "1", "oberpfalz-places.sqlite", 100, "a".repeat(64))
         val bytes = data(3000, 5)
-        File(pack, "oberbayern.pmtiles").writeBytes(bytes)
+        File(pack, "oberbayern").mkdirs()
+        File(pack, "oberbayern/oberbayern.pmtiles").writeBytes(bytes)
         val shortFile = UsbItem(UsbKind.MAP, "oberbayern", "1", "oberbayern.pmtiles", 4000, sha(bytes))
         val outcomes = run(importer(), listOf(missing, shortFile, ok)).associate { it.item.id + it.item.kind to it.result }
         assertEquals(UsbItemResult.Failed(UsbImportError.SourceMissing), outcomes["oberpfalz" + UsbKind.PLACES])
@@ -177,7 +182,6 @@ class UsbImporterTest {
     @Test
     fun anUnsafeNameIsRefusedEvenWhenTheManifestCheckWasSkipped() {
         val evil = UsbItem(UsbKind.MAP, "oberpfalz", "1", "../oberpfalz.pmtiles", 10, "a".repeat(64))
-        File(tmp.root, "oberpfalz.pmtiles").writeBytes(ByteArray(10))
         val outcome = run(importer(), listOf(evil)).single()
         assertEquals(UsbItemResult.Failed(UsbImportError.UnsafeName), outcome.result)
         assertFalse(File(maps, "oberpfalz.pmtiles").exists())
@@ -357,7 +361,23 @@ class UsbImporterTest {
         return ByteArray(size) { (random.nextInt(16) + 'a'.code).toByte() }
     }
 
-    // Writes the parts "<file>.gz.001".. on the "stick" and returns the item (installed size and hash of the plain bytes)
+    // Writes the stored object [stored] cut into parts of partSize bytes (one unnumbered file when it fits)
+    private fun storeParts(folder: File, stored: String, data: ByteArray, partSize: Int): List<UsbPart> {
+        folder.mkdirs()
+        val parts = ArrayList<UsbPart>()
+        var offset = 0
+        val count = (data.size + partSize - 1) / partSize
+        while (offset < data.size) {
+            val chunk = data.copyOfRange(offset, minOf(data.size, offset + partSize))
+            val name = if (count == 1) stored else UsbLimits.partName(stored, parts.size)
+            File(folder, name).writeBytes(chunk)
+            parts.add(UsbPart(name, chunk.size.toLong(), sha(chunk)))
+            offset += chunk.size
+        }
+        return parts
+    }
+
+    // The item with the gzip form of [bytes] on the "stick" (installed size and hash of the plain bytes)
     private fun stickCompressed(
         kind: UsbKind,
         id: String,
@@ -366,24 +386,28 @@ class UsbImporterTest {
         partSize: Int = 1000,
         gz: ByteArray = gzip(bytes),
         installedBytes: Long = bytes.size.toLong(),
+        storedSha: String? = null,
     ): UsbItem {
-        val parts = ArrayList<UsbPart>()
-        var offset = 0
-        while (offset < gz.size) {
-            val chunk = gz.copyOfRange(offset, minOf(gz.size, offset + partSize))
-            val name = UsbLimits.partName(file, parts.size)
-            File(pack, name).writeBytes(chunk)
-            parts.add(UsbPart(name, chunk.size.toLong(), sha(chunk)))
-            offset += chunk.size
-        }
-        return UsbItem(kind, id, "2026-11-24", file, installedBytes, sha(bytes), UsbTransfer(UsbLimits.GZIP, gz.size.toLong(), parts))
+        val stored = UsbLimits.storedName(UsbLimits.plainName(kind) ?: file, UsbLimits.GZIP)
+        val parts = storeParts(File(pack, id), stored, gz, partSize)
+        val storage = UsbStorage(UsbLimits.GZIP, gz.size.toLong(), storedSha ?: sha(gz), parts)
+        return UsbItem(kind, id, "2026-11-24", file, installedBytes, sha(bytes), storage)
     }
+
+    // The item with the plain bytes on the "stick" as identity parts (a split map)
+    private fun stickIdentityParts(id: String, bytes: ByteArray, partSize: Int): UsbItem {
+        val parts = storeParts(File(pack, id), "map.pmtiles", bytes, partSize)
+        val storage = UsbStorage(UsbLimits.IDENTITY, bytes.size.toLong(), sha(bytes), parts)
+        return UsbItem(UsbKind.MAP, id, "2026-11-25", "$id.pmtiles", bytes.size.toLong(), sha(bytes), storage)
+    }
+
+    private fun parts(item: UsbItem) = item.storage.parts.map { File(dir(item), it.file) }
 
     @Test
     fun aCompressedItemIsUnpackedFromItsPartsAndInstalledPlain() {
         val bytes = halfRandom(60_000, 1)
         val item = stickCompressed(UsbKind.ROUTING, "germany", "germany-0123456789abcdef-tiles.tar", bytes)
-        assertTrue(item.transfer!!.parts.size > 10)
+        assertTrue(item.storage.parts.size > 10)
         val seen = ArrayList<UsbProgress>()
         val outcome = run(importer(buffer = 4096), listOf(item), object : UsbImporter.Listener {
             override fun onProgress(progress: UsbProgress) { seen.add(progress) }
@@ -392,7 +416,7 @@ class UsbImporterTest {
         assertEquals(sha(bytes), sha(File(routing, "germany-0123456789abcdef-tiles.tar").readBytes()))
         // nothing compressed and no part file is left on the device; the stick is untouched
         assertEquals(listOf("germany-0123456789abcdef-tiles.tar"), routing.list().orEmpty().toList())
-        assertEquals(item.transfer!!.parts.size, pack.list().orEmpty().count { it.contains(".gz.") })
+        assertEquals(item.storage.parts.size, dir(item).list().orEmpty().count { it.contains(".gz.") })
         // progress is in installed bytes and ends at the installed size
         assertTrue(seen.all { it.itemBytesDone <= item.bytes && it.totalBytes == item.bytes })
         assertEquals(item.bytes, seen.maxOf { it.itemBytesDone })
@@ -423,7 +447,7 @@ class UsbImporterTest {
         File(places, "oberpfalz-places.sqlite").writeBytes(old)
         val bytes = halfRandom(30_000, 3)
         val item = stickCompressed(UsbKind.PLACES, "oberpfalz", "oberpfalz-places.sqlite", bytes)
-        val second = File(pack, item.transfer!!.parts[1].file)
+        val second = parts(item)[1]
         val damaged = second.readBytes()
         damaged[100] = (damaged[100] + 1).toByte()
         second.writeBytes(damaged)
@@ -438,7 +462,7 @@ class UsbImporterTest {
     fun aMissingOrShortPartFailsTheItem() {
         val bytes = halfRandom(30_000, 4)
         val item = stickCompressed(UsbKind.PLACES, "oberpfalz", "oberpfalz-places.sqlite", bytes)
-        val third = File(pack, item.transfer!!.parts[2].file)
+        val third = parts(item)[2]
         val content = third.readBytes()
         third.delete()
         assertEquals(UsbItemResult.Failed(UsbImportError.SourceMissing), run(importer(), listOf(item)).single().result)
@@ -477,13 +501,61 @@ class UsbImporterTest {
     fun partsAreReadAsOneVerifiedStream() {
         val bytes = halfRandom(10_000, 6)
         val item = stickCompressed(UsbKind.PLACES, "oberpfalz", "oberpfalz-places.sqlite", bytes, partSize = 777)
-        val files = item.transfer!!.parts.map { File(pack, it.file) }
-        val joined = VerifyingPartsInputStream(files, item.transfer!!.parts).use { it.readBytes() }
+        val files = parts(item)
+        val joined = VerifyingPartsInputStream(files, item.storage.parts).use { it.readBytes() }
         assertTrue(joined.contentEquals(gzip(bytes)))
         // a wrong hash of a part is found at the end of that part
-        val wrong = item.transfer!!.parts.mapIndexed { i, p -> if (i == 1) p.copy(sha256 = "0".repeat(64)) else p }
+        val wrong = item.storage.parts.mapIndexed { i, p -> if (i == 1) p.copy(sha256 = "0".repeat(64)) else p }
         val error = runCatching { VerifyingPartsInputStream(files, wrong).use { it.readBytes() } }.exceptionOrNull()
         assertEquals(PartCheck.HASH, (error as PartCheckException).check)
         assertEquals(1, error.index)
+    }
+
+    @Test
+    fun aSplitIdentityMapIsJoinedFromItsParts() {
+        val bytes = data(9_000, 3)
+        val item = stickIdentityParts("oberpfalz", bytes, 4_000)
+        assertEquals(3, item.storage.parts.size)
+        assertEquals("map.pmtiles.001", item.storage.parts[0].file)
+        assertEquals(UsbItemResult.Installed, run(importer(buffer = 2048), listOf(item)).single().result)
+        assertEquals(sha(bytes), sha(File(maps, "oberpfalz.pmtiles").readBytes()))
+        assertEquals(listOf("oberpfalz.pmtiles"), maps.list().orEmpty().toList())
+    }
+
+    @Test
+    fun aSplitIdentityPartWithAWrongHashIsRefused() {
+        val item = stickIdentityParts("oberpfalz", data(9_000, 3), 4_000)
+        val wrong = item.storage.parts.mapIndexed { i, p -> if (i == 1) p.copy(sha256 = "0".repeat(64)) else p }
+        val bad = item.copy(storage = item.storage.copy(parts = wrong))
+        assertEquals(UsbItemResult.Failed(UsbImportError.HashMismatch), run(importer(), listOf(bad)).single().result)
+        assertFalse(File(maps, "oberpfalz.pmtiles").exists())
+    }
+
+    @Test
+    fun theWholeStoredStreamHashIsChecked() {
+        val item = stickCompressed(UsbKind.PLACES, "oberpfalz", "oberpfalz-places.sqlite", halfRandom(30_000, 8), storedSha = "1".repeat(64))
+        assertTrue(item.storage.parts.size > 3)
+        assertEquals(UsbItemResult.Failed(UsbImportError.HashMismatch), run(importer(buffer = 4096), listOf(item)).single().result)
+        assertFalse(File(places, "oberpfalz-places.sqlite").exists())
+        assertEquals(emptyList<String>(), leftovers(places))
+    }
+
+    @Test
+    fun aSingleGzipFileIsOneUnnumberedStoredObject() {
+        val bytes = halfRandom(20_000, 9)
+        val item = stickCompressed(UsbKind.ROUTING, "oberpfalz", "oberpfalz-tiles.tar", bytes, partSize = 1_000_000)
+        assertEquals(listOf("routing.tar.gz"), item.storage.parts.map { it.file })
+        assertEquals(UsbItemResult.Installed, run(importer(buffer = 4096), listOf(item)).single().result)
+        assertEquals(sha(bytes), sha(File(routing, "oberpfalz-tiles.tar").readBytes()))
+    }
+
+    @Test
+    fun aChargerFileComesFromTheResourcesFolder() {
+        val bytes = data(3_000, 9)
+        val item = stick(UsbKind.CHARGERS, "chargers-de.sqlite", "chargers-de.sqlite", bytes, version = "")
+        assertEquals(".resources/chargers", item.folder)
+        assertTrue(File(pack, ".resources/chargers/chargers-de.sqlite").isFile)
+        assertEquals(UsbItemResult.Installed, run(importer(), listOf(item)).single().result)
+        assertEquals(sha(bytes), sha(File(chargers, "chargers-de.sqlite").readBytes()))
     }
 }

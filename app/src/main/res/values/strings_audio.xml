@@ -46,8 +46,12 @@
     <string name="voice_engine_settings">Speech engine settings</string>
     <string name="voice_engine_settings_failed">This device has no settings screen for the speech engine.</string>
     <string name="audio_lag_title">Audio delay compensation</string>
-    <string name="audio_lag_description">Speaks the prompts earlier by this time, for an audio path that delays the sound: Android Auto buffers audio by 1-2 s, a slow head unit adds 0.2-0.5 s. 0 ms is off.</string>
+    <string name="audio_lag_description">Speaks the prompts earlier by this time, for an audio path that delays the sound: Android Auto buffers audio by 1-2 s, a slow head unit adds 0.2-0.5 s. 0 ms is off. A value above 600 ms also lengthens the inaudible wake-up signal that is played before a prompt after silence (up to 1.5 s); raise it if the first word is still cut.</string>
     <string name="audio_lag_value">%1$d ms</string>
+    <string name="prompt_output_title">Prompt output</string>
+    <string name="prompt_output_description">Where the spoken prompts play. Android navigation stream: the prompts leave as the voice of a navigation app (guidance stream), after a short silent lead-in, without the wake signal. BASS (old): the prompts play on the media stream of this app next to the music, with the wake signal before them after a pause. Takes effect with the next prompt.</string>
+    <string name="prompt_output_nav">Android navigation stream (default)</string>
+    <string name="prompt_output_bass">BASS (old)</string>
     <string name="keep_path_title">Keep audio path awake during navigation</string>
     <string name="keep_path_description">Plays an inaudible signal into the audio output while you navigate or drive an EV leg (not while you charge) and for two minutes after it, so the connection to the car does not fall asleep between prompts and the first words are not cut. Switched off, nothing plays in between: a prompt that finds the connection asleep only plays a short inaudible signal before it and while it is spoken. Takes effect at once. If the car stays on this box as its audio source after a trip, switch this off.</string>
     <string name="audio_diag_title">Audio diagnostics</string>
@@ -63,11 +67,12 @@
     <string name="audio_diag_failed">The log could not be exported.</string>
     <string name="audio_diag_share_title">Audio diagnostics</string>
     <string name="audio_test_title">Audio path test</string>
-    <string name="audio_test_description">Plays 10 short beeps, 100 ms apart, after the chosen pause. Count how many you hear: every missing beep at the start is about 100 ms lost while the audio path wakes up. Do not run it during a navigation.</string>
+    <string name="audio_test_description">Plays 10 short beeps, 100 ms apart, after the chosen pause. Count how many you hear: every missing beep at the start is about 100 ms lost while the audio path wakes up. With the wake-up signal switched on all 10 should be heard; if not, raise "Audio delay compensation" above 600 ms and try again. Do not run it during a navigation.</string>
     <string name="audio_test_idle">Pause before the beeps</string>
     <string name="audio_test_seconds">%1$d s</string>
     <string name="audio_test_minutes">%1$d min</string>
     <string name="audio_test_keeper">With keep-alive</string>
+    <string name="audio_test_wake">With the wake-up signal before the beeps (as the prompts have it)</string>
     <string name="audio_test_start">Start test</string>
     <string name="audio_test_cancel">Cancel</string>
     <string name="audio_test_waiting">Waiting, beeps in %1$d s</string>

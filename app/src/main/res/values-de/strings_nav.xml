@@ -15,8 +15,8 @@
     <string name="online_search_url_label">Suchserver</string>
     <string name="online_search_invalid">Eine http://- oder https://-Adresse eingeben</string>
     <string name="online_search_privacy">Wenn eingeschaltet, werden der in der Suche eingegebene Text und die ungefähre Position (auf etwa 1 km gerundet) an diesen Server gesendet, aber nur, wenn die Offline-Suche nichts findet. Ausgeschaltet bleibt alles auf dem Handy.</string>
-    <string name="road_events_switch">Verkehrsmeldungen (Autobahn)</string>
-    <string name="road_events_privacy">Nur Straßennamen wie A93 werden an die Autobahn-API gesendet, nie die Position. Nur Autobahnen (A) werden abgedeckt: Baustellen auf Bundes- und Landstraßen sind nicht verfügbar und werden nicht angesagt.</string>
+    <string name="road_events_switch">Verkehrsmeldungen</string>
+    <string name="road_events_privacy">Nur Straßennamen wie A93 (Autobahn-API) und Städtenamen (infranode.dev) werden gesendet, nie die Position. Abgedeckt sind Autobahnen (A) und zehn deutsche Städte: Baustellen auf Bundes- und Landstraßen sonst sind nicht verfügbar und werden nicht angesagt.</string>
     <string name="road_event_roadworks">Baustelle in %1$s</string>
     <string name="road_event_warning">Warnung in %1$s</string>
     <string name="road_event_closure">Sperrung in %1$s</string>
@@ -34,4 +34,6 @@
     <string name="maps_kind_places">Adressen</string>
     <string name="maps_pack_delete_message">Alle heruntergeladenen Dateien von %1$s löschen (Karte, Routing, Adressen)?</string>
     <string name="maps_routing_limit">Das Routing nutzt jeweils eine Region (die größte installierte Routingdatei). Routen können noch keine Regionsgrenzen überqueren.</string>
+    <string name="road_sources_title">Regionale Datenquellen</string>
+    <string name="road_sources_hint">Die Quellen einer Route werden nach dem Gebiet der Route gewählt. Hier lässt sich eine Quelle abschalten.</string>
 </resources>

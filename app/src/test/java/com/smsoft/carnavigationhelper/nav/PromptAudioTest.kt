@@ -17,8 +17,9 @@ class PromptAudioTest {
         assertEquals(AnnouncementRoute.MIX_WITH_MUSIC, p.route)
         assertFalse(p.requestFocus)
         assertEquals(0, p.leadInMs)
-        // The music ramps down before the first word
-        assertEquals(MusicDuck.DOWN_MS, p.duckPadMs)
+        // The music ramps down and has been down for a moment before the first word
+        assertEquals(MusicDuck.PAD_MS, p.duckPadMs)
+        assertEquals(270, p.duckPadMs)
     }
 
     @Test

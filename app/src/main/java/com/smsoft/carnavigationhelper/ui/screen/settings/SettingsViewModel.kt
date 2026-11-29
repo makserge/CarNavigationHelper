@@ -85,6 +85,15 @@ class SettingsViewModel @Inject constructor(
         speaker.setKeepPathAwake(enabled)
     }
 
+    /** Where the prompts play: the navigation stream (default) or the old BASS output. */
+    val promptOutput: Flow<com.smsoft.carnavigationhelper.nav.PromptOutputMode>
+        get() = userPreferencesRepository.promptOutputFlow
+
+    suspend fun setPromptOutput(mode: com.smsoft.carnavigationhelper.nav.PromptOutputMode) {
+        userPreferencesRepository.setPromptOutput(mode)
+        speaker.setPromptOutput(mode)
+    }
+
     /** Extra voice gain in dB (0..12). */
     val voiceGainDb: Flow<Double>
         get() = userPreferencesRepository.voiceGainDbFlow
@@ -174,6 +183,13 @@ class SettingsViewModel @Inject constructor(
 
     suspend fun setNavLanguage(tag: String) {
         userPreferencesRepository.setNavLanguage(tag)
+    }
+
+    val disabledRoadSources: Flow<Set<String>>
+        get() = userPreferencesRepository.disabledRoadSourcesFlow
+
+    suspend fun setRoadSourceEnabled(id: String, enabled: Boolean) {
+        userPreferencesRepository.setRoadSourceEnabled(id, enabled)
     }
 
     val roadEventsEnabled: Flow<Boolean>

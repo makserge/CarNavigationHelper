@@ -9,13 +9,24 @@ import kotlin.math.hypot
 
 /** Places events on the route line and keeps those near it and ahead of the car. Pure logic, no Android. */
 object EventFilter {
-    const val MAX_OFFSET_METERS = 300.0
+    /** A point event (no geometry) must lie this close to the line. */
+    const val MAX_OFFSET_METERS = 40.0
 
     /** Events with a geometry are matched along it, so they must lie much closer to the line (the carriageways are 20 to 40 m apart). */
-    const val GEOMETRY_OFFSET_METERS = 100.0
+    const val GEOMETRY_OFFSET_METERS = 20.0
 
     /** An event whose carriageway runs more than this against the route direction is ignored. */
-    const val MAX_BEARING_DIFF_DEGREES = 110.0
+    const val MAX_BEARING_DIFF_DEGREES = 45.0
+
+    /** At least this many samples must hit, over a length of at least min([MIN_MATCH_METERS], half the event). */
+    const val MIN_HITS = 2
+    const val MIN_MATCH_METERS = 100.0
+
+    /** A ramp event counts only when the route really drives the ramp: this share of its samples hits. */
+    const val RAMP_COVERAGE = 0.7
+
+    /** Hit samples with fewer than this many misses between them belong to one run. */
+    const val MAX_GAP_SAMPLES = 3
 
     /** Spacing of the points taken along an event stretch, so that a long roadwork is matched along its whole length. */
     const val SAMPLE_METERS = 225.0
@@ -35,12 +46,15 @@ object EventFilter {
         shape: List<RoutePoint>,
         maxOffsetMeters: Double = MAX_OFFSET_METERS,
         includeFuture: Boolean = false,
+        nowMs: Long? = null,
     ): List<RouteEvent> {
         if (shape.size < 2 || events.isEmpty()) return emptyList()
         val index = RouteIndex(shape)
         val result = ArrayList<RouteEvent>()
         for (e in events.distinctBy { it.identifier }) {
             if (e.future && !includeFuture) continue
+            if (nowMs != null && !e.future && !EventSchedule.activeAt(e, nowMs)) continue
+            if (nowMs != null && EventSchedule.isStale(e, nowMs)) continue
             if (!index.mayReach(e, maxOffsetMeters)) continue
             projectOne(e, index, maxOffsetMeters)?.let { result += it }
         }
@@ -50,6 +64,43 @@ object EventFilter {
     /** The events that are not behind [progressMeters] (a stretch the car is inside still counts), keeps the order. */
     fun ahead(events: List<RouteEvent>, progressMeters: Double): List<RouteEvent> =
         events.filter { it.endAlongMeters >= progressMeters }
+
+    /**
+     * The event the driver is told about next (the notice pill): the one whose next point of interest is nearest, which
+     * is its BEGINNING while that lies ahead and its end only once the car is inside the stretch. So inside a stretch
+     * of many kilometres (short-term works are published for 25 km at a time) the roadworks that begin in 3 km are
+     * shown as "in 3 km" instead of staying hidden behind "22 km left" until the long stretch is over. Events behind
+     * the car are skipped; of two equally near ones a beginning wins.
+     */
+    fun next(events: List<RouteEvent>, progressMeters: Double): RouteEvent? {
+        var best: RouteEvent? = null
+        var bestMeters = Double.MAX_VALUE
+        var bestInside = false
+        for (e in events) {
+            if (e.endAlongMeters < progressMeters) continue
+            val inside = e.distanceAlongMeters < progressMeters
+            val meters = if (inside) e.endAlongMeters - progressMeters else e.distanceAlongMeters - progressMeters
+            if (meters < bestMeters || (meters == bestMeters && bestInside && !inside)) {
+                best = e
+                bestMeters = meters
+                bestInside = inside
+            }
+        }
+        return best
+    }
+
+    /**
+     * The distance that ranks the road event notice against the other notices (the next charging stop, a replan): 0
+     * while the car is inside any stretch, whichever event [next] shows (the works are here, as before [next] existed),
+     * else the distance to the beginning of [next]. Null without an event that is not behind the car.
+     */
+    fun noticeMeters(events: List<RouteEvent>, progressMeters: Double): Double? {
+        val next = next(events, progressMeters) ?: return null
+        val inside = events.any {
+            it.endAlongMeters > it.distanceAlongMeters && progressMeters >= it.distanceAlongMeters && progressMeters <= it.endAlongMeters
+        }
+        return if (inside) 0.0 else (next.distanceAlongMeters - progressMeters).coerceAtLeast(0.0)
+    }
 
     fun filter(
         events: List<RoadEvent>,
@@ -63,19 +114,60 @@ object EventFilter {
 
     private fun projectOne(e: RoadEvent, index: RouteIndex, maxOffset: Double): RouteEvent? {
         val samples = samples(e)
-        val offsetLimit = if (e.geometry.size >= 2) minOf(maxOffset, GEOMETRY_OFFSET_METERS) else maxOffset
-        var minAlong = Double.MAX_VALUE
-        var maxAlong = -1.0
-        var bestDist = Double.MAX_VALUE
-        for (p in samples) {
+        val isPoint = samples.size == 1
+        val offsetLimit = if (isPoint) maxOffset else minOf(maxOffset, GEOMETRY_OFFSET_METERS)
+        val hits = arrayOfNulls<Hit>(samples.size)
+        for ((i, p) in samples.withIndex()) {
             val hit = index.project(p.lat, p.lon, offsetLimit) ?: continue
             // The other carriageway: the event runs against the direction of the route here
             if (!p.bearing.isNaN() && !hit.bearing.isNaN() && angleDiff(p.bearing, hit.bearing) > MAX_BEARING_DIFF_DEGREES) continue
-            if (hit.dist < bestDist) bestDist = hit.dist
-            minAlong = minOf(minAlong, hit.along)
-            maxAlong = maxOf(maxAlong, hit.along)
+            hits[i] = hit
         }
-        if (maxAlong < 0.0) return null
+        if (isPoint) {
+            val h = hits[0] ?: return null
+            return RouteEvent(e, h.along, h.dist, h.along)
+        }
+        // The longest run of hit samples, misses between them (up to MAX_GAP_SAMPLES - 1) do not break it
+        var bestFrom = -1
+        var bestTo = -1
+        var bestSpan = -1.0
+        var from = -1
+        var last = -1
+        fun close() {
+            if (from < 0) return
+            val span = abs(hits[last]!!.along - hits[from]!!.along)
+            if (span > bestSpan) {
+                bestSpan = span
+                bestFrom = from
+                bestTo = last
+            }
+        }
+        for (i in samples.indices) {
+            if (hits[i] == null) continue
+            if (from >= 0 && i - last >= MAX_GAP_SAMPLES) {
+                close()
+                from = -1
+            }
+            if (from < 0) from = i
+            last = i
+        }
+        close()
+        if (bestFrom < 0) return null
+        var count = 0
+        var minAlong = Double.MAX_VALUE
+        var maxAlong = -1.0
+        var bestDist = Double.MAX_VALUE
+        for (i in bestFrom..bestTo) {
+            val h = hits[i] ?: continue
+            count++
+            minAlong = minOf(minAlong, h.along)
+            maxAlong = maxOf(maxAlong, h.along)
+            if (h.dist < bestDist) bestDist = h.dist
+        }
+        if (count < MIN_HITS) return null
+        val eventLength = e.geometry.zipWithNext { a, b -> a.distanceTo(b) }.sum()
+        if (maxAlong - minAlong < minOf(MIN_MATCH_METERS, 0.5 * eventLength)) return null
+        if (e.kind == EventKind.RAMP && count.toDouble() / samples.size < RAMP_COVERAGE) return null
         return RouteEvent(e, minAlong, bestDist, maxAlong)
     }
 

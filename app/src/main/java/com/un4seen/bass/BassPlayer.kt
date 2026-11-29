@@ -58,6 +58,9 @@ class BassPlayer(
 
         // Songs after the loaded one that are measured ahead
         private const val MEASURE_AHEAD = 3
+
+        // How often, and over how much sound, the level of the playing music is measured for the voice prompts
+        private const val LEVEL_PROBE_MS = 200L
         // From the default to the measured gain
         private const val GAIN_SLIDE_MS = 1500
     }
@@ -88,6 +91,17 @@ class BassPlayer(
     private var ownAnnouncementDuck = false
     private var focusDuck = false
     private val ducked: Boolean get() = MusicDuck.isDucked(ownAnnouncementDuck, focusDuck)
+
+    // The app's own announcements lower the music here, whether or not an audio focus is involved. The speaker calls
+    // this itself in the moment its prompt starts (OwnAnnouncement.onChange; both run on the main thread), so the ramp
+    // is over before the first word however busy the main thread is
+    private val ownAnnouncementChanged: (Boolean) -> Unit = { active ->
+        ownAnnouncementDuck = active
+        BASS.BASS_ChannelSlideAttribute(
+            bassHandle, BASS.BASS_ATTRIB_VOL, PlaybackRules.targetVolume(userVolume, ducked, duckPercent),
+            if (active) MusicDuck.DOWN_MS else MusicDuck.UP_MS,
+        )
+    }
 
     // Playback starts on the next AUDIOFOCUS_GAIN: the focus was delayed (e.g. during a call)
     // or lost for a while. A pause by the user clears it, so that music is not resumed by itself
@@ -258,16 +272,9 @@ class BassPlayer(
         scope.launch {
             userPreferencesRepository.musicSoundFlow.distinctUntilChanged().collect { soundChain.update(it) }
         }
-        // The app's own announcements lower the music here, whether or not an audio focus is involved
-        scope.launch {
-            OwnAnnouncement.active.collect { active ->
-                ownAnnouncementDuck = active
-                BASS.BASS_ChannelSlideAttribute(
-                    bassHandle, BASS.BASS_ATTRIB_VOL, PlaybackRules.targetVolume(userVolume, ducked, duckPercent),
-                    if (active) MusicDuck.DOWN_MS else MusicDuck.UP_MS,
-                )
-            }
-        }
+        // An announcement that is being spoken already, and every one after it (see ownAnnouncementChanged)
+        ownAnnouncementDuck = OwnAnnouncement.active.value
+        OwnAnnouncement.onChange = ownAnnouncementChanged
         scope.launch {
             userPreferencesRepository.musicDuckPercentFlow.distinctUntilChanged().collect { percent ->
                 duckPercent = percent
@@ -713,12 +720,38 @@ class BassPlayer(
 
     private fun isBassPlaying() = BASS.BASS_ChannelIsActive(bassHandle) == BASS.BASS_ACTIVE_PLAYING
 
+    // While the music plays its level is measured every LEVEL_PROBE_MS: "the stream is active" does not say that sound
+    // leaves the output (a silent passage, volume 0, a stalled stream), and only real sound keeps the audio path to the
+    // car awake for the voice prompts (PathWake). The probe ends by itself when the music stops
+    private val levelBuffer = FloatArray(1)
+    private var levelProbing = false
+    private val levelProbe = object : Runnable {
+        override fun run() {
+            if (!isBassPlaying()) {
+                levelProbing = false
+                return
+            }
+            // The level of the last LEVEL_PROBE_MS as it is mixed (volume and ducking applied)
+            if (BASS.BASS_ChannelGetLevelEx(bassHandle, levelBuffer, LEVEL_PROBE_MS / 1000f, BASS.BASS_LEVEL_MONO or BASS.BASS_LEVEL_VOLPAN)) {
+                OwnMusic.level(android.os.SystemClock.elapsedRealtime(), levelBuffer[0])
+            }
+            handler.postDelayed(this, LEVEL_PROBE_MS)
+        }
+    }
+
+    private fun startLevelProbe() {
+        if (levelProbing || !isBassPlaying()) return
+        levelProbing = true
+        handler.postDelayed(levelProbe, LEVEL_PROBE_MS)
+    }
+
     // Playing or about to play: a start that waits for the audio focus counts too
     private fun isPlayingOrWaiting() = isBassPlaying() || resumeOnFocusGain
 
     // Ends every change of what plays: Media3 gets the new state and the noisy receiver follows it
     private fun publishState() {
         OwnMusic.set(isBassPlaying())
+        startLevelProbe()
         updateNoisyReceiver()
         invalidateState()
     }
@@ -870,6 +903,8 @@ class BassPlayer(
         // The delayed clearing of the focus error must not run on a released player
         clearFocusError?.let { handler.removeCallbacks(it) }
         clearFocusError = null
+        handler.removeCallbacks(levelProbe)
+        if (OwnAnnouncement.onChange === ownAnnouncementChanged) OwnAnnouncement.onChange = null
         updateNoisyReceiver(needed = false)
         audioManager.abandonAudioFocusRequest(audioFocusRequest)
         scope.cancel()

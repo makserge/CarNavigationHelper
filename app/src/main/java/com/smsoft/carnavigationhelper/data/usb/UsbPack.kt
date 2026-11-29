@@ -6,15 +6,19 @@ import com.smsoft.carnavigationhelper.data.maps.ResourceManifest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.LinkOption
 
-// "Update from USB": the pack on the stick (folder carnav-update with MANIFEST.json and the files) and its strict
-// validation. No Android here. A manifest is never trusted: every kind, id, file name and size is checked, and one bad
-// entry rejects the whole manifest (a pack that is only partly valid is a damaged or hand-made pack).
+// "Update from USB": the pack on the stick is the SAME folder layout as the Home Assistant regions folder
+// (carnav-update/<regionId>/{manifest.json, files.json, map.pmtiles, routing.tar.gz, places.sqlite.gz, parts}, and
+// .resources/chargers/), so the folders can be copied between the HA share and the stick directly. No Android here.
+// files.json (layout 1) is the portable descriptor of the files. Neither it nor the folders are trusted: every kind,
+// name, size and hash is checked. One bad file (or folder) is skipped and noted, the rest of the pack stays usable (a
+// folder copied from HA can hold unrelated states).
 
 // What an item is. The three region kinds are the files of the regions of the catalogue (maps / routing / places folder);
 // CHARGERS is the charger database (chargers folder). The order is the order of the import (small files first)
@@ -29,16 +33,18 @@ enum class UsbKind(val key: String, val regionKind: RegionFileKind?) {
     }
 }
 
-// One numbered part of a compressed item on the stick ("<file>.gz.001", ...): size and SHA-256 of its bytes
+// One stored file (a part, or the whole stored object) on the stick: name inside the item's folder, size, SHA-256
 data class UsbPart(val file: String, val bytes: Long, val sha256: String)
 
-// The compressed form of an item on the stick: ONE gzip stream split into numbered parts (each below the FAT32 limit).
-// bytes: the sum of the part sizes. encoding is always "gzip" (anything else is rejected by the parser)
-data class UsbTransfer(val encoding: String, val bytes: Long, val parts: List<UsbPart>)
+// How an item is stored on the stick: encoding "gzip" (one gzip stream) or "identity" (the plain bytes), as one file or
+// numbered parts (<stored name>.001 ...). bytes/sha256: of the whole stored stream (all parts joined)
+data class UsbStorage(val encoding: String, val bytes: Long, val sha256: String, val parts: List<UsbPart>) {
+    val gzip: Boolean get() = encoding == UsbLimits.GZIP
+}
 
 // One file of the pack. id: the region id (map, places), the region or routing group id (routing); for chargers the
-// file name. file: plain file name inside the pack folder, and also the name it gets on the device. file, bytes and
-// sha256 always describe the INSTALLED file; transfer (format 2): the item is on the stick as compressed parts instead
+// file name. file: the name it gets on the device. bytes and sha256 describe the INSTALLED (plain) file; storage how it is
+// on the stick. folder: its folder inside the pack folder (the region folder, or ".resources/chargers")
 data class UsbItem(
     val kind: UsbKind,
     val id: String,
@@ -46,63 +52,72 @@ data class UsbItem(
     val file: String,
     val bytes: Long,
     val sha256: String,
-    val transfer: UsbTransfer? = null,
+    val storage: UsbStorage,
+    val folder: String = if (kind == UsbKind.CHARGERS) UsbLimits.CHARGERS_FOLDER else id,
 ) {
     // Identifies the item inside one pack (selection, results)
     val key: String get() = kind.key + ":" + id
 
-    // Bytes of the item on the stick (all parts of a compressed item)
-    val sourceBytes: Long get() = transfer?.bytes ?: bytes
+    // Bytes of the item on the stick (all parts)
+    val sourceBytes: Long get() = storage.bytes
 }
 
-data class UsbManifest(val formatVersion: Int, val created: String, val items: List<UsbItem>)
+// created: the newest files.json "created" of the pack. skipped: one short English line per file or folder that was
+// left out (for the log)
+data class UsbManifest(val created: String, val items: List<UsbItem>, val skipped: List<String> = emptyList())
 
 enum class ManifestProblem {
     NOT_JSON, TOO_LARGE, FORMAT_VERSION, NO_ITEMS, TOO_MANY_ITEMS, BAD_ITEM, BAD_KIND, BAD_ID, BAD_VERSION, BAD_FILE,
     BAD_SIZE, BAD_HASH, DUPLICATE,
 }
 
-sealed interface ManifestResult {
-    data class Ok(val manifest: UsbManifest) : ManifestResult
-
-    // detail: a short English text for the log (the screen shows its own text for the problem)
-    data class Bad(val problem: ManifestProblem, val detail: String) : ManifestResult
-}
-
 object UsbLimits {
-    // The newest manifest format this app reads: 2 = items may be compressed and split (transfer); 1 = plain items only
-    const val FORMAT_VERSION = 2
-    const val FORMAT_VERSION_PLAIN = 1
+    // files.json "layout" this app reads
+    const val LAYOUT = 1L
     const val GZIP = "gzip"
+    const val IDENTITY = "identity"
 
-    // Parts of one compressed item ("<file>.gz.001" .. ".999")
+    // Parts of one stored object ("<stored name>.001" .. ".999")
     const val MAX_PARTS = 999
 
-    // Installed size cap of a compressed region file (its parts are each below the FAT32 limit, the device folder is not
-    // FAT32)
+    // Installed size cap of a region file (its parts are each below the FAT32 limit, the device folder is not FAT32)
     const val MAX_UNPACKED_BYTES = 64L * 1024 * 1024 * 1024
-    const val MANIFEST_NAME = "MANIFEST.json"
     const val PACK_FOLDER = "carnav-update"
+    const val RESOURCES_FOLDER = ".resources"
+    const val CHARGERS_FOLDER = ".resources/chargers"
+    const val DESCRIPTOR_NAME = "files.json"
+    const val REGION_MANIFEST_NAME = "manifest.json"
+
+    // A pre-layout pack has only this file: it is not read, the screen says the format is unknown
+    const val OLD_MANIFEST_NAME = "MANIFEST.json"
     const val MAX_MANIFEST_BYTES = 256 * 1024
-    const val MAX_ITEMS = 64
+    const val MAX_DESCRIPTOR_BYTES = 1024 * 1024
+    const val MAX_ITEMS = 256
     const val MAX_VERSION_LENGTH = 80
     const val MAX_FILE_NAME_LENGTH = 100
 
-    // FAT32 can not hold a file of 4 GiB or more
+    // FAT32 can not hold a file of 4 GiB or more: a stored file (part) is at most this
     const val FAT32_MAX_BYTES = 4L * 1024 * 1024 * 1024 - 1
 
-    // Size cap per kind: the region files may be as big as FAT32 allows (the shared Germany routing file is 2.45 GB),
-    // a charger database is small
-    fun maxBytes(kind: UsbKind): Long = if (kind == UsbKind.CHARGERS) ResourceManifest.MAX_BYTES else FAT32_MAX_BYTES
+    // Installed size cap per kind
+    fun maxBytes(kind: UsbKind): Long = if (kind == UsbKind.CHARGERS) ResourceManifest.MAX_BYTES else MAX_UNPACKED_BYTES
 
-    // Installed size cap of an item that is on the stick compressed
-    fun maxUnpackedBytes(kind: UsbKind): Long = if (kind == UsbKind.CHARGERS) ResourceManifest.MAX_BYTES else MAX_UNPACKED_BYTES
+    // The fixed plain names inside a region folder (the keys of files.json) of each region kind
+    fun plainName(kind: UsbKind): String? = when (kind) {
+        UsbKind.MAP -> "map.pmtiles"
+        UsbKind.ROUTING -> "routing.tar"
+        UsbKind.PLACES -> "places.sqlite"
+        UsbKind.CHARGERS -> null
+    }
 
-    // The name of part [index] (0-based) of a compressed item: "<file>.gz.001", "<file>.gz.002", ...
-    fun partName(file: String, index: Int): String = file + ".gz." + "%03d".format(index + 1)
+    // The stored name of a plain name: "<name>.gz" for gzip, the name itself for identity
+    fun storedName(plain: String, encoding: String): String = if (encoding == GZIP) "$plain.gz" else plain
+
+    // The name of part [index] (0-based) of a split stored object
+    fun partName(stored: String, index: Int): String = stored + "." + "%03d".format(index + 1)
 }
 
-object UsbManifestParser {
+object UsbFolderReader {
     private val json = Json { ignoreUnknownKeys = true }
     private val sha = Regex("[0-9a-fA-F]{64}")
     private val plainName = Regex("[A-Za-z0-9][A-Za-z0-9._-]*")
@@ -111,117 +126,129 @@ object UsbManifestParser {
     fun isPlainFileName(name: String, maxLength: Int = UsbLimits.MAX_FILE_NAME_LENGTH): Boolean =
         name.length <= maxLength && plainName.matches(name) && !name.contains("..")
 
-    // The name has to be the file name the catalogue gives the file of this kind and id, so the import leaves exactly
-    // what a normal install leaves (and an id can never name a file of another region)
+    // The installed name has to be the file name the catalogue gives the file of this kind and id, so the import leaves
+    // exactly what a normal install leaves (and an id can never name a file of another region)
     fun isExpectedName(kind: UsbKind, id: String, file: String): Boolean {
         if (!isPlainFileName(file)) return false
         val regionKind = kind.regionKind ?: return ResourceManifest.validName(file)
         return RegionNames.isOwnFile(id, id, regionKind, file)
     }
 
-    private fun bad(problem: ManifestProblem, detail: String) = ManifestResult.Bad(problem, detail)
+    // The folder of an item: a region id or the chargers folder, nothing else
+    fun isValidFolder(folder: String): Boolean = folder == UsbLimits.CHARGERS_FOLDER || RegionNames.isValidId(folder)
+
+    // One file entry of files.json, checked
+    class Entry(val plainName: String, val kind: UsbKind, val bytes: Long, val sha256: String, val storage: UsbStorage)
+
+    sealed interface DescriptorResult {
+        data class Ok(val created: String, val entries: List<Entry>, val problems: List<String>) : DescriptorResult
+        data class Bad(val problem: ManifestProblem, val detail: String) : DescriptorResult
+    }
 
     private fun text(o: JsonObject, name: String): String? = (o[name] as? JsonPrimitive)?.takeIf { it.isString }?.content
 
-    fun parse(text: String): ManifestResult {
-        if (text.length > UsbLimits.MAX_MANIFEST_BYTES) return bad(ManifestProblem.TOO_LARGE, "manifest is too large")
+    private fun number(o: JsonObject, name: String): Long? = (o[name] as? JsonPrimitive)?.takeIf { !it.isString }?.longOrNull
+
+    // files.json: layout must be 1; an entry that is wrong is left out and noted, it does not reject the others
+    fun parseDescriptor(text: String, chargers: Boolean): DescriptorResult {
+        if (text.length > UsbLimits.MAX_DESCRIPTOR_BYTES) return DescriptorResult.Bad(ManifestProblem.TOO_LARGE, "files.json is too large")
         val root = try {
             json.parseToJsonElement(text) as? JsonObject
         } catch (_: Exception) {
             null
-        } ?: return bad(ManifestProblem.NOT_JSON, "not a JSON object")
-        val format = (root["formatVersion"] as? JsonPrimitive)?.takeIf { !it.isString }?.longOrNull
-        if (format != UsbLimits.FORMAT_VERSION_PLAIN.toLong() && format != UsbLimits.FORMAT_VERSION.toLong()) {
-            return bad(
-                ManifestProblem.FORMAT_VERSION,
-                "formatVersion ${format ?: "missing"}, only ${UsbLimits.FORMAT_VERSION_PLAIN}..${UsbLimits.FORMAT_VERSION} are known",
-            )
+        } ?: return DescriptorResult.Bad(ManifestProblem.NOT_JSON, "files.json is not a JSON object")
+        val layout = number(root, "layout")
+        if (layout != UsbLimits.LAYOUT) {
+            return DescriptorResult.Bad(ManifestProblem.FORMAT_VERSION, "files.json layout ${layout ?: "missing"}, only ${UsbLimits.LAYOUT} is known")
         }
         val created = text(root, "created").orEmpty().filter { it >= ' ' }.take(64)
-        val array = root["items"] as? JsonArray ?: return bad(ManifestProblem.NO_ITEMS, "items is missing")
-        if (array.isEmpty()) return bad(ManifestProblem.NO_ITEMS, "items is empty")
-        if (array.size > UsbLimits.MAX_ITEMS) return bad(ManifestProblem.TOO_MANY_ITEMS, "too many items")
-        val items = ArrayList<UsbItem>()
-        val keys = HashSet<String>()
-        val files = HashSet<String>()
-        for ((index, element) in array.withIndex()) {
-            val o = element as? JsonObject ?: return bad(ManifestProblem.BAD_ITEM, "item $index is not an object")
-            val kindKey = text(o, "kind") ?: return bad(ManifestProblem.BAD_KIND, "item $index has no kind")
-            val kind = UsbKind.fromKey(kindKey) ?: return bad(ManifestProblem.BAD_KIND, "item $index: unknown kind")
-            val file = text(o, "file") ?: return bad(ManifestProblem.BAD_FILE, "item $index has no file")
-            if (!isPlainFileName(file)) return bad(ManifestProblem.BAD_FILE, "item $index: file is not a plain file name")
-            val rawId = text(o, "regionId") ?: text(o, "group") ?: text(o, "id")
-            val id = if (kind == UsbKind.CHARGERS) file else rawId.orEmpty()
-            if (kind != UsbKind.CHARGERS && !RegionNames.isValidId(id)) return bad(ManifestProblem.BAD_ID, "item $index: bad region id")
-            if (!isExpectedName(kind, id, file)) return bad(ManifestProblem.BAD_FILE, "item $index: file name does not fit the kind and id")
-            val version = text(o, "version").orEmpty().trim()
-            if (version.length > UsbLimits.MAX_VERSION_LENGTH || version.any { it < ' ' || it == '|' || it == ';' }) {
-                return bad(ManifestProblem.BAD_VERSION, "item $index: bad version")
+        val files = root["files"] as? JsonObject ?: return DescriptorResult.Bad(ManifestProblem.NO_ITEMS, "files is missing")
+        val entries = ArrayList<Entry>()
+        val problems = ArrayList<String>()
+        for ((name, element) in files) {
+            when (val e = parseEntry(name, element, chargers)) {
+                is EntryParse.Ok -> entries.add(e.entry)
+                is EntryParse.Bad -> problems.add("$name: ${e.detail}")
             }
-            if (kind != UsbKind.CHARGERS && version.isEmpty()) return bad(ManifestProblem.BAD_VERSION, "item $index: version is missing")
-            // Format 1 is plain only: a "transfer" key there is ignored (as an older app does)
-            val transferElement = if (format == UsbLimits.FORMAT_VERSION.toLong()) o["transfer"]?.takeIf { it !is JsonNull } else null
-            val bytes = (o["bytes"] as? JsonPrimitive)?.takeIf { !it.isString }?.longOrNull
-            val maxBytes = if (transferElement != null) UsbLimits.maxUnpackedBytes(kind) else UsbLimits.maxBytes(kind)
-            if (bytes == null || bytes <= 0 || bytes > maxBytes) {
-                return bad(ManifestProblem.BAD_SIZE, "item $index: bytes is missing or out of range")
-            }
-            val hash = text(o, "sha256") ?: return bad(ManifestProblem.BAD_HASH, "item $index has no sha256")
-            if (!sha.matches(hash)) return bad(ManifestProblem.BAD_HASH, "item $index: sha256 is not 64 hex digits")
-            val transfer = if (transferElement != null) {
-                when (val t = parseTransfer(transferElement, file, index)) {
-                    is TransferParse.Ok -> t.transfer
-                    is TransferParse.Bad -> return t.bad
-                }
-            } else {
-                null
-            }
-            val item = UsbItem(kind, id, version, file, bytes, hash.lowercase(), transfer)
-            if (!keys.add(item.key) || !files.add(file.lowercase())) return bad(ManifestProblem.DUPLICATE, "item $index repeats an entry or a file")
-            for (part in transfer?.parts.orEmpty()) {
-                if (!files.add(part.file.lowercase())) return bad(ManifestProblem.DUPLICATE, "item $index: a part repeats a file")
-            }
-            items.add(item)
         }
-        return ManifestResult.Ok(UsbManifest(format?.toInt() ?: UsbLimits.FORMAT_VERSION_PLAIN, created, items))
+        return DescriptorResult.Ok(created, entries, problems)
     }
 
-    private sealed interface TransferParse {
-        data class Ok(val transfer: UsbTransfer) : TransferParse
-        data class Bad(val bad: ManifestResult.Bad) : TransferParse
+    private sealed interface EntryParse {
+        data class Ok(val entry: Entry) : EntryParse
+        data class Bad(val detail: String) : EntryParse
     }
 
-    // The "transfer" block of an item (format 2): gzip, parts "<file>.gz.001".. in order without gaps, each 1 byte ..
-    // FAT32 limit with its SHA-256, and bytes = the sum of the parts
-    private fun parseTransfer(element: JsonElement, file: String, index: Int): TransferParse {
-        fun fail(problem: ManifestProblem, detail: String) = TransferParse.Bad(bad(problem, "item $index: $detail"))
-        val o = element as? JsonObject ?: return fail(ManifestProblem.BAD_ITEM, "transfer is not an object")
-        val encoding = text(o, "encoding")
-        if (encoding != UsbLimits.GZIP) return fail(ManifestProblem.FORMAT_VERSION, "unknown transfer encoding")
-        val array = o["parts"] as? JsonArray ?: return fail(ManifestProblem.BAD_FILE, "transfer has no parts")
-        if (array.isEmpty() || array.size > UsbLimits.MAX_PARTS) return fail(ManifestProblem.BAD_FILE, "transfer has no parts or too many")
+    private fun parseEntry(name: String, element: JsonElement, chargers: Boolean): EntryParse {
+        fun fail(detail: String) = EntryParse.Bad(detail)
+        val o = element as? JsonObject ?: return fail("entry is not an object")
+        val kind = if (chargers) {
+            if (!isPlainFileName(name) || !ResourceManifest.validName(name)) return fail("not a charger file name")
+            UsbKind.CHARGERS
+        } else {
+            UsbKind.entries.firstOrNull { it.regionKind != null && UsbLimits.plainName(it) == name } ?: return fail("not a region file name")
+        }
+        if (text(o, "kind") != kind.key) return fail("kind does not fit the name")
+        val bytes = number(o, "bytes")
+        if (bytes == null || bytes <= 0 || bytes > UsbLimits.maxBytes(kind)) return fail("bytes is missing or out of range")
+        val hash = text(o, "sha256") ?: return fail("no sha256")
+        if (!sha.matches(hash)) return fail("sha256 is not 64 hex digits")
+        val s = o["storage"] as? JsonObject ?: return fail("no storage")
+        val encoding = text(s, "encoding")
+        if (encoding != UsbLimits.GZIP && encoding != UsbLimits.IDENTITY) return fail("unknown encoding")
+        val stored = UsbLimits.storedName(name, encoding)
+        val array = s["parts"] as? JsonArray ?: return fail("storage has no parts")
+        if (array.isEmpty() || array.size > UsbLimits.MAX_PARTS) return fail("no parts or too many")
         val parts = ArrayList<UsbPart>(array.size)
         var sum = 0L
-        for ((i, element2) in array.withIndex()) {
-            val p = element2 as? JsonObject ?: return fail(ManifestProblem.BAD_FILE, "part ${i + 1} is not an object")
-            val name = text(p, "file") ?: return fail(ManifestProblem.BAD_FILE, "part ${i + 1} has no file")
-            if (name != UsbLimits.partName(file, i) || !isPlainFileName(name, UsbLimits.MAX_FILE_NAME_LENGTH + 8)) {
-                return fail(ManifestProblem.BAD_FILE, "part ${i + 1} is not named ${UsbLimits.partName(file, i)}")
-            }
-            val bytes = (p["bytes"] as? JsonPrimitive)?.takeIf { !it.isString }?.longOrNull
-            if (bytes == null || bytes < 1 || bytes > UsbLimits.FAT32_MAX_BYTES) {
-                return fail(ManifestProblem.BAD_SIZE, "part ${i + 1}: bytes is missing or out of range")
-            }
-            val hash = text(p, "sha256") ?: return fail(ManifestProblem.BAD_HASH, "part ${i + 1} has no sha256")
-            if (!sha.matches(hash)) return fail(ManifestProblem.BAD_HASH, "part ${i + 1}: sha256 is not 64 hex digits")
-            sum += bytes
-            parts.add(UsbPart(name, bytes, hash.lowercase()))
+        for ((i, e) in array.withIndex()) {
+            val p = e as? JsonObject ?: return fail("part ${i + 1} is not an object")
+            val file = text(p, "file") ?: return fail("part ${i + 1} has no file")
+            val expected = if (array.size == 1) stored else UsbLimits.partName(stored, i)
+            if (file != expected || !isPlainFileName(file, UsbLimits.MAX_FILE_NAME_LENGTH + 8)) return fail("part ${i + 1} is not named $expected")
+            val pb = number(p, "bytes")
+            if (pb == null || pb < 1 || pb > UsbLimits.FAT32_MAX_BYTES) return fail("part ${i + 1}: bytes is missing or out of range")
+            val ph = text(p, "sha256") ?: return fail("part ${i + 1} has no sha256")
+            if (!sha.matches(ph)) return fail("part ${i + 1}: sha256 is not 64 hex digits")
+            sum += pb
+            parts.add(UsbPart(file, pb, ph.lowercase()))
         }
-        val total = (o["bytes"] as? JsonPrimitive)?.takeIf { !it.isString }?.longOrNull
-        if (total == null || total <= 0 || total > UsbLimits.MAX_UNPACKED_BYTES || total != sum) {
-            return fail(ManifestProblem.BAD_SIZE, "transfer bytes is missing, out of range or not the sum of the parts")
+        val total = number(s, "bytes")
+        if (total == null || total <= 0 || total != sum) return fail("storage bytes is missing or not the sum of the parts")
+        val storedHash = text(s, "sha256") ?: return fail("storage has no sha256")
+        if (!sha.matches(storedHash)) return fail("storage sha256 is not 64 hex digits")
+        if (encoding == UsbLimits.IDENTITY && (total != bytes || !storedHash.equals(hash, ignoreCase = true))) {
+            return fail("identity storage differs from the plain file")
         }
-        return TransferParse.Ok(UsbTransfer(UsbLimits.GZIP, total, parts))
+        return EntryParse.Ok(Entry(name, kind, bytes, hash.lowercase(), UsbStorage(encoding, total, storedHash.lowercase(), parts)))
+    }
+
+    // What manifest.json of a region folder gives: the version and the routing group (invalid values are dropped)
+    data class RegionInfo(val version: String, val group: String?)
+
+    fun parseRegionManifest(text: String?): RegionInfo {
+        val o = try {
+            text?.let { json.parseToJsonElement(it) as? JsonObject }
+        } catch (_: Exception) {
+            null
+        } ?: return RegionInfo("", null)
+        val version = text(o, "version").orEmpty().trim().takeIf { isValidVersion(it) }.orEmpty()
+        val group = text(o, "routingGroup")?.trim()?.takeIf { RegionNames.isValidId(it) }
+        return RegionInfo(version, group)
+    }
+
+    fun isValidVersion(version: String): Boolean =
+        version.length <= UsbLimits.MAX_VERSION_LENGTH && version.none { it < ' ' || it == '|' || it == ';' }
+
+    // The installed name of the routing file: its own "<id>-tiles.tar", or a group's "<group>-<sha8>-tiles.tar"
+    fun routingName(id: String, group: String?, plainSha: String): String =
+        if (group == null) "$id-tiles.tar" else "$group-${plainSha.take(8).lowercase()}-tiles.tar"
+
+    fun installedName(kind: UsbKind, id: String, group: String?, entry: Entry): String = when (kind) {
+        UsbKind.MAP -> "$id.pmtiles"
+        UsbKind.PLACES -> "$id-places.sqlite"
+        UsbKind.ROUTING -> routingName(id, group, entry.sha256)
+        UsbKind.CHARGERS -> entry.plainName
     }
 }
 
@@ -259,55 +286,147 @@ object UsbPackFiles {
         data object Unreadable : ReadResult
     }
 
-    // Reads and checks MANIFEST.json of a pack folder
+    private class Region(val id: String, val info: UsbFolderReader.RegionInfo, val created: String, val entries: List<UsbFolderReader.Entry>)
+
+    private fun isRealDir(f: File): Boolean = Files.isDirectory(f.toPath(), LinkOption.NOFOLLOW_LINKS)
+
+    private fun isRealFile(f: File): Boolean = Files.isRegularFile(f.toPath(), LinkOption.NOFOLLOW_LINKS)
+
+    private fun readText(f: File, max: Int): String? = try {
+        f.inputStream().use { com.smsoft.carnavigationhelper.data.BoundedRead.textOrNull(it, max) }?.removePrefix("﻿")
+    } catch (_: java.io.IOException) {
+        null
+    }
+
+    private fun parse(file: File, chargers: Boolean): UsbFolderReader.DescriptorResult {
+        val text = readText(file, UsbLimits.MAX_DESCRIPTOR_BYTES)
+            ?: return UsbFolderReader.DescriptorResult.Bad(ManifestProblem.TOO_LARGE, "files.json is unreadable or too large")
+        return UsbFolderReader.parseDescriptor(text, chargers)
+    }
+
+    // Reads the pack folder: every region folder with a valid files.json, and .resources/chargers. Folders and files with
+    // another name (HA's want.json, .devices, temp files) are ignored; one bad folder or entry is noted and left out
     fun read(packDir: File): ReadResult {
-        val manifest = File(packDir, UsbLimits.MANIFEST_NAME)
         if (!packDir.isDirectory) return ReadResult.NoPack
         // A folder that is there but closed to the app (made by "adb push" on a new Android: it belongs to the shell)
         if (!packDir.canRead()) return ReadResult.Unreadable
-        if (!manifest.isFile) return ReadResult.NoPack
-        val text = try {
-            manifest.inputStream().use { input ->
-                com.smsoft.carnavigationhelper.data.BoundedRead.textOrNull(input, UsbLimits.MAX_MANIFEST_BYTES)
-                    ?: return ReadResult.Bad(ManifestProblem.TOO_LARGE, "manifest is too large")
-            }.removePrefix("﻿")
-        } catch (_: java.io.IOException) {
-            return ReadResult.Unreadable
+        val names = (packDir.list() ?: return ReadResult.Unreadable).sorted()
+        val skipped = ArrayList<String>()
+        var firstBad: ReadResult.Bad? = null
+        val regions = ArrayList<Region>()
+        for (name in names) {
+            if (!RegionNames.isValidId(name)) continue
+            val dir = File(packDir, name)
+            if (!isRealDir(dir)) continue
+            val descriptor = File(dir, UsbLimits.DESCRIPTOR_NAME)
+            if (!isRealFile(descriptor)) continue
+            when (val parsed = parse(descriptor, chargers = false)) {
+                is UsbFolderReader.DescriptorResult.Bad -> {
+                    skipped.add("$name: ${parsed.detail}")
+                    if (firstBad == null) firstBad = ReadResult.Bad(parsed.problem, "$name: ${parsed.detail}")
+                }
+                is UsbFolderReader.DescriptorResult.Ok -> {
+                    parsed.problems.forEach { skipped.add("$name/$it") }
+                    val manifestFile = File(dir, UsbLimits.REGION_MANIFEST_NAME)
+                    val manifestText = if (isRealFile(manifestFile)) readText(manifestFile, UsbLimits.MAX_MANIFEST_BYTES) else null
+                    regions.add(Region(name, UsbFolderReader.parseRegionManifest(manifestText), parsed.created, parsed.entries))
+                }
+            }
         }
-        return when (val r = UsbManifestParser.parse(text)) {
-            is ManifestResult.Ok -> ReadResult.Found(r.manifest)
-            is ManifestResult.Bad -> ReadResult.Bad(r.problem, r.detail)
+        val items = ArrayList<UsbItem>()
+        val keys = HashSet<String>()
+        fun add(item: UsbItem) {
+            if (keys.add(item.key)) items.add(item) else skipped.add("${item.folder}/${item.file}: repeats ${item.key}")
         }
+        // The routing file of a group lives once, in the first region folder (by id) of the group that has one
+        val providers = HashMap<String, String>()
+        for (r in regions) {
+            val group = r.info.group ?: continue
+            if (r.entries.any { it.kind == UsbKind.ROUTING }) providers.putIfAbsent(group, r.id)
+        }
+        for (r in regions) {
+            for (e in r.entries) {
+                val version = r.info.version.ifEmpty { r.created.take(10) }
+                val group = r.info.group
+                val id: String
+                val itemGroup: String?
+                if (e.kind == UsbKind.ROUTING && group != null) {
+                    if (providers[group] != r.id) {
+                        skipped.add("${r.id}/${e.plainName}: the group $group has its routing file in ${providers[group]}")
+                        continue
+                    }
+                    id = group
+                    itemGroup = group
+                } else {
+                    id = r.id
+                    itemGroup = null
+                }
+                val file = UsbFolderReader.installedName(e.kind, id, itemGroup, e)
+                if (!UsbFolderReader.isExpectedName(e.kind, id, file)) {
+                    skipped.add("${r.id}/${e.plainName}: bad installed name")
+                    continue
+                }
+                add(UsbItem(e.kind, id, version, file, e.bytes, e.sha256, e.storage, r.id))
+            }
+        }
+        var created = regions.maxOfOrNull { it.created }.orEmpty()
+        val resources = File(packDir, UsbLimits.RESOURCES_FOLDER)
+        val chargersDir = File(resources, "chargers")
+        val chargersDescriptor = File(chargersDir, UsbLimits.DESCRIPTOR_NAME)
+        if (isRealDir(resources) && isRealDir(chargersDir) && isRealFile(chargersDescriptor)) {
+            when (val parsed = parse(chargersDescriptor, chargers = true)) {
+                is UsbFolderReader.DescriptorResult.Bad -> {
+                    skipped.add("chargers: ${parsed.detail}")
+                    if (firstBad == null) firstBad = ReadResult.Bad(parsed.problem, "chargers: ${parsed.detail}")
+                }
+                is UsbFolderReader.DescriptorResult.Ok -> {
+                    parsed.problems.forEach { skipped.add("chargers/$it") }
+                    if (parsed.created > created) created = parsed.created
+                    for (e in parsed.entries) {
+                        add(UsbItem(UsbKind.CHARGERS, e.plainName, "", e.plainName, e.bytes, e.sha256, e.storage, UsbLimits.CHARGERS_FOLDER))
+                    }
+                }
+            }
+        }
+        if (items.isEmpty()) {
+            firstBad?.let { return it }
+            // Only an old MANIFEST.json (formats 1 and 2 are not read): "a format this app does not know"
+            if (isRealFile(File(packDir, UsbLimits.OLD_MANIFEST_NAME))) return ReadResult.Bad(ManifestProblem.FORMAT_VERSION, "old MANIFEST.json pack")
+            return if (regions.isNotEmpty()) ReadResult.Bad(ManifestProblem.NO_ITEMS, "no usable file in the pack") else ReadResult.NoPack
+        }
+        if (items.size > UsbLimits.MAX_ITEMS) return ReadResult.Bad(ManifestProblem.TOO_MANY_ITEMS, "too many files")
+        return ReadResult.Found(UsbManifest(created, items, skipped))
     }
 
-    // The file of an item inside the pack folder. Null when the name is not plain or the file is not directly inside
-    // the folder (a link that leads out of it)
-    fun sourceFile(packDir: File, item: UsbItem): File? = inside(packDir, item.file, UsbLimits.MAX_FILE_NAME_LENGTH)
+    // The folder of an item inside the pack folder. Null when the folder is not a region id or the chargers folder
+    fun itemDir(packDir: File, item: UsbItem): File? {
+        if (!UsbFolderReader.isValidFolder(item.folder)) return null
+        return if (item.folder == UsbLimits.CHARGERS_FOLDER) File(File(packDir, UsbLimits.RESOURCES_FOLDER), "chargers") else File(packDir, item.folder)
+    }
 
-    // The part files of a compressed item inside the pack folder, in order. Null when a name is not plain or a part is not
-    // directly inside the folder; empty for a plain item
+    // The stored files (parts) of an item in order. Null when a name is not plain or a file is not directly inside the
+    // item's folder (a link that leads out of it)
     fun sourceParts(packDir: File, item: UsbItem): List<File>? {
-        val transfer = item.transfer ?: return emptyList()
-        return transfer.parts.map { inside(packDir, it.file, UsbLimits.MAX_FILE_NAME_LENGTH + 8) ?: return null }
+        val dir = itemDir(packDir, item) ?: return null
+        return item.storage.parts.map { inside(dir, it.file) ?: return null }
     }
 
-    // Size of the item on the stick: plain, the file's length; compressed, the sum of the parts when every part has its
-    // manifest size, -1 when a part has another size. Null when the file or a part is not there
+    // Size of the item on the stick: the stored size when every part has its recorded size, -1 when a part has another
+    // size. Null when a part is not there
     fun sourceSize(packDir: File, item: UsbItem): Long? {
-        val transfer = item.transfer ?: return sourceFile(packDir, item)?.takeIf { it.isFile }?.length()
         val files = sourceParts(packDir, item) ?: return null
         if (files.any { !it.isFile }) return null
-        for ((file, part) in files.zip(transfer.parts)) {
+        for ((file, part) in files.zip(item.storage.parts)) {
             if (file.length() != part.bytes) return -1L
         }
-        return transfer.bytes
+        return item.storage.bytes
     }
 
-    private fun inside(packDir: File, name: String, maxLength: Int): File? {
-        if (!UsbManifestParser.isPlainFileName(name, maxLength)) return null
-        val file = File(packDir, name)
+    private fun inside(dir: File, name: String): File? {
+        if (!UsbFolderReader.isPlainFileName(name, UsbLimits.MAX_FILE_NAME_LENGTH + 8)) return null
+        val file = File(dir, name)
         return try {
-            if (file.canonicalFile.parentFile == packDir.canonicalFile) file else null
+            if (file.canonicalFile.parentFile == dir.canonicalFile) file else null
         } catch (_: java.io.IOException) {
             null
         }

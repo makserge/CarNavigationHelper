@@ -109,8 +109,8 @@ data class VoiceChainParams(
     val presenceDb: Double = 2.5,
     val presenceQ: Double = 0.8,
     /** Loudness of the spoken parts (RMS of the frames that are not pauses) the prompt is normalised to. */
-    val targetActiveRmsDb: Double = -16.0,
-    val compressorThresholdDb: Double = -22.0,
+    val targetActiveRmsDb: Double = -20.0,
+    val compressorThresholdDb: Double = -26.0,
     val compressorRatio: Double = 3.0,
     val attackMs: Double = 5.0,
     val releaseMs: Double = 120.0,
@@ -119,7 +119,7 @@ data class VoiceChainParams(
     /** Silence kept before the first and after the last word (the rest of the engine's padding is cut). */
     val keepLeadMs: Int = 20,
     val keepTailMs: Int = 120,
-    /** Fade at both cut ends, so the cut never clicks. */
+    /** Fade at the start (always: speech must not begin on a step) and at the cut end. */
     val fadeMs: Int = 5,
 )
 
@@ -132,7 +132,7 @@ data class VoiceChainParams(
  */
 object VoiceChain {
     /** Raise this whenever the chain or [VoiceChainParams] change: cached prompts of the old chain are not used then. */
-    const val VERSION = 1
+    const val VERSION = 3
 
     /** Frames for the level measurement. */
     private const val FRAME_MS = 20
@@ -160,13 +160,16 @@ object VoiceChain {
     /**
      * What is played: [leadInMs] of silence, then the prompt raised by [gainDb] (the "voice gain" setting) with a
      * limiter after it, so even +12 dB never clips. The "voice volume" setting stays outside (the stream volume).
+     * [wake]: the lead-in is the [WakeSignal] pre-roll instead of silence (it is not raised by [gainDb]); its tone is
+     * multiplied by [wakeGain], which undoes a stream volume below 1 ([WakeSignal.gainFor]).
      */
-    fun playback(prompt: Pcm, gainDb: Double, leadInMs: Int): FloatArray {
+    fun playback(prompt: Pcm, gainDb: Double, leadInMs: Int, wake: Boolean = false, wakeGain: Float = 1f): FloatArray {
         val rate = prompt.sampleRate
         val lead = if (rate <= 0) 0 else (leadInMs.coerceAtLeast(0).toLong() * rate / 1000).toInt()
         val out = FloatArray(lead + prompt.samples.size)
         System.arraycopy(prompt.samples, 0, out, lead, prompt.samples.size)
         if (rate > 0) limit(out, rate, gainDb)
+        if (wake && lead > 0) WakeSignal.fill(out, 0, lead, rate, wakeGain)
         return out
     }
 
@@ -204,7 +207,7 @@ object VoiceChain {
         val fade = min(out.size / 2, p.fadeMs * rate / 1000)
         for (k in 0 until fade) {
             val g = k.toFloat() / fade
-            if (from > 0) out[k] *= g
+            out[k] *= g
             if (to < x.size) out[out.size - 1 - k] *= g
         }
         return out
@@ -244,14 +247,58 @@ object VoiceChain {
         }
     }
 
-    // gainDb, then the music player's peak limiter and soft clip: nothing reaches full scale
-    private fun limit(x: FloatArray, rate: Int, gainDb: Double) {
+    /** Highest sample the chain writes (linear, -1 dBFS): headroom for the resampler overshoot and the 16-bit output. */
+    const val CEILING = 0.891
+
+    /** Look-ahead of the limiter: the gain comes down before a peak over this long (a ramp, no step). */
+    private const val LOOKAHEAD_MS = 5
+
+    /**
+     * Release of the limiter: after a peak the gain returns to 1 over about this long. It must be much longer than a
+     * pitch period (5-10 ms): a limiter that recovers within one period changes its gain on every glottal pulse and
+     * turns the voice into a rough buzz. At the user's +6 dB default nearly every pulse of the voice reaches it.
+     */
+    private const val RELEASE_MS = 80
+    /**
+     * [gainDb], then a look-ahead limiter (offline: the whole prompt is at hand). The gain is the lowest gain any sample
+     * within the look-ahead needs, smoothed by a moving average of the same length, so it moves in a ramp of a few ms
+     * before the peak (no step, no distortion from an instant gain jump, no hard clip) and the peak stays under
+     * [CEILING]. A prompt that never reaches the ceiling is only multiplied by the gain.
+     */
+    internal fun limit(x: FloatArray, rate: Int, gainDb: Double) {
         val g = Gain.linear(gainDb)
-        val limiter = PeakLimiter(rate)
+        var over = false
         for (i in x.indices) {
             val v = x[i] * g
-            val gl = limiter.gainFor(abs(v))
-            x[i] = PeakLimiter.softClip(v * gl).toFloat()
+            x[i] = if (v.isNaN()) 0f else v.toFloat()
+            if (abs(x[i]) > CEILING) over = true
+        }
+        if (!over) return
+        val n = max(1, rate * LOOKAHEAD_MS / 1000)
+        val size = x.size
+        val need = FloatArray(size) { val a = abs(x[it]); if (a > CEILING) (CEILING / a).toFloat() else 1f }
+        // Lowest need within the look-ahead [i, i+n]
+        val low = FloatArray(size)
+        for (i in 0 until size) {
+            var m = 1f
+            val end = min(size - 1, i + n)
+            for (k in i..end) if (need[k] < m) m = need[k]
+            low[i] = m
+        }
+        // Moving average over [i-n, i] (the gain before the start is 1): never above the need of the sample i. The
+        // slow release only ever keeps the gain lower than that average, so the ceiling still holds
+        val prefix = DoubleArray(size + 1)
+        for (i in 0 until size) prefix[i + 1] = prefix[i] + low[i]
+        val relCoef = 1.0 - exp(-1.0 / (RELEASE_MS / 1000.0 * rate))
+        var held = 1.0
+        for (i in 0 until size) {
+            val from = i - n
+            val sum = prefix[i + 1] - (if (from > 0) prefix[from] else 0.0) + (if (from < 0) -from.toDouble() else 0.0)
+            val average = sum / (n + 1)
+            held = if (average < held) average else held + (1.0 - held) * relCoef
+            if (held > 0.995) held = 1.0 // the last 0.04 dB are snapped: an untouched prompt stays untouched
+            val gain = min(average, held).toFloat()
+            x[i] = (x[i] * gain).coerceIn(-CEILING.toFloat(), CEILING.toFloat())
         }
     }
 }

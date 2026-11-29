@@ -207,8 +207,8 @@ class UsbPlannerTest {
     // A compressed item: the stick holds its parts, so the size on the stick is compared with transfer.bytes
     private fun compressedRouting(): UsbItem {
         val file = "germany-0123456789abcdef-tiles.tar"
-        val parts = listOf(UsbPart("$file.gz.001", 2000, shaA), UsbPart("$file.gz.002", 1000, shaA))
-        return UsbItem(UsbKind.ROUTING, "germany", "2026-11-24", file, 5L shl 30, shaB, UsbTransfer(UsbLimits.GZIP, 3000, parts))
+        val parts = listOf(UsbPart("routing.tar.gz.001", 2000, shaA), UsbPart("routing.tar.gz.002", 1000, shaA))
+        return UsbItem(UsbKind.ROUTING, "germany", "2026-11-24", file, 5L shl 30, shaB, UsbStorage(UsbLimits.GZIP, 3000, shaA, parts))
     }
 
     @Test
@@ -227,13 +227,14 @@ class UsbPlannerTest {
         try {
             val item = compressedRouting()
             val size = { it: UsbItem -> UsbPackFiles.sourceSize(dir, it) }
-            java.io.File(dir, "${item.file}.gz.001").writeBytes(ByteArray(2000))
+            java.io.File(dir, "germany").mkdirs()
+            java.io.File(dir, "germany/routing.tar.gz.001").writeBytes(ByteArray(2000))
             // part 2 is missing
             assertEquals(OfferStatus.SOURCE_MISSING, UsbPlanner.plan(listOf(item), size, { null }).single().status)
             // part 2 has another size
-            java.io.File(dir, "${item.file}.gz.002").writeBytes(ByteArray(1001))
+            java.io.File(dir, "germany/routing.tar.gz.002").writeBytes(ByteArray(1001))
             assertEquals(OfferStatus.SOURCE_BAD_SIZE, UsbPlanner.plan(listOf(item), size, { null }).single().status)
-            java.io.File(dir, "${item.file}.gz.002").writeBytes(ByteArray(1000))
+            java.io.File(dir, "germany/routing.tar.gz.002").writeBytes(ByteArray(1000))
             assertEquals(OfferStatus.NEW, UsbPlanner.plan(listOf(item), size, { null }).single().status)
         } finally {
             dir.deleteRecursively()

@@ -40,4 +40,9 @@
     <string name="navui_overview_cd">Ganze Route anzeigen</string>
     <string name="navui_menu_recenter">Zentrieren</string>
     <string name="navui_menu_minimise">Minimieren</string>
+    <string name="road_event_closure_rerouted">umfahren</string>
+    <string name="road_event_closure_no_alt">keine Umfahrung gefunden</string>
+    <string name="road_event_closure_warn_only">zu nah für eine Umfahrung</string>
+    <string name="navui_events_estimate_note">Die Restzeit enthält eine Schätzung für Meldungen ohne Zeitangabe.</string>
+    <string name="navui_events_attribution">Daten: %1$s</string>
 </resources>

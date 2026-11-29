@@ -16,6 +16,7 @@ enum class AnnouncementRoute {
 /**
  * What a burst of prompts does: the [route], whether the transient MAY_DUCK focus is requested ([requestFocus]), the
  * silent lead-in before the first prompt ([leadInMs]) and the pause that lets the music ramp down first ([duckPadMs]).
+ * Both are what an awake path needs; [PathWake] turns them into the wake pre-roll when the path is not proven awake.
  */
 data class AnnouncementPlan(
     val route: AnnouncementRoute,
@@ -59,7 +60,7 @@ object AnnouncementPlanner {
         pathWarm: Boolean = false,
     ): AnnouncementPlan = when {
         rendered && ownMusicPlaying ->
-            AnnouncementPlan(AnnouncementRoute.MIX_WITH_MUSIC, requestFocus = false, leadInMs = 0, duckPadMs = MusicDuck.DOWN_MS)
+            AnnouncementPlan(AnnouncementRoute.MIX_WITH_MUSIC, requestFocus = false, leadInMs = 0, duckPadMs = MusicDuck.PAD_MS)
         rendered ->
             AnnouncementPlan(
                 AnnouncementRoute.MIX_ALONE, requestFocus = otherMusicActive,
@@ -197,6 +198,8 @@ object AnnounceLog {
         text: String,
         /** Why the system voice speaks a prompt that was meant to be mixed (null: not a fallback), e.g. "render-deadline". */
         fallbackReason: String? = null,
+        /** The output that plays the prompt: "nav" (navigation stream) or "bass" (old output); null for the system voice. */
+        out: String? = null,
     ): String {
         val music = if (musicBefore == null || musicAfter == null) "music=off" else
             String.format(Locale.ROOT, "music=%.2f->%.2f", musicBefore, musicAfter)
@@ -212,7 +215,7 @@ object AnnounceLog {
             else -> "render=none"
         }
         val routeText = if (fallbackReason != null) "FALLBACK reason=$fallbackReason" else route.toString()
-        return "prompt route=$routeText $focus $music $render leadIn=${leadInMs}ms len=${durationMs}ms prio=$priority \"${text.take(60)}\""
+        return "prompt route=$routeText $focus $music $render leadIn=${leadInMs}ms len=${durationMs}ms prio=$priority" + (if (out != null) " out=$out" else "") + " \"${text.take(60)}\""
     }
 }
 

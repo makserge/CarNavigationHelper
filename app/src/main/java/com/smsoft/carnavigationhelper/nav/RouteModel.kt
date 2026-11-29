@@ -82,4 +82,10 @@ sealed interface RouteResult {
 /** Calculates routes. The first implementation is Valhalla, offline on the phone. */
 interface RoutingEngine {
     suspend fun route(from: RoutePoint, to: RoutePoint, language: NavLanguage): RouteResult
+
+    /**
+     * A route that avoids [avoid] (a closed stretch). Engines that cannot do it answer Failed, never the unchanged route.
+     */
+    suspend fun route(from: RoutePoint, to: RoutePoint, language: NavLanguage, avoid: com.smsoft.carnavigationhelper.nav.events.Avoid): RouteResult =
+        RouteResult.Failed("This routing engine cannot avoid a road stretch")
 }

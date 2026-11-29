@@ -47,6 +47,13 @@ def fake_tools(tmp_path, levels):
     return str(bin_dir)
 
 
+def test_the_tool_folders_are_put_in_front_of_path(tmp_path):
+    env = build_routing.tool_env({'a': str(tmp_path / 'x' / 'a.exe'), 'b': str(tmp_path / 'x' / 'b.exe'),
+                                  'c': str(tmp_path / 'y' / 'c.exe')})
+    parts = env['PATH'].split(os.pathsep)
+    assert parts[:2] == [str(tmp_path / 'x'), str(tmp_path / 'y')]
+
+
 def test_a_good_build_forces_the_hierarchy_and_ships_the_checked_file(tmp_path):
     pbf = tmp_path / 'germany.osm.pbf'
     pbf.write_bytes(b'pbf')

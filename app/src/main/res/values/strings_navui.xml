@@ -40,4 +40,9 @@
     <string name="navui_overview_cd">Show the whole route</string>
     <string name="navui_menu_recenter">Recenter</string>
     <string name="navui_menu_minimise">Minimise</string>
+    <string name="road_event_closure_rerouted">rerouted around it</string>
+    <string name="road_event_closure_no_alt">no way around found</string>
+    <string name="road_event_closure_warn_only">too close to reroute</string>
+    <string name="navui_events_estimate_note">The time left includes an estimate for events without delay figures.</string>
+    <string name="navui_events_attribution">Data: %1$s</string>
 </resources>

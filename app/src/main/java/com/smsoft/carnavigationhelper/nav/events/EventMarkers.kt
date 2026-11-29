@@ -103,7 +103,8 @@ object EventMarkers {
     /** The stretches of the events with a length, cut to the part ahead of the car, along the route [shape]. */
     fun stretches(events: List<RouteEvent>, progressMeters: Double, shape: RouteProgressShape?): List<EventStretch> {
         if (shape == null || shape.shape.size < 2) return emptyList()
-        return events.distinctBy { it.event.identifier }.mapNotNull { e ->
+        // A moving crew has a marker but no tinted stretch: it is only in a small part of the published stretch
+        return events.distinctBy { it.event.identifier }.filter { !it.event.moving }.mapNotNull { e ->
             val from = maxOf(e.distanceAlongMeters, progressMeters)
             val to = e.endAlongMeters
             if (to - e.distanceAlongMeters < MIN_STRETCH_METERS || to <= from) return@mapNotNull null

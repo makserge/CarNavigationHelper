@@ -55,7 +55,14 @@ class ValhallaRoutingEngine(
 
     override suspend fun route(from: RoutePoint, to: RoutePoint, language: NavLanguage): RouteResult =
         queue.withLock {
-            withContext(Dispatchers.Default) { routeLocked(from, to, language) }
+            withContext(Dispatchers.Default) { routeLocked(from, to, language, null) }
+        }
+
+    override suspend fun route(
+        from: RoutePoint, to: RoutePoint, language: NavLanguage, avoid: com.smsoft.carnavigationhelper.nav.events.Avoid,
+    ): RouteResult =
+        queue.withLock {
+            withContext(Dispatchers.Default) { routeLocked(from, to, language, avoid) }
         }
 
     /**
@@ -68,7 +75,7 @@ class ValhallaRoutingEngine(
         return choice.dir ?: choice.tar
     }
 
-    private fun routeLocked(from: RoutePoint, to: RoutePoint, language: NavLanguage): RouteResult {
+    private fun routeLocked(from: RoutePoint, to: RoutePoint, language: NavLanguage, avoid: com.smsoft.carnavigationhelper.nav.events.Avoid?): RouteResult {
         val file = tileSource()
         if (file == null || !file.exists()) {
             return if (RoutingTileDir.isUnpacking()) {
@@ -84,7 +91,7 @@ class ValhallaRoutingEngine(
                 return@synchronized RouteResult.Failed(e.message ?: "The routing engine could not start")
             }
             try {
-                ValhallaRouteParser.parse(valhalla.routeRaw(ValhallaRouteParser.requestJson(from, to, language)))
+                ValhallaRouteParser.parse(valhalla.routeRaw(ValhallaRouteParser.requestJson(from, to, language, avoid)))
             } catch (e: ValhallaException.Internal) {
                 ValhallaRouteParser.errorResult(
                     ValhallaRouteParser.codeFromMessage(e.message),

@@ -15,8 +15,8 @@
     <string name="online_search_url_label">Search server</string>
     <string name="online_search_invalid">Enter an http:// or https:// address</string>
     <string name="online_search_privacy">When on, the text you type in the search and your approximate position (rounded to about 1 km) are sent to this server, but only if the offline search finds nothing. Leave it off to keep everything on the phone.</string>
-    <string name="road_events_switch">Road events (Autobahn)</string>
-    <string name="road_events_privacy">Only road names such as A93 are sent to the Autobahn API, never your position. Only Autobahn (A) roads are covered: roadworks on federal (B) and state roads are not available and cannot be announced.</string>
+    <string name="road_events_switch">Road events</string>
+    <string name="road_events_privacy">Only road names such as A93 (Autobahn API) and city names (infranode.dev) are sent, never your position. Autobahn (A) roads and ten German cities are covered: roadworks on federal (B) and state roads elsewhere are not available and cannot be announced.</string>
     <string name="road_event_roadworks">Roadworks in %1$s</string>
     <string name="road_event_warning">Warning in %1$s</string>
     <string name="road_event_closure">Closure in %1$s</string>
@@ -34,4 +34,6 @@
     <string name="maps_kind_places">Addresses</string>
     <string name="maps_pack_delete_message">Delete all downloaded files of %1$s (map, routing, addresses)?</string>
     <string name="maps_routing_limit">Routing uses one region at a time (the largest installed routing file). Routes cannot cross region boundaries yet.</string>
+    <string name="road_sources_title">Regional data sources</string>
+    <string name="road_sources_hint">The sources used on a route are chosen from the area of the route. Switch off a source here if you do not want to use it.</string>
 </resources>

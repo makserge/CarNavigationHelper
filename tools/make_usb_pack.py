@@ -1,31 +1,33 @@
 #!/usr/bin/env python3
-"""Build an "Update from USB" pack for the CarNavigationHelper app (standard library only).
+"""Build the "Update from USB" folder for the CarNavigationHelper app (standard library only).
 
-The pack is a folder ``carnav-update`` with ``MANIFEST.json`` and the files. Copy it to the stick as
-``<stick>\\Android\\data\\<application id>\\files\\carnav-update\\`` (the exact path is written to README.txt). In the app:
-Settings -> Offline data -> Import from USB. The format is described in README.md ("Update from USB") and tools/README_REGION_PACKS.md.
+The output is <out>/carnav-update/ in the UNIFIED region layout, the same folders the Home Assistant add-on keeps under
+/share/car_media_hub/regions/ (see tools/README_REGION_PACKS.md and DESIGN-unified-region-format.md):
+
+  carnav-update/<regionId>/{manifest.json, files.json, map.pmtiles, routing.tar.gz, places.sqlite.gz, parts...}
+  carnav-update/.resources/chargers/{<name>.sqlite, files.json}
+
+Copy it to <stick>\\Android\\data\\<application id>\\files\\carnav-update\\ (the exact path is in <out>/README.txt). The
+same folders can be copied between the HA share and the stick directly; there is no MANIFEST.json any more.
+In the app: Settings -> Offline data -> Import from USB.
 
 Sources (any mix, at least one):
-  --region-dir DIR     a region folder: manifest.json (version, optional id) + <id>.pmtiles|map.pmtiles,
-                       places.sqlite|<id>-places.sqlite, *tiles.tar|routing.tar. The folder name is the region id.
-  --map/--places/--routing FILE   explicit files of one region, with --region-id (and --version)
-  --routing-group ID   the id of a routing file that several regions share (germany-<hash>-tiles.tar)
-  --chargers FILE      a charger database (chargers/*.sqlite); may be given several times
+  --regions-root DIR [--region ID ...]  a HA share / PC folder in the unified layout: stored files are COPIED byte for
+                       byte (and verified); a stored part bigger than 4 GiB - 1 is re-cut; plain files in it are stored.
+  --region-dir DIR     one region folder (unified, or plain: manifest.json + map.pmtiles|<id>.pmtiles, places.sqlite,
+                       routing.tar|tiles.tar|<id>-tiles.tar|<group>-<hash>-tiles.tar). The folder name is the region id.
+  --map/--places/--routing FILE  explicit files of one region, with --region-id (and --version)
+  --routing-group ID   routingGroup of the routing file (several regions share it; it lives in ONE folder)
+  --chargers FILE      a charger database (repeatable) -> .resources/chargers/
 
-The output folder is required (there is no default). The tool copies the files into <out>/carnav-update under the names
-the app's catalogue uses, computing size and SHA-256 while it copies.
-
-Compression (default): routing, places and charger files (and any file of 4 GiB or more) are written as ONE gzip stream
-split into numbered parts <file>.gz.001, .002, ... of --part-size MiB each (default 2048, the last part is shorter), so
-every file on the stick stays below the FAT32 limit of 4 GiB - 1. The manifest then has formatVersion 2 and a "transfer"
-block per compressed item; the app joins the parts, checks each part's size and SHA-256 and unpacks them while it
-imports (the installed file is the plain file). Maps below 4 GiB stay plain (their tiles are already compressed).
---no-compress writes the old plain format 1 (readable by older apps); a file of 4 GiB or more is then an error.
+Routing and places are stored as gzip (one stream, level 6, deterministic), maps and chargers as they are; gzip is dropped
+when it saves less than 5 %. A stored object of at most 4 GiB - 1 is one file, a bigger one is cut into numbered parts
+<name>.001, .002, ... of --part-size MiB (default 2048), so FAT32 works. --no-compress stores everything as it is; a file of
+4 GiB or more is then an error. The finished folder is re-read (part hashes, whole stream, unpacked sha256) before the
+tool reports success.
 """
 import argparse
 import datetime
-import gzip
-import hashlib
 import json
 import os
 import re
@@ -33,43 +35,42 @@ import shutil
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import region_layout as layout  # noqa: E402
 import routing_check  # noqa: E402
 
-FORMAT_VERSION = 2        # written when at least one item is compressed (has "transfer")
-FORMAT_VERSION_PLAIN = 1  # plain files only (--no-compress, or nothing worth compressing); older apps read only this
 PACK_FOLDER = "carnav-update"
-FAT32_LIMIT = 4 * 1024 * 1024 * 1024  # a file of this size or more does not fit on FAT32
-MARGIN = 64 * 1024 * 1024
-MAX_MANIFEST_BYTES = 256 * 1024     # the app's UsbLimits.MAX_MANIFEST_BYTES
-MANIFEST_BYTES_PER_PART = 230       # one part entry with indent=2, rounded up
-MIB = 1024 * 1024
-DEFAULT_PART_SIZE = 2048 * MIB
-MAX_PART_SIZE_MIB = 4095   # 4095 MiB < 4 GiB - 1 byte
-MAX_PARTS = 999            # part names end in .gz.001 .. .gz.999 (the app's limit)
-MAX_UNPACKED_BYTES = 64 * 1024 * 1024 * 1024  # the app's cap for an installed file that comes compressed
-DEFAULT_GZIP_LEVEL = 6
-COMPRESSED_KINDS = ("routing", "places", "chargers")
-OWN_FILE_RE = re.compile(r"(?i)^(MANIFEST\.json|.+\.pmtiles|.+\.tar|.+\.sqlite|.+\.gz\.[0-9]{3})$")
-ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,40}$")
-CHARGER_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,79}\.sqlite$")
-ROUTING_HASHED_RE = re.compile(r"^([a-z0-9][a-z0-9_-]{1,40})-([0-9a-f]{8,64})-tiles\.tar$")
-BUFFER = 1024 * 1024
+FAT32_LIMIT = layout.FAT32_MAX + 1
+MARGIN = layout.SAFETY_MARGIN
+ID_RE = layout.REGION_ID_RE
+CHARGER_NAME_RE = layout.CHARGER_NAME_RE
+MIB = layout.MIB
+DEFAULT_PART_SIZE = layout.PART_SIZE
+MAX_PART_SIZE_MIB = layout.MAX_PART_MIB
+DEFAULT_GZIP_LEVEL = layout.DEFAULT_LEVEL
+ROUTING_HASHED_RE = layout.GROUP_NAME_RE
+MAX_ITEMS = 64
 
 
 class PackError(Exception):
     """A problem the user can fix (bad argument, missing file)."""
 
 
-class Source:
-    def __init__(self, kind, item_id, version, path, name):
-        self.kind = kind          # map | routing | places | chargers
-        self.item_id = item_id    # region id, routing group id, or None for chargers
-        self.version = version
-        self.path = path
-        self.name = name          # the file name inside the pack (the name the app's catalogue uses)
+class RegionJob:
+    """One region folder to write: manifest, plain files to store, stored objects to copy."""
 
-    def __repr__(self):
-        return "Source(%s, %s, %s)" % (self.kind, self.item_id, self.name)
+    def __init__(self, region_id, manifest, routing_only=False):
+        self.id = region_id
+        self.manifest = manifest          # dict, written as manifest.json
+        self.manifest_path = None         # copy this file byte for byte when the manifest is not changed
+        self.plain = {}                   # kind -> path
+        self.stored = {}                  # plain name -> (source folder, entry)
+        self.routing_only = routing_only
+
+    def has(self, kind):
+        return kind in self.plain or layout.PLAIN_NAMES[kind] in self.stored
+
+    def kinds(self):
+        return [k for k in layout.PLAIN_NAMES if self.has(k)]
 
 
 def check_id(value, what="region id"):
@@ -78,131 +79,201 @@ def check_id(value, what="region id"):
     return value
 
 
-def read_region_manifest(folder):
-    """version and id of a region folder's manifest.json (missing file: both None)."""
-    path = os.path.join(folder, "manifest.json")
-    if not os.path.isfile(path):
-        return None, None
+def _manifest_of(folder):
     try:
-        with open(path, "r", encoding="utf-8-sig") as handle:
-            data = json.load(handle)
-    except (OSError, ValueError) as error:
-        raise PackError("%s cannot be read: %s" % (path, error))
-    if not isinstance(data, dict):
-        raise PackError("%s is not a JSON object" % path)
-    version = data.get("version")
-    if isinstance(version, (int, float)) and not isinstance(version, bool):
-        version = str(version)
-    if version is not None and not isinstance(version, str):
-        raise PackError("%s: version must be a string or a number" % path)
-    region_id = data.get("regionId", data.get("id"))
-    return (version.strip() if version else None), (region_id if isinstance(region_id, str) else None)
+        return layout.read_manifest(folder)
+    except layout.LayoutError as error:
+        raise PackError(str(error))
 
 
-def routing_name_and_id(path, item_id):
-    """(file name in the pack, id) of a routing file. A shared file keeps its name germany-<hash>-tiles.tar."""
-    base = os.path.basename(path)
-    match = ROUTING_HASHED_RE.match(base)
-    if match:
-        group = match.group(1)
-        if item_id and item_id != group:
-            raise PackError("routing file %s belongs to the group %r, not %r" % (base, group, item_id))
-        return base, group
-    if not item_id:
-        raise PackError("routing file %s needs --routing-group (or --region-id)" % base)
-    check_id(item_id, "routing id")
-    return item_id + "-tiles.tar", item_id
-
-
-def first_existing(folder, names):
+def _first(folder, names):
     for name in names:
         path = os.path.join(folder, name)
-        if os.path.isfile(path):
+        if os.path.isfile(path) and not os.path.islink(path):
             return path
     return None
 
 
-def only_match(folder, pattern):
+def _only(folder, pattern):
     found = sorted(n for n in os.listdir(folder) if re.match(pattern, n) and os.path.isfile(os.path.join(folder, n)))
     return os.path.join(folder, found[0]) if len(found) == 1 else None
 
 
-def region_dir_sources(folder, version_arg):
-    if not os.path.isdir(folder):
-        raise PackError("region folder %s does not exist" % folder)
-    version, manifest_id = read_region_manifest(folder)
-    region_id = check_id(manifest_id or os.path.basename(os.path.normpath(folder)))
-    version = version_arg or version
-    if not version:
-        raise PackError("%s: no version (add \"version\" to its manifest.json or give --version)" % folder)
-    result = []
-    map_file = first_existing(folder, [region_id + ".pmtiles", "map.pmtiles"]) or only_match(folder, r".*\.pmtiles$")
-    if map_file:
-        result.append(Source("map", region_id, version, map_file, region_id + ".pmtiles"))
-    places = first_existing(folder, [region_id + "-places.sqlite", "places.sqlite"])
-    if places:
-        result.append(Source("places", region_id, version, places, region_id + "-places.sqlite"))
-    routing = first_existing(folder, [region_id + "-tiles.tar", "routing.tar", "tiles.tar"]) or only_match(folder, r".*tiles\.tar$")
-    if routing:
-        match = ROUTING_HASHED_RE.match(os.path.basename(routing))
-        if match:
-            result.append(Source("routing", match.group(1), version, routing, os.path.basename(routing)))
-        else:
-            result.append(Source("routing", region_id, version, routing, region_id + "-tiles.tar"))
-    if not result:
+def job_from_folder(folder, region_id, version_arg=None, routing_group=None):
+    """A RegionJob from a region folder: unified entries first, then plain files (fixed names, legacy aliases)."""
+    manifest = _manifest_of(folder)
+    original = manifest is not None
+    data = dict(manifest or {})
+    try:
+        entries, problems = layout.read_descriptor(folder)
+    except layout.LayoutError as error:
+        raise PackError(str(error))
+    if problems:
+        raise PackError("%s: files.json has bad entries: %s" % (folder, "; ".join(sorted(problems.values()))))
+    job = RegionJob(region_id, data)
+    for name, entry in entries.items():
+        job.stored[name] = (folder, entry)
+    # plain files: those the descriptor does not store as the identity object itself
+    for kind, name in layout.PLAIN_NAMES.items():
+        if name in job.stored:
+            e = job.stored[name][1]
+            if not (e["storage"]["encoding"] == "gzip" and os.path.isfile(os.path.join(folder, name))):
+                continue
+            del job.stored[name]  # leftover plain next to a gzip entry: store the plain file again
+        path = os.path.join(folder, name)
+        if os.path.isfile(path) and not os.path.islink(path):
+            job.plain[kind] = path
+    if not job.has("map"):
+        path = _first(folder, [region_id + ".pmtiles"]) or _only(folder, r".*\.pmtiles$")
+        if path:
+            job.plain["map"] = path
+    if not job.has("places"):
+        path = _first(folder, [region_id + "-places.sqlite"])
+        if path:
+            job.plain["places"] = path
+    if not job.has("routing"):
+        path = _first(folder, [region_id + "-tiles.tar", "tiles.tar"]) or _only(folder, r".*tiles\.tar$")
+        if path:
+            match = ROUTING_HASHED_RE.match(os.path.basename(path))
+            if match and not routing_group and not data.get("routingGroup"):
+                data["routingGroup"] = match.group(1)
+            job.plain["routing"] = path
+    if routing_group:
+        data["routingGroup"] = routing_group
+    if not job.kinds():
         raise PackError("%s has no map, places or routing file" % folder)
-    return result
+    version = version_arg or data.get("version")
+    if isinstance(version, (int, float)) and not isinstance(version, bool):
+        version = str(version)
+    if not version and not entries:
+        raise PackError("%s: no version (add \"version\" to its manifest.json or give --version)" % folder)
+    if version:
+        data["version"] = str(version).strip()
+    data.setdefault("id", region_id)
+    data.setdefault("name", {"de": region_id, "en": region_id})
+    unchanged = original and not version_arg and not routing_group and data == manifest
+    if unchanged:
+        job.manifest_path = os.path.join(folder, "manifest.json")
+    return job
 
 
-def explicit_sources(args):
-    result = []
-    version = args.version
+def explicit_job(args):
+    if not (args.map or args.places or args.routing):
+        return None
+    group = args.routing_group
     shared = bool(args.routing and ROUTING_HASHED_RE.match(os.path.basename(args.routing)))
-    if args.map or args.places or (args.routing and not shared and not args.routing_group):
-        if not args.region_id:
-            raise PackError("--region-id is required with --map, --places or --routing")
-    if args.region_id:
-        check_id(args.region_id)
-    if args.map:
-        if not version:
-            raise PackError("--version is required with explicit files")
-        result.append(Source("map", args.region_id, version, args.map, args.region_id + ".pmtiles"))
-    if args.places:
-        if not version:
-            raise PackError("--version is required with explicit files")
-        result.append(Source("places", args.region_id, version, args.places, args.region_id + "-places.sqlite"))
-    if args.routing:
-        if not version:
-            raise PackError("--version is required with explicit files")
-        # a shared file (germany-<hash>-tiles.tar) names its own group; --region-id is only for the region's own files
-        name, rid = routing_name_and_id(args.routing, args.routing_group if shared else (args.routing_group or args.region_id))
-        result.append(Source("routing", rid, version, args.routing, name))
-    for path in args.chargers or []:
-        name = os.path.basename(path)
-        if not CHARGER_NAME_RE.match(name):
-            raise PackError("charger database name %r is not valid (letters, digits, '.', '-', '_', ends with .sqlite)" % name)
-        result.append(Source("chargers", None, version or "", path, name))
-    return result
+    if shared and not group:
+        group = ROUTING_HASHED_RE.match(os.path.basename(args.routing)).group(1)
+    region_id = args.region_id or (group if args.routing and not args.map and not args.places else None)
+    if not region_id:
+        raise PackError("--region-id is required with --map, --places or --routing")
+    check_id(region_id)
+    if not args.version:
+        raise PackError("--version is required with explicit files")
+    manifest = {"id": region_id, "name": {"de": region_id, "en": region_id}, "version": args.version}
+    if group:
+        check_id(group, "routing group")
+        manifest["routingGroup"] = group
+    job = RegionJob(region_id, manifest)
+    for kind, path in (("map", args.map), ("places", args.places), ("routing", args.routing)):
+        if path:
+            job.plain[kind] = path
+    return job
 
 
-def collect_sources(args):
-    sources = []
+def collect(args):
+    """(jobs, charger paths). Adds the routing provider folders of member regions (--with-routing-provider)."""
+    jobs = []
     for folder in args.region_dir or []:
-        sources.extend(region_dir_sources(folder, args.version))
-    sources.extend(explicit_sources(args))
-    if not sources:
-        raise PackError("no sources: give --region-dir, or --map/--places/--routing, or --chargers")
-    keys = set()
-    names = set()
-    for source in sources:
-        if not os.path.isfile(source.path):
-            raise PackError("file %s does not exist" % source.path)
-        key = (source.kind, source.item_id or source.name)
-        if key in keys or source.name.lower() in names:
-            raise PackError("%s %s is given twice" % (source.kind, source.item_id or source.name))
-        keys.add(key)
-        names.add(source.name.lower())
-    return sources
+        if not os.path.isdir(folder):
+            raise PackError("region folder %s does not exist" % folder)
+        jobs.append(job_from_folder(folder, check_id(os.path.basename(os.path.normpath(folder))), args.version,
+                                    args.routing_group if len(args.region_dir) == 1 and not args.routing else None))
+    root = args.regions_root
+    if root:
+        if not os.path.isdir(root):
+            raise PackError("regions root %s does not exist" % root)
+        wanted = list(args.region or [])
+        for rid in wanted:
+            check_id(rid)
+        folders = dict(layout.region_folders(root))
+        for rid in wanted:
+            if rid not in folders:
+                raise PackError("region %s is not in %s" % (rid, root))
+        for rid, path in sorted(folders.items()):
+            if wanted and rid not in wanted:
+                continue
+            try:
+                jobs.append(job_from_folder(path, rid, args.version))
+            except PackError as error:
+                if wanted:
+                    raise
+                print("skipped %s: %s" % (rid, error), file=sys.stderr)
+    elif args.region:
+        raise PackError("--region needs --regions-root")
+    explicit = explicit_job(args)
+    if explicit:
+        jobs.append(explicit)
+    chargers = list(args.chargers or [])
+    for path in chargers:
+        if not CHARGER_NAME_RE.match(os.path.basename(path)):
+            raise PackError("charger database name %r is not valid (letters, digits, '.', '-', '_', ends with .sqlite)"
+                            % os.path.basename(path))
+        if not os.path.isfile(path):
+            raise PackError("file %s does not exist" % path)
+    if not jobs and not chargers:
+        raise PackError("no sources: give --regions-root, --region-dir, --map/--places/--routing or --chargers")
+    seen = set()
+    for job in jobs:
+        if job.id in seen:
+            raise PackError("region %s is given twice" % job.id)
+        seen.add(job.id)
+        for path in job.plain.values():
+            if not os.path.isfile(path):
+                raise PackError("file %s does not exist" % path)
+    if args.with_routing_provider and root:
+        _add_providers(jobs, root)
+    _check_groups(jobs)
+    if len(jobs) + len(chargers) > MAX_ITEMS * 3:
+        raise PackError("too many regions for one stick folder")
+    return jobs, chargers
+
+
+def _add_providers(jobs, root):
+    """A member region (routingGroup G, no routing of its own) needs the provider's folder: add it routing-only."""
+    have = {j.id for j in jobs}
+    providers = layout.routing_providers(root)
+    for job in list(jobs):
+        group = job.manifest.get("routingGroup")
+        if not group or job.has("routing") or any(j.manifest.get("routingGroup") == group and j.has("routing") for j in jobs):
+            continue
+        ids = providers.get(group)
+        if not ids:
+            print("WARNING: region %s uses routing group %s but %s has no provider folder; the stick will have no routing "
+                  "for it" % (job.id, group, root), file=sys.stderr)
+            continue
+        pid = ids[0]
+        if pid in have:
+            continue
+        path = os.path.join(root, pid)
+        entries, _ = layout.read_descriptor(path)
+        manifest = _manifest_of(path) or {}
+        provider = RegionJob(pid, manifest, routing_only=True)
+        provider.manifest_path = os.path.join(path, "manifest.json")
+        provider.stored["routing.tar"] = (path, entries["routing.tar"])
+        jobs.append(provider)
+        have.add(pid)
+
+
+def _check_groups(jobs):
+    owners = {}
+    for job in jobs:
+        group = job.manifest.get("routingGroup")
+        if group and job.has("routing"):
+            if group in owners:
+                raise PackError("routing group %s: both %s and %s carry its routing file (only one folder may)"
+                                % (group, owners[group], job.id))
+            owners[group] = job.id
 
 
 def find_application_id(start=None):
@@ -218,283 +289,193 @@ def find_application_id(start=None):
     raise PackError("applicationId not found in %s; give --package" % os.path.join(root, "app", "build.gradle.kts"))
 
 
-def copy_with_hash(src, dst):
-    """Copies src to dst and returns (bytes, sha256) computed in the same pass."""
-    digest = hashlib.sha256()
-    total = 0
-    with open(src, "rb") as reader, open(dst, "wb") as writer:
-        while True:
-            chunk = reader.read(BUFFER)
-            if not chunk:
-                break
-            digest.update(chunk)
-            writer.write(chunk)
-            total += len(chunk)
-    return total, digest.hexdigest()
-
-
-def part_name(name, index):
-    """Name of the part number index (1-based) of a compressed file: <name>.gz.001, .002, ..."""
-    return "%s.gz.%03d" % (name, index)
-
-
-class PartWriter:
-    """File-like sink for gzip.GzipFile: splits the stream into <name>.gz.001, .002, ... of exactly part_size bytes (the
-    last one shorter) and hashes each part while writing. parts: list of {"file", "bytes", "sha256"} after close()."""
-
-    def __init__(self, folder, name, part_size, plain_size=None):
-        self.folder = folder
-        self.name = name
-        self.part_size = part_size
-        # upper bound of what one part can still hold (the compressed stream is at most about the plain size)
-        self.plain_size = plain_size
-        self.parts = []
-        self.paths = []
-        self.total = 0
-        self._handle = None
-        self._digest = None
-        self._written = 0
-
-    def writable(self):
-        return True
-
-    def _open_next(self):
-        index = len(self.parts) + 1
-        if index > MAX_PARTS:
-            raise PackError("%s needs more than %d parts; use a bigger --part-size" % (self.name, MAX_PARTS))
-        free = shutil.disk_usage(self.folder).free
-        need = min(self.part_size, self.plain_size or self.part_size) + MARGIN
-        if free < need:
-            raise PackError("not enough free space in %s for part %d of %s (%d bytes free, %d needed)"
-                            % (self.folder, index, self.name, free, need))
-        path = os.path.join(self.folder, part_name(self.name, index))
-        self.paths.append(path)
-        self._handle = open(path, "wb")
-        self._digest = hashlib.sha256()
-        self._written = 0
-
-    def _close_current(self):
-        if self._handle is None:
-            return
-        self._handle.close()
-        self.parts.append({"file": part_name(self.name, len(self.parts) + 1), "bytes": self._written,
-                           "sha256": self._digest.hexdigest()})
-        self._handle = None
-
-    def write(self, data):
-        view = memoryview(data)
-        written = len(view)
-        while len(view):
-            if self._handle is None:
-                self._open_next()
-            n = min(len(view), self.part_size - self._written)
-            chunk = view[:n]
-            self._handle.write(chunk)
-            self._digest.update(chunk)
-            self._written += n
-            self.total += n
-            view = view[n:]
-            if self._written == self.part_size:
-                self._close_current()
-        return written
-
-    def flush(self):
-        if self._handle is not None:
-            self._handle.flush()
-
-    def close(self):
-        self._close_current()
-
-    def discard(self):
-        """Closes and deletes every part written so far."""
-        if self._handle is not None:
-            self._handle.close()
-            self._handle = None
-        for path in self.paths:
-            try:
-                os.remove(path)
-            except FileNotFoundError:
-                pass
-        self.parts = []
-        self.paths = []
-        self.total = 0
-
-
-def compress_with_parts(src, folder, name, part_size, level):
-    """One pass over src: plain size + SHA-256, and ONE deterministic gzip stream (mtime 0, no file name in the header)
-    split into numbered parts. Returns (plain bytes, plain sha256, PartWriter)."""
-    digest = hashlib.sha256()
-    total = 0
-    writer = PartWriter(folder, name, part_size, os.path.getsize(src))
-    try:
-        with open(src, "rb") as reader:
-            with gzip.GzipFile(filename="", mode="wb", compresslevel=level, fileobj=writer, mtime=0) as packed:
-                while True:
-                    chunk = reader.read(BUFFER)
-                    if not chunk:
-                        break
-                    digest.update(chunk)
-                    packed.write(chunk)
-                    total += len(chunk)
-        writer.close()
-    except BaseException:
-        writer.discard()
-        raise
-    return total, digest.hexdigest(), writer
-
-
-def wants_compression(source, size, compress):
-    return compress and (source.kind in COMPRESSED_KINDS or size >= FAT32_LIMIT)
-
-
 def clean_own_files(pack_dir):
-    """--force: removes the files this tool writes in carnav-update (manifest, data files and parts) so no stale part of a
-    bigger earlier build stays next to the new pack. Other files are left alone."""
+    """--force: deletes what this layout owns in carnav-update: region folders (with manifest.json or files.json),
+    .resources and an old MANIFEST.json. Everything else stays."""
     for entry in os.listdir(pack_dir):
         path = os.path.join(pack_dir, entry)
-        if OWN_FILE_RE.match(entry) and os.path.isfile(path) and not os.path.islink(path):
+        if os.path.islink(path):
+            continue
+        if entry == layout.RESOURCES and os.path.isdir(path):
+            shutil.rmtree(path)
+        elif entry == "MANIFEST.json" and os.path.isfile(path):
             os.remove(path)
+        elif ID_RE.match(entry) and os.path.isdir(path) and any(
+                os.path.isfile(os.path.join(path, n)) for n in ("manifest.json", "files.json")):
+            shutil.rmtree(path)
 
 
-def readme_text(package, items, warnings, created):
+def installed_routing_names(jobs, entries_by_job):
+    """{installed file name: region id} of the routing files; raises PackError on a clash of different files."""
+    names = {}
+    for job in jobs:
+        entry = entries_by_job.get(job.id, {}).get("routing.tar")
+        if not entry:
+            continue
+        group = job.manifest.get("routingGroup")
+        name = layout.grouped_routing_name(group, entry["sha256"]) if group else job.id + "-tiles.tar"
+        if name in names:
+            raise PackError("installed name %s is used twice (%s and %s)" % (name, names[name], job.id))
+        names[name] = job.id
+    return names
+
+
+def readme_text(package, rows, warnings, created):
     stick_path = "<stick>\\Android\\data\\%s\\files\\%s\\" % (package, PACK_FOLDER)
-    compressed = any("transfer" in item for item in items)
     lines = [
-        "CarNavigationHelper - Update from USB pack",
+        "CarNavigationHelper - Update from USB",
         "Created: %s" % created,
         "",
-        "1. Copy the folder '%s' (this folder with MANIFEST.json and the files) to the USB stick as:" % PACK_FOLDER,
+        "1. Copy the contents of the folder '%s' (region folders such as oberpfalz\\, and .resources if present) to the stick:" % PACK_FOLDER,
         "",
         "       %s" % stick_path,
         "",
-        "   <stick> is the drive letter of the stick on the PC. The stick must be formatted FAT32 (or exFAT).",
+        "   <stick> is the drive letter of the stick on the PC. FAT32 and exFAT both work: no file is 4 GiB or bigger.",
         "   If the folder Android\\data\\%s\\files does not exist on the stick, create it." % package,
         "2. Eject the stick, plug it into the box in the car.",
         "3. In the app: a card 'USB update found' appears on the map, or open Settings -> Offline data -> Import from USB.",
         "   Check the list and tap Import. Nothing is installed before that. The app itself is not updated this way.",
+        "",
+        "This is the same folder layout as /share/car_media_hub/regions on Home Assistant: you can copy region folders",
+        "between the HA share and the stick (both ways) with Explorer or cp -r. Copy a region folder completely (every",
+        "file, files.json last). Do not rename, join or unpack the files: a '.gz' file is a gzip stream, '.001', '.002'",
+        "are parts of one file. Recovery by hand:  cat routing.tar.gz.* | gunzip > routing.tar",
+        "",
+        "Files in this pack (plain = the installed file):",
     ]
-    if compressed:
-        lines.extend([
-            "",
-            "Compressed files: a compressed file is stored as numbered parts <file>.gz.001, .002, ... Copy all of them;",
-            "do not join, rename or unpack them. The app joins and unpacks the parts while it imports and checks every part",
-            "(size and SHA-256) and the installed file. Every file in this pack is below 4 GiB, so FAT32 works.",
-            "This pack needs an app that knows USB pack format 2: an older app says 'This pack has a format this app does",
-            "not know'. Update the app, or build the pack again with --no-compress (only for files below 4 GiB).",
-        ])
-    lines.extend(["", "Files in this pack:"])
-    for item in items:
-        lines.append("  %-9s %-24s %-46s %12d bytes  version %s" % (item["kind"], item.get("regionId", ""), item["file"], item["bytes"], item.get("version", "")))
-        transfer = item.get("transfer")
-        if transfer:
-            lines.append("            compressed, %d parts, %d bytes on the stick, %d bytes installed" % (
-                len(transfer["parts"]), transfer["bytes"], item["bytes"]))
+    for row in rows:
+        lines.append("  %-18s %-12s %12d bytes plain, %12d stored (%s, %d file%s)" % (
+            row["region"], row["name"], row["bytes"], row["stored_bytes"], row["encoding"], row["parts"],
+            "" if row["parts"] == 1 else "s"))
     if warnings:
-        lines.append("")
-        lines.append("WARNINGS:")
-        lines.extend("  " + w for w in warnings)
+        lines.extend(["", "WARNINGS:"] + ["  " + w for w in warnings])
     lines.append("")
     return "\n".join(lines)
 
 
-def build_pack(sources, out_dir, package, force=False, now=None, compress=True, part_size=DEFAULT_PART_SIZE,
-               level=DEFAULT_GZIP_LEVEL):
-    """Writes <out_dir>/carnav-update and <out_dir>/README.txt. Returns (manifest dict, warnings).
-
-    compress: routing/places/chargers files and any file of FAT32_LIMIT or more become one gzip stream split into parts
-    of part_size bytes (formatVersion 2); False writes plain copies only (formatVersion 1)."""
+def build_pack(jobs, chargers, out_dir, package, force=False, now=None, compress=True, part_size=DEFAULT_PART_SIZE,
+               level=DEFAULT_GZIP_LEVEL, fat32_max=layout.FAT32_MAX, min_compress=None):
+    """Writes <out_dir>/carnav-update and <out_dir>/README.txt. Returns (rows, warnings); every row describes one file."""
     if not out_dir:
         raise PackError("the output folder is required")
-    if compress and (not isinstance(part_size, int) or part_size < 1 or part_size >= FAT32_LIMIT):
+    if min_compress is None:
+        min_compress = layout.MIN_COMPRESS
+    if not isinstance(part_size, int) or not 1 <= part_size <= fat32_max:
         raise PackError("the part size must be at least 1 byte and below 4 GiB")
-    if compress and (not isinstance(level, int) or not 1 <= level <= 9):
+    if not isinstance(level, int) or not 1 <= level <= 9:
         raise PackError("the gzip level must be 1 to 9")
     pack_dir = os.path.join(out_dir, PACK_FOLDER)
-    if os.path.isdir(pack_dir) and os.listdir(pack_dir) and not force:
-        raise PackError("%s is not empty (use --force to replace it)" % pack_dir)
-    sizes = {id(s): os.path.getsize(s.path) for s in sources}
-    for source in sources:
-        size = sizes[id(source)]
-        if not wants_compression(source, size, compress) and size >= FAT32_LIMIT:
-            raise PackError("%s is %d bytes: a file of 4 GiB or more cannot be put on FAT32 plain (and the app refuses "
-                            "plain files of 4 GiB or more); drop --no-compress" % (source.name, size))
-        if wants_compression(source, size, compress) and size > MAX_UNPACKED_BYTES:
-            raise PackError("%s is %d bytes: more than the app accepts (64 GiB)" % (source.name, size))
-    os.makedirs(pack_dir, exist_ok=True)
-    if force:
+    if os.path.isdir(pack_dir) and os.listdir(pack_dir) and force:
         clean_own_files(pack_dir)
-    # plain sizes, plus the gzip overhead of data that does not compress (about 0.03 %) for compressed files; a
-    # compressed file that falls back to plain has its parts deleted before the plain copy, so both never coexist
-    # (compressed files are only checked part by part while they are written: their compressed size is not known yet)
-    packed = [s for s in sources if wants_compression(s, sizes[id(s)], compress)]
-    needed = sum(sizes[id(s)] for s in sources if s not in packed) + MARGIN + max([min(part_size, sizes[id(s)]) for s in packed], default=0)
-    estimated_parts = sum(-(-sizes[id(s)] // part_size) for s in packed)
-    if estimated_parts * MANIFEST_BYTES_PER_PART > MAX_MANIFEST_BYTES:
-        raise PackError("about %d parts would make MANIFEST.json bigger than the app accepts (%d bytes); use a bigger "
-                        "--part-size" % (estimated_parts, MAX_MANIFEST_BYTES))
+    # refuse before writing anything
+    for job in jobs:
+        if os.path.exists(os.path.join(pack_dir, job.id)):
+            raise PackError("%s already exists (use --force to replace the tool's folders)" % os.path.join(pack_dir, job.id))
+    if chargers and os.path.exists(os.path.join(pack_dir, layout.CHARGERS_DIR)):
+        raise PackError("%s already exists (use --force)" % os.path.join(pack_dir, layout.CHARGERS_DIR))
+    needed = MARGIN
+    for job in jobs:
+        for kind, path in job.plain.items():
+            size = os.path.getsize(path)
+            if not compress and size > fat32_max:
+                raise PackError("%s is %d bytes: a file of 4 GiB or more cannot be put on FAT32 as it is; drop --no-compress"
+                                % (path, size))
+            if size > layout.MAX_UNPACKED_BYTES:
+                raise PackError("%s is %d bytes: more than the app accepts (64 GiB)" % (path, size))
+            if not compress or kind == "map":
+                needed += size
+        needed += sum(e["storage"]["bytes"] for _f, e in job.stored.values())
+    for path in chargers:
+        needed += os.path.getsize(path)
+    os.makedirs(pack_dir, exist_ok=True)
     free = shutil.disk_usage(pack_dir).free
     if free < needed:
         raise PackError("not enough free space in %s: %d bytes needed, %d free" % (out_dir, needed, free))
     created = (now or datetime.datetime.now(datetime.timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    items = []
-    warnings = []
-    for source in sorted(sources, key=lambda s: (s.kind, s.item_id or s.name)):
-        transfer = None
-        if wants_compression(source, sizes[id(source)], compress):
-            size, digest, parts = compress_with_parts(source.path, pack_dir, source.name, part_size, level)
-            if size >= FAT32_LIMIT or parts.total < size:
-                transfer = {"encoding": "gzip", "bytes": parts.total, "parts": parts.parts}
+    written = []
+    rows, warnings = [], []
+    entries_by_job = {}
+    try:
+        for job in sorted(jobs, key=lambda j: j.id):
+            folder = os.path.join(pack_dir, job.id)
+            os.makedirs(folder)
+            written.append(folder)
+            if job.manifest_path:
+                shutil.copyfile(job.manifest_path, os.path.join(folder, "manifest.json"))
             else:
-                # not smaller and fits FAT32 as it is: a plain copy (no "transfer")
-                parts.discard()
-        if transfer is None:
-            size, digest = copy_with_hash(source.path, os.path.join(pack_dir, source.name))
-        if size <= 0:
-            raise PackError("%s is empty" % source.path)
-        if transfer is None and size >= FAT32_LIMIT:
-            raise PackError("%s grew to %d bytes while it was read" % (source.path, size))
-        item = {"kind": source.kind}
-        if source.item_id:
-            item["regionId"] = source.item_id
-        if source.version:
-            item["version"] = source.version
-        item.update({"file": source.name, "bytes": size, "sha256": digest})
-        if transfer is not None:
-            item["transfer"] = transfer
-        items.append(item)
-    compressed = any("transfer" in item for item in items)
-    manifest = {"formatVersion": FORMAT_VERSION if compressed else FORMAT_VERSION_PLAIN, "created": created, "items": items}
-    manifest_text = json.dumps(manifest, indent=2) + "\n"
-    if len(manifest_text.encode("utf-8")) > MAX_MANIFEST_BYTES:
-        raise PackError("MANIFEST.json is %d bytes, more than the app accepts (%d); use a bigger --part-size"
-                        % (len(manifest_text.encode("utf-8")), MAX_MANIFEST_BYTES))
-    with open(os.path.join(pack_dir, "MANIFEST.json"), "w", encoding="utf-8", newline="\n") as handle:
-        handle.write(manifest_text)
+                with open(os.path.join(folder, "manifest.json"), "w", encoding="utf-8", newline="\n") as handle:
+                    handle.write(json.dumps(job.manifest, indent=2, ensure_ascii=False) + "\n")
+            entries = {}
+            for name, (src_folder, entry) in sorted(job.stored.items()):
+                new = layout.copy_stored(src_folder, name, entry, folder, part_size, fat32_max)
+                if not compress and new["storage"]["encoding"] == "gzip":
+                    warnings.append("%s/%s was already compressed and is copied as it is" % (job.id, name))
+                entries[name] = new
+            for kind, path in sorted(job.plain.items()):
+                entries[layout.PLAIN_NAMES[kind]] = layout.store_file(
+                    path, folder, kind, part_size=part_size, level=level, compress=compress, fat32_max=fat32_max,
+                    min_compress=min_compress, update_descriptor=False)
+            entries_by_job[job.id] = entries
+        installed_routing_names(jobs, entries_by_job)
+        for job in sorted(jobs, key=lambda j: j.id):
+            layout.write_descriptor(os.path.join(pack_dir, job.id), entries_by_job[job.id], created)  # LAST
+            for name, e in sorted(entries_by_job[job.id].items()):
+                rows.append({"region": job.id, "name": name, "bytes": e["bytes"], "stored_bytes": e["storage"]["bytes"],
+                             "encoding": e["storage"]["encoding"], "parts": len(e["storage"]["parts"])})
+        if chargers:
+            cdir = os.path.join(pack_dir, layout.CHARGERS_DIR)
+            os.makedirs(cdir)
+            written.append(cdir)
+            centries = {}
+            for path in sorted(chargers):
+                name = os.path.basename(path)
+                centries[name] = layout.store_file(path, cdir, "chargers", plain_name=name, part_size=part_size,
+                                                   compress=False, fat32_max=fat32_max, update_descriptor=False)
+                e = centries[name]
+                rows.append({"region": "chargers", "name": name, "bytes": e["bytes"], "stored_bytes": e["storage"]["bytes"],
+                             "encoding": "identity", "parts": len(e["storage"]["parts"])})
+            layout.write_descriptor(cdir, centries, created)
+        problems = []
+        for job in jobs:
+            problems.extend("%s: %s" % (job.id, p) for p in layout.verify_folder(os.path.join(pack_dir, job.id), False, fat32_max))
+        if chargers:
+            problems.extend("chargers: %s" % p for p in layout.verify_folder(os.path.join(pack_dir, layout.CHARGERS_DIR), True, fat32_max))
+        if problems:
+            raise PackError("the written folder failed verification: " + "; ".join(problems))
+    except BaseException:
+        for folder in written:
+            shutil.rmtree(folder, ignore_errors=True)
+        raise
     with open(os.path.join(out_dir, "README.txt"), "w", encoding="utf-8", newline="\n") as handle:
-        handle.write(readme_text(package, items, warnings, created))
-    return manifest, warnings
+        handle.write(readme_text(package, rows, warnings, created))
+    return rows, warnings
 
 
 def make_parser():
-    p = argparse.ArgumentParser(description="Build an 'Update from USB' pack (folder carnav-update) for CarNavigationHelper.")
+    p = argparse.ArgumentParser(description="Build an 'Update from USB' folder (carnav-update, unified region layout).")
     p.add_argument("--out", required=True, help="output folder (required, no default); gets carnav-update/ and README.txt")
-    p.add_argument("--region-dir", action="append", help="region folder with manifest.json and the files (repeatable)")
+    p.add_argument("--regions-root", help="a folder in the unified layout (HA share, PC copy); all regions unless --region")
+    p.add_argument("--region", action="append", help="region id inside --regions-root (repeatable)")
+    p.add_argument("--region-dir", action="append", help="one region folder, unified or plain (repeatable)")
     p.add_argument("--region-id", help="region id of --map / --places / --routing")
     p.add_argument("--map", help="map file (.pmtiles)")
     p.add_argument("--places", help="address database (.sqlite)")
     p.add_argument("--routing", help="Valhalla tiles .tar")
-    p.add_argument("--routing-group", help="routing group id (a routing file shared by several regions)")
+    p.add_argument("--routing-group", help="routing group (a routing file shared by several regions)")
     p.add_argument("--chargers", action="append", help="charger database .sqlite (repeatable)")
-    p.add_argument("--version", help="version string (same notion as the catalogue); default: manifest.json of the region folder")
+    p.add_argument("--version", help="version string; default: manifest.json of the region folder")
     p.add_argument("--package", help="application id (default: read from app/build.gradle.kts)")
     p.add_argument("--force", action="store_true",
-                   help="replace a non-empty carnav-update folder (the tool's own files in it are deleted first)")
+                   help="replace the tool's folders in an existing carnav-update (region folders, .resources, MANIFEST.json)")
     p.add_argument("--no-compress", action="store_true",
-                   help="plain copies only (USB format 1, also readable by older apps); a file of 4 GiB or more is an error")
+                   help="store files as they are (no gzip); a file of 4 GiB or more is an error")
     p.add_argument("--part-size", type=int, default=DEFAULT_PART_SIZE // MIB, metavar="MIB",
-                   help="size of the parts of a compressed file in MiB, 1 to %d (default %d)" % (MAX_PART_SIZE_MIB, DEFAULT_PART_SIZE // MIB))
+                   help="size of the parts of a stored object bigger than 4 GiB - 1, in MiB, 1 to %d (default %d)"
+                        % (MAX_PART_SIZE_MIB, DEFAULT_PART_SIZE // MIB))
     p.add_argument("--gzip-level", type=int, default=DEFAULT_GZIP_LEVEL, metavar="N",
                    help="gzip level 1 to 9 (default %d)" % DEFAULT_GZIP_LEVEL)
+    p.add_argument("--with-routing-provider", action=argparse.BooleanOptionalAction, default=True,
+                   help="add the folder that holds the shared routing file of a member region (default on)")
     p.add_argument("--skip-routing-check", action="store_true",
                    help="pack a routing file even without highway/main-road tiles (it cannot route beyond a few km)")
     return p
@@ -508,26 +489,25 @@ def main(argv=None):
     if not 1 <= args.gzip_level <= 9:
         parser.error("--gzip-level must be 1 to 9")
     try:
-        sources = collect_sources(args)
+        jobs, chargers = collect(args)
         if not args.skip_routing_check:
-            for source in sources:
-                if source.kind == "routing":
+            for job in jobs:
+                if "routing" in job.plain:
                     try:
-                        print(routing_check.describe(routing_check.check(source.path)), file=sys.stderr)
+                        print(routing_check.describe(routing_check.check(job.plain["routing"])), file=sys.stderr)
                     except routing_check.RoutingCheckError as error:
                         raise PackError(str(error))
         package = args.package or find_application_id()
-        manifest, warnings = build_pack(sources, args.out, package, force=args.force, compress=not args.no_compress,
-                                        part_size=args.part_size * MIB, level=args.gzip_level)
-    except PackError as error:
+        rows, warnings = build_pack(jobs, chargers, args.out, package, force=args.force, compress=not args.no_compress,
+                                    part_size=args.part_size * MIB, level=args.gzip_level)
+    except (PackError, layout.LayoutError) as error:
         print("error: %s" % error, file=sys.stderr)
         return 2
     for warning in warnings:
         print("WARNING: " + warning, file=sys.stderr)
-    compressed = [i for i in manifest["items"] if "transfer" in i]
-    print("Pack written to %s (%d files, %d compressed in %d parts, format %d). Copy '%s' to <stick>\\Android\\data\\%s\\files\\" % (
-        os.path.join(args.out, PACK_FOLDER), len(manifest["items"]), len(compressed),
-        sum(len(i["transfer"]["parts"]) for i in compressed), manifest["formatVersion"], PACK_FOLDER, package))
+    print("Folder written to %s (%d files in %d region folders, verified). Copy its contents to "
+          "<stick>\\Android\\data\\%s\\files\\%s\\" % (os.path.join(args.out, PACK_FOLDER), len(rows),
+                                                      len(jobs), package, PACK_FOLDER))
     return 0
 
 

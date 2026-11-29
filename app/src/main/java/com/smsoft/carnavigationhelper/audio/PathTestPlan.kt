@@ -29,6 +29,19 @@ object PathTestPlan {
     /** What a listener who heard [heard] beeps lost at the start, in ms (the first ones are the ones that go missing). */
     fun lostMs(heard: Int): Int = (BEEPS - heard.coerceIn(0, BEEPS)) * SPACING_MS
 
+    /**
+     * [beeps] with [wakeMs] of the wake pre-roll ([WakeSignal]) before them, as a prompt has it after silence: with
+     * it all 10 beeps should be heard, if the pre-roll is long enough for the audio path.
+     */
+    fun withWake(beeps: FloatArray, sampleRate: Int, wakeMs: Int): FloatArray {
+        val lead = if (sampleRate <= 0) 0 else (wakeMs.coerceAtLeast(0).toLong() * sampleRate / 1000).toInt()
+        if (lead == 0) return beeps
+        val out = FloatArray(lead + beeps.size)
+        WakeSignal.fill(out, 0, lead, sampleRate)
+        System.arraycopy(beeps, 0, out, lead, beeps.size)
+        return out
+    }
+
     /** The beeps as mono floats at [sampleRate], with short raised-cosine fades so no click marks the start. */
     fun render(sampleRate: Int): FloatArray {
         val out = FloatArray(sampleRate * totalMs() / 1000)

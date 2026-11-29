@@ -10,7 +10,7 @@ import org.junit.Test
 class PromptStartRuleTest {
     private val warm = AnnouncementPlan(AnnouncementRoute.MIX_ALONE, false, AnnouncementPlanner.LEAD_IN_MS, 0, waitForReady = false)
     private val cold = AnnouncementPlan(AnnouncementRoute.MIX_ALONE, false, AnnouncementPlanner.COLD_LEAD_IN_MS, 0, waitForReady = true)
-    private val withMusic = AnnouncementPlan(AnnouncementRoute.MIX_WITH_MUSIC, false, 0, MusicDuck.DOWN_MS)
+    private val withMusic = AnnouncementPlan(AnnouncementRoute.MIX_WITH_MUSIC, false, 0, MusicDuck.PAD_MS)
 
     private fun decide(
         plan: AnnouncementPlan,
@@ -26,7 +26,7 @@ class PromptStartRuleTest {
     fun theFirstPromptOfABurstUsesThePlan() {
         assertEquals(PromptStartRule.Start(150, 0, false), decide(warm, true))
         assertEquals(PromptStartRule.Start(500, 0, true), decide(cold, true))
-        assertEquals(PromptStartRule.Start(0, MusicDuck.DOWN_MS, false), decide(withMusic, true, own = true))
+        assertEquals(PromptStartRule.Start(0, MusicDuck.PAD_MS, false), decide(withMusic, true, own = true))
     }
 
     @Test

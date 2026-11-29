@@ -211,6 +211,23 @@ class AnnounceDiagTest {
     }
 
     @Test
+    fun theTestCanPlayTheWakePreRollBeforeTheBeepsAsAPromptHasIt() {
+        val rate = 44100
+        val beeps = PathTestPlan.render(rate)
+        val s = PathTestPlan.withWake(beeps, rate, 600)
+        val lead = rate * 600 / 1000
+        assertEquals(lead + beeps.size, s.size)
+        // The pre-roll has the level of the wake tone, far below the beeps; the beeps follow unchanged
+        val pre = s.copyOfRange(0, lead).maxOf { kotlin.math.abs(it) }
+        assertTrue("pre-roll peak $pre", pre > 0.002f && pre < 0.04f)
+        assertTrue(beeps.contentEquals(s.copyOfRange(lead, s.size)))
+        // Without it the beeps are played as they are
+        assertTrue(PathTestPlan.withWake(beeps, rate, 0) === beeps)
+        val line = AnnounceDiag.pathTest("t", 60_000, withKeeper = true, bassStartedBefore = 1, devices = "USB_DEVICE", note = "wake=600ms")
+        assertTrue(line, line.endsWith("keeper=on beeps=10 bassStarted=1 dev=USB_DEVICE wake=600ms"))
+    }
+
+    @Test
     fun theBeepsStartWithoutAClick() {
         val s = PathTestPlan.render(44100)
         assertEquals(0f, s[0], 1e-6f)

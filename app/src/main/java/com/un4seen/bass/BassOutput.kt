@@ -116,11 +116,20 @@ class BassPromptPlayer {
         return handle
     }
 
-    /** Stops and frees a prompt stream (also after its end). */
+    /**
+     * Starts to fade a playing prompt stream to silence over [ms]; it still has to be freed after that. False when it
+     * does not play any more (it has ended, or was freed): there is nothing to fade.
+     */
+    fun fadeOut(handle: Int, ms: Int): Boolean {
+        if (handle == 0 || !syncs.containsKey(handle)) return false
+        if (BASS.BASS_ChannelIsActive(handle) != BASS.BASS_ACTIVE_PLAYING) return false
+        return BASS.BASS_ChannelSlideAttribute(handle, BASS.BASS_ATTRIB_VOL, 0f, ms)
+    }
+
+    /** Stops and frees a prompt stream (also after its end). A stream that was freed already is left alone. */
     fun free(handle: Int) {
-        if (handle == 0) return
+        if (handle == 0 || syncs.remove(handle) == null) return
         BASS.BASS_StreamFree(handle)
-        syncs.remove(handle)
     }
 
     fun release() {

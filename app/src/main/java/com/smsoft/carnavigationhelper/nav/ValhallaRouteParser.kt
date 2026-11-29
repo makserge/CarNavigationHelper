@@ -19,13 +19,27 @@ object ValhallaRouteParser {
     private val noRouteCodes = setOf(171, 442, 443)
     private const val METERS_PER_MILE = 1609.344
 
-    fun requestJson(from: RoutePoint, to: RoutePoint, language: NavLanguage): String =
+    /**
+     * [avoid] adds Valhalla's `exclude_polygons` (rings of [lon, lat]) or `exclude_locations`. Whether the engine of the
+     * app honours them is only known from a real route; the request itself is checked by unit tests.
+     */
+    fun requestJson(from: RoutePoint, to: RoutePoint, language: NavLanguage, avoid: com.smsoft.carnavigationhelper.nav.events.Avoid? = null): String =
         buildJsonObject {
             put("locations", buildJsonArray {
                 add(buildJsonObject { put("lat", from.lat); put("lon", from.lon) })
                 add(buildJsonObject { put("lat", to.lat); put("lon", to.lon) })
             })
             put("costing", "auto")
+            if (avoid != null && avoid.polygons.isNotEmpty()) {
+                put("exclude_polygons", buildJsonArray {
+                    for (ring in avoid.polygons) add(buildJsonArray { for (p in ring) add(buildJsonArray { add(JsonPrimitive(p.lon)); add(JsonPrimitive(p.lat)) }) })
+                })
+            }
+            if (avoid != null && avoid.locations.isNotEmpty()) {
+                put("exclude_locations", buildJsonArray {
+                    for (p in avoid.locations) add(buildJsonObject { put("lat", p.lat); put("lon", p.lon) })
+                })
+            }
             put("directions_options", buildJsonObject {
                 put("language", language.valhallaCode)
                 put("units", "kilometers")

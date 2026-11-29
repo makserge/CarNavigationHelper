@@ -1,0 +1,24 @@
+{
+  "layout": 1,
+  "created": "2026-11-25T10:00:00Z",
+  "writer": "fixture",
+  "files": {
+    "chargers-de.sqlite": {
+      "kind": "chargers",
+      "bytes": 150,
+      "sha256": "ae586c061ddc3a63d4b992846a469c0e75e1fd687ccd4026221294a3eded475c",
+      "storage": {
+        "encoding": "identity",
+        "bytes": 150,
+        "sha256": "ae586c061ddc3a63d4b992846a469c0e75e1fd687ccd4026221294a3eded475c",
+        "parts": [
+          {
+            "file": "chargers-de.sqlite",
+            "bytes": 150,
+            "sha256": "ae586c061ddc3a63d4b992846a469c0e75e1fd687ccd4026221294a3eded475c"
+          }
+        ]
+      }
+    }
+  }
+}

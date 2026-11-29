@@ -41,17 +41,22 @@ of temporary routing tiles, 16 GB RAM or more), then check, then pack.
 
    ```
    python tools/routing_check.py routing/germany-tiles.tar
+   valhalla-env\Scripts\python.exe tools/routing_routes.py routing/germany-tiles.tar
    ```
 
-   A good Germany file (2026-11-18): level 0 11 tiles, level 1 69, level 2 1033, about 2.45 GB. The broken home build of
-   2026-11-23 had level 2 only (867 tiles, 4.7 GB): it loads without an error, but every route longer than a few
+   The second command routes Regensburg to Hamburg, Köln and Berlin, München to Kiel and Freiburg to Dresden with
+   Valhalla itself (pyvalhalla); all six must be found.
+
+   Reference numbers for Germany: 2026-11-18 file (the one on the box): level 0 11 tiles, level 1 69, level 2 1033,
+   2.45 GB; 2026-11-24 build with `build_routing.py` (34 min, 3 threads): level 0 13, level 1 69, level 2 1069, 5.27 GB.
+   The broken home build of 2026-11-23 had level 2 only (867 tiles, 4.7 GB): it loads without an error, but every route longer than a few
    kilometres ends in "No route found" - Valhalla searches local roads only near the start and the destination and needs
    levels 0 and 1 for everything in between. `build_region_pack.py` and `make_usb_pack.py` run this check themselves and
    refuse such a file (`--skip-routing-check` overrides it; do not use it for the car).
 
 5. **Pack**: `build_region_pack.py` (map server / catalogue) or `make_usb_pack.py` (USB stick), see below. On HA, the
    routing file of the `germany` routing group lives in the folder of the region whose `manifest.json` carries
-   `"routingGroup": "germany"` (`/share/car_media_hub/regions/baden-wuerttemberg/routing.tar`).
+   `"routingGroup": "germany"` (`/share/car_media_hub/regions/baden-wuerttemberg/routing.tar.gz`, stored compressed; HA serves the plain name only on demand).
 
 Catalogue format v2 (v1 flat entries with `fileName/sizeBytes/sha256/urlPath` still work and mean "map only"):
 
@@ -150,44 +155,67 @@ Valhalla (valhalla-mobile) opens ONE tile extract. If several routing files are 
 - tile-level merge of several `tiles.tar` files on the phone (tiles are independent files, an extract is a tar index),
   which would need a writer for the extract index.
 
-## USB packs (Update from USB)
+## USB packs (Update from USB) - the unified region folder
 
 `tools/make_usb_pack.py` builds the folder `carnav-update` that the app imports from a USB stick (Settings, Offline data,
-Import from USB). Standard library only; tests: `python -m pytest tools/tests` (`test_make_usb_pack.py`,
-`test_build_region_pack.py`).
+Import from USB). It is the SAME layout as the Home Assistant add-on's `/share/car_media_hub/regions/`, so a region
+folder can be copied between the HA share and the stick directly (Explorer, `cp -r`). Contract:
+`DESIGN-unified-region-format.md`. Standard library only; tests: `python -m pytest tools/tests`
+(`test_make_usb_pack.py`, `test_region_layout.py`, golden folder `tools/tests/fixtures/unified/`, rebuilt with
+`python tools/tests/make_unified_fixture.py`).
 
 ```
-python tools/make_usb_pack.py --out D:\packs\2026-11-19 --region-dir D:\regions\oberpfalz
-python tools/make_usb_pack.py --out D:\packs\x --routing germany-0123456789abcdef-tiles.tar --chargers chargers-de.sqlite
+carnav-update/
+  <regionId>/                  [a-z0-9][a-z0-9_-]{1,40}
+    manifest.json              id, name{de,en}, bounds, version, source, license, created, routingGroup
+    files.json                 layout 1 descriptor, written LAST (atomically)
+    map.pmtiles                identity
+    routing.tar.gz             gzip, or routing.tar.gz.001 .002 ... when the stored stream is 4 GiB or more
+    places.sqlite.gz
+  .resources/chargers/<name>.sqlite + files.json
+```
+
+`files.json`: `{"layout":1, "created", "writer", "files": {"routing.tar": {"kind", "bytes", "sha256" (of the PLAIN file),
+"storage": {"encoding": "gzip"|"identity", "bytes", "sha256" (stored stream), "parts": [{"file","bytes","sha256"}]}}}}`.
+A stored object of at most 4 GiB - 1 is ONE file named exactly `<plain name>[.gz]`; a bigger one is cut into
+numbered parts `<stored name>.001`, `.002`, ... (2 GiB each by default, at most 999; a single file is never numbered),
+so FAT32 works. Manual recovery: `cat routing.tar.gz.* | gunzip > routing.tar`. Gzip is one deterministic stream (level
+6, mtime 0, no file name) and is only kept when it saves 5 % or more (files below 1 MiB, maps and chargers stay
+identity). Hashes are recorded, never compared with a fresh compression.
+
+```
+python tools/make_usb_pack.py --out D:\packs\2026-11-25 --regions-root D:\share-copy\regions --region oberpfalz
+python tools/make_usb_pack.py --out D:\packs\all --regions-root D:\share-copy\regions
+python tools/make_usb_pack.py --out D:\packs\old --region-dir D:\regions\oberpfalz
 python tools/make_usb_pack.py --out D:\packs\y --map m.pmtiles --places p.sqlite --region-id oberbayern --version 2026-11-19
-python tools/make_usb_pack.py --out D:\packs\z --region-dir D:\regions\oberpfalz --part-size 1024 --gzip-level 9
-python tools/make_usb_pack.py --out D:\packs\old --region-dir D:\regions\oberpfalz --no-compress
+python tools/make_usb_pack.py --out D:\packs\x --routing germany-0123456789abcdef-tiles.tar --chargers chargers-de.sqlite
+python tools/region_layout.py verify D:\packs\all\carnav-update
+python tools/region_layout.py convert D:\share-copy\regions --dry-run
 ```
 
-- `--out` is required (no default). The tool writes `<out>/carnav-update/` (the files under the catalogue names, plus
-  `MANIFEST.json`) and `<out>/README.txt` with the exact target on the stick:
-  `<stick>\Android\data\<application id>\files\carnav-update\` (the application id is read from `app/build.gradle.kts`,
-  `--package` overrides it).
-- `--region-dir` is a region folder named by the region id: `manifest.json` (`version`, optional `id`), `map.pmtiles` or
-  `<id>.pmtiles`, `places.sqlite` or `<id>-places.sqlite`, `routing.tar`, `tiles.tar`, `<id>-tiles.tar` or a shared
-  `<group>-<hash>-tiles.tar`. The version comes from `manifest.json`, `--version` overrides it. (The tool only assumes the
-  `version` key of the region's manifest.json; the layout of the add-on's folders was not available here.)
-- Explicit files: `--map`, `--places`, `--routing` (with `--region-id`, or `--routing-group` for a shared file) and
-  `--chargers` (repeatable). A shared routing file `<group>-<hash>-tiles.tar` names its own group.
-- Size and SHA-256 are computed while copying. An existing non-empty `carnav-update` is not replaced without `--force`;
-  `--force` first deletes the tool's own files in it (`MANIFEST.json`, `*.pmtiles`, `*.tar`, `*.sqlite`, `*.gz.NNN`), so
-  no stale part of an earlier, bigger build stays behind. Free space is checked first (plain sizes, plus size / 1000 +
-  1 MiB per compressed file, plus 64 MiB).
-- Compression (default): routing, places and charger files, and any file of 4 GiB or more (also a map), are written as
-  ONE gzip stream (level 6, `--gzip-level 1..9`, deterministic) split into `<file>.gz.001`, `.gz.002`, ... of exactly
-  `--part-size` MiB (default 2048, 1 to 4095; the last part is shorter; at most 999 parts). Every file on the stick is
-  thus below 4 GiB and FAT32 works, also for a routing file of more than 4 GiB. Plain size, SHA-256 and the per-part
-  SHA-256 values are computed in the same pass. A file below 4 GiB that gzip does not make smaller is copied plain.
-  Maps below 4 GiB stay plain. With at least one compressed item the manifest has `formatVersion` 2 and a `transfer`
-  block per compressed item (`encoding`, `bytes` = sum of the parts, `parts[]` with `file`, `bytes`, `sha256`);
-  otherwise `formatVersion` 1. README.txt lists per item "compressed, N parts, X bytes on the stick, Y bytes installed".
-  A format 2 pack needs an app that knows it: an older app says "This pack has a format this app does not know".
-- `--no-compress`: the old plain output (`formatVersion` 1, readable by older apps). A file of 4 GiB or more is then an
-  error (FAT32 cannot hold it and the app refuses plain items of 4 GiB or more).
-- Manifest format: see README.md, "Update from USB". The app validates it again strictly; the same checks are in
-  `data/usb/UsbPack.kt` (`UsbManifestParser`).
+- `--out` is required. The tool writes `<out>/carnav-update/` and `<out>/README.txt` with the target on the stick:
+  `<stick>\Android\data\<application id>\files\carnav-update\` (id read from `app/build.gradle.kts`, `--package` overrides).
+- Sources: `--regions-root DIR [--region ID ...]` (a HA share or PC copy in this layout: stored files are COPIED byte for
+  byte and verified, a stored part bigger than 4 GiB - 1 is re-cut, plain files in it are stored), `--region-dir DIR`
+  (one folder, unified or plain: `manifest.json` with `version`, `map.pmtiles`/`<id>.pmtiles`, `places.sqlite`/`<id>-places.sqlite`,
+  `routing.tar`/`tiles.tar`/`<id>-tiles.tar`/`<group>-<hash>-tiles.tar`; the folder name is the region id; a hashed
+  routing name sets `routingGroup`), explicit `--map/--places/--routing --region-id ID --version V`, `--routing-group G`,
+  and `--chargers FILE` (repeatable, to `.resources/chargers/`).
+- Shared routing: the file lives once, in ONE folder of the group (the provider: first region by id whose manifest has the
+  `routingGroup` and a routing entry). A member region exported alone gets the provider's folder automatically as a
+  routing-only folder (`--with-routing-provider`, default; `--no-with-routing-provider` switches it off). Two folders of one
+  group that both carry routing are refused.
+- `--part-size MIB` (1 to 4095, default 2048), `--gzip-level 1..9`, `--no-compress` (everything identity; a file of 4 GiB
+  or more is then an error), `--skip-routing-check` (plain routing sources are checked with `routing_check.py`).
+- An existing region folder in `carnav-update` is not replaced without `--force`; `--force` deletes only what the layout
+  owns there (region folders with `manifest.json`/`files.json`, `.resources`, an old `MANIFEST.json`), nothing else.
+  Free space is checked first (copies and identity files exactly; gzip output part by part while it is written). A failed
+  run removes the folders it wrote. Before it reports success the tool re-reads the result: every part (size, sha256), the
+  whole stream, and for gzip the unpacked output (size capped at the recorded size, sha256).
+- `region_layout.py verify <root> [--region ID]` does that check for any folder (HA share copy, stick).
+  `region_layout.py convert <root> [--region ID] [--dry-run] [--keep-plain] [--part-size MIB]` turns the plain files of a folder
+  that no running add-on serves into this layout (re-using an existing valid `<plain>.gz` sidecar, deleting a plain file only
+  after the stored object was re-read and its unpacked sha256 matched, removing a legacy `transfer.json`). On HA the add-on
+  converts by itself, nothing has to be run by hand.
+- Old packs (`MANIFEST.json`, formatVersion 1 or 2) are not read by the app any more; build the pack again.
+- `build_region_pack.py` (HTTP map server, flat files + `.gz` copies) is unchanged.

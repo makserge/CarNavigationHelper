@@ -98,7 +98,7 @@ data class NavMetrics(
     val roadPillMaxWidthDp: Float = 0f,
 ) {
     /** How far the limit sign sticks out of the speed bubble to the right (it does not stick out at the top). */
-    val limitOverhangDp: Float get() = limitSignDp * 0.75f
+    val limitOverhangDp: Float get() = limitSignDp * NavLayout.LIMIT_OVERHANG_FRACTION
 
     /** Width of the speed bubble with the limit sign; its height is the bubble. */
     val speedClusterDp: Float get() = speedBubbleDp + limitOverhangDp
@@ -254,7 +254,12 @@ object NavLayout {
     const val PANEL_SP = 20f
     const val TURN_ARROW_DP = 72f
     const val SPEED_BUBBLE_DP = 76f
-    const val LIMIT_SIGN_DP = 46f
+    /** The speed limit sign: a little smaller than the speed bubble (76 dp), still read at a glance from the driver's seat. */
+    const val LIMIT_SIGN_DP = 60f
+    /** The sign is never higher than this part of the speed bubble, so it does not stick out at the top. */
+    const val LIMIT_SIGN_MAX_OF_BUBBLE = 0.9f
+    /** This part of the sign sticks out of the bubble to the right; the rest overlaps its edge, clear of the number. */
+    const val LIMIT_OVERHANG_FRACTION = 0.85f
     const val ETA_HEIGHT_DP = 68f
     const val BUTTON_DP = 60f
     const val EDGE_WIDE_DP = 12f
@@ -429,7 +434,7 @@ object NavLayout {
             speedBubbleDp = SPEED_BUBBLE_DP * kh,
             speedTextDp = SPEED_SP * kt,
             speedUnitTextDp = SPEED_UNIT_SP * kt,
-            limitSignDp = LIMIT_SIGN_DP * s,
+            limitSignDp = minOf(LIMIT_SIGN_DP * s, SPEED_BUBBLE_DP * kh * LIMIT_SIGN_MAX_OF_BUBBLE),
             etaHeightDp = maxOf(MAP_MIN_TOUCH_DP, ETA_HEIGHT_DP * kh),
             etaMaxWidthDp = ETA_VALUES_DP * kt,
             etaPrimaryTextDp = ETA_PRIMARY_SP * kt,

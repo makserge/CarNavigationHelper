@@ -375,6 +375,26 @@ class NavLayoutTest {
     }
 
     @Test
+    fun theLimitSignIsLargerEverywhereAndReachesNoFurtherIntoTheSpeedThanBefore() {
+        for (size in wideScreens) for (font in fontScales) for (ui in interfaceScales) {
+            val screen = ScreenDp(size.first, size.second, fontScale = font, interfaceScale = ui)
+            val m = NavLayout.metrics(wide, screen)
+            val what = "$screen"
+            // Never out of the bubble at the top
+            assertTrue(what, m.limitSignDp <= m.speedBubbleDp * NavLayout.LIMIT_SIGN_MAX_OF_BUBBLE + 0.001f)
+            // Smaller than the speed bubble (the bubble limits it to
+            // nine tenths of it), still clearly larger than the old 46 dp sign
+            assertTrue(what, m.limitSignDp < m.speedBubbleDp) // a little smaller than the speed bubble
+            assertTrue(what, m.limitSignDp > 46f * m.scale * 1.25f)
+            // The part of the sign that lies over the bubble (the speed number is centred there) is not wider than it
+            // was with the 46 dp sign, which overlapped by a quarter of itself
+            val overlap = m.limitSignDp - m.limitOverhangDp
+            assertTrue(what, overlap <= 46f * m.scale * 0.25f)
+            assertEquals(what, m.speedBubbleDp + m.limitOverhangDp, m.speedClusterDp, 0.001f)
+        }
+    }
+
+    @Test
     fun sizesOnTheCarBoxReadFromTheDriversSeat() {
         val m = NavLayout.metrics(wide, ScreenDp(910f, 448f))
         // turn card: 96 dp high and 40 % of the width, with a 72 dp arrow
@@ -384,7 +404,7 @@ class NavLayoutTest {
         assertTrue(m.turnCardHeightDp <= 448f * 0.22f)
         assertEquals(68f, m.etaHeightDp, 0.01f)
         assertEquals(76f, m.speedBubbleDp, 0.01f)
-        assertEquals(46f, m.limitSignDp, 0.01f)
+        assertEquals(60f, m.limitSignDp, 0.01f)
         assertEquals(60f, m.buttonDp, 0.01f)
         assertEquals(48f, m.pillHeightDp, 0.01f)
         assertEquals(40f, m.thenHeightDp, 0.01f)
@@ -409,8 +429,12 @@ class NavLayoutTest {
         assertTrue(texts.all { it >= NavLayout.MAP_MIN_TEXT_SP })
         assertEquals(18, NavLayout.MAP_MIN_TEXT_SP)
         // the limit sign overlaps the right edge of the bubble and does not stick out at the top
-        assertTrue(m.limitSignDp < m.speedBubbleDp * 0.7f)
+        assertTrue(m.limitSignDp <= m.speedBubbleDp * NavLayout.LIMIT_SIGN_MAX_OF_BUBBLE)
         assertTrue(m.speedClusterDp < m.speedBubbleDp + m.limitSignDp)
+        // the sign is about 1.5 times the 46 dp it had, and its overlap stays clear of a three-digit speed (30 sp
+        // bold digits are about 17 dp wide, centred in the bubble)
+        assertTrue(m.limitSignDp >= 46f * 1.25f && m.limitSignDp < m.speedBubbleDp * 0.85f)
+        assertTrue(m.speedClusterDp - m.limitSignDp >= m.speedBubbleDp / 2f + 1.5f * 17f)
         val slots = NavLayout.navSlots(wide, ScreenDp(910f, 448f), NavWants())
         assertEquals(m.speedBubbleDp, slots.speed.height, 0.01f)
         assertEquals(m.speedClusterDp, slots.speed.width, 0.01f)
@@ -650,21 +674,22 @@ class NavLayoutTest {
         // one bar along the bottom up to the button column; the speed above it at the left; the song title in the
         // right part of the bar
         assertEquals(RectDp(12f, 368f, 830f, 436f), slots.eta)
-        assertEquals(RectDp(12f, 284f, 12f + 76f + 46f * 0.75f, 360f), slots.speed)
+        assertEquals(RectDp(12f, 284f, 12f + 76f + 60f * 0.85f, 360f), slots.speed)
         assertEquals(RectDp(484.2f, 378f, 830f, 426f), slots.informer)
         // the car sits at 280 dp, the road pill under it
         assertEquals(278.08f, NavLayout.carCentreYDp(wide, s, slots.eta.top), 0.01f)
         assertEquals(RectDp(315f, 312.08f, 595f, 348.08f), slots.roadPill!!.let { it.copy(top = Math.round(it.top * 100) / 100f, bottom = Math.round(it.bottom * 100) / 100f) })
         // The map dominates, here and at 907 x 480 dp (240 dpi). The always visible button column is counted as two
         // full rectangles (six 60 dp buttons with their gaps, about 6 % of the screen) and the bar as a whole (13 %):
-        // 57 % of the screen are map with everything shown, 70 % with the fixed elements only
+        // 56 % of the screen are map with everything shown, 70 % with the fixed elements only (the speed limit sign
+        // of 60 dp instead of 46 dp takes 0.3 % of the screen from the map)
         for (screen in listOf(s, ScreenDp(907f, 480f))) {
             val all = NavLayout.navSlots(wide, screen, everything)
             val free = NavLayout.mapFreeFraction(all, screen)
             val column = all.buttonColumn().sumOf { it.area.toDouble() }.toFloat() / (screen.widthDp * screen.heightDp)
             assertEquals(2, all.buttonColumn().size)
             assertTrue("column $column at $screen", column in 0.05f..0.065f)
-            assertTrue("map free $free at $screen", free >= 0.56f)
+            assertTrue("map free $free at $screen", free >= 0.555f)
             val fixed = NavLayout.mapFreeFraction(NavLayout.navSlots(wide, screen, NavWants()), screen)
             assertTrue("map free with the fixed elements $fixed at $screen", fixed >= 0.69f)
         }

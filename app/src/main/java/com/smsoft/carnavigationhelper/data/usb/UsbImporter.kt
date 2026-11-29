@@ -39,10 +39,12 @@ import kotlin.coroutines.coroutineContext
 // resumed: the bytes of the part file are compared with the stick while they are hashed, so a damaged part file is
 // never kept. Cancel = cancel the coroutine; the part file stays for the next run.
 //
-// A compressed item (manifest format 2, UsbItem.transfer) is unpacked straight from the stick: its numbered parts are read
-// in order as one gzip stream, every part checked for its size and SHA-256 as it is read, and the unpacked bytes take the
-// path of a plain copy (the same part file, meta file, resume, SHA-256 of the installed file and atomic rename). Nothing
-// compressed is stored on the device; progress and free space are in installed bytes.
+// The pack is the unified region folder (files.json layout 1, same as the HA regions folder): an item is stored as one
+// file or numbered parts, gzip or identity (UsbItem.storage). The parts are read in order as one stream, every part is
+// checked for its size and SHA-256 as it is read and the whole stored stream for its SHA-256 at the end; a gzip stream is
+// unpacked on the fly (output capped at the plain size). The plain bytes take the path of a plain copy (the same part
+// file, meta file, resume, SHA-256 of the installed file and atomic rename). Nothing compressed is stored on the device;
+// progress and free space are in installed bytes.
 
 sealed interface UsbImportError {
     // The file of the item is not on the stick (any more): not plugged in, or it was pulled
@@ -51,10 +53,10 @@ sealed interface UsbImportError {
     // The stick could not be read (pulled while copying, bad contact)
     data object SourceUnreadable : UsbImportError
 
-    // The file on the stick has another size than the manifest says
+    // The file on the stick has another size than files.json says
     data object SourceBadSize : UsbImportError
 
-    // The bytes do not give the SHA-256 of the manifest; the part file was deleted
+    // The bytes do not give the SHA-256 of files.json; the part file was deleted
     data object HashMismatch : UsbImportError
     data class NotEnoughSpace(val neededBytes: Long) : UsbImportError
 
@@ -166,24 +168,14 @@ class UsbImporter(
     }
 
     private suspend fun copyItem(packDir: File, item: UsbItem, progress: (Long, Boolean) -> Unit): UsbItemResult {
-        val transfer = item.transfer
-        val open: () -> Source = if (transfer == null) {
-            val source = UsbPackFiles.sourceFile(packDir, item) ?: return UsbItemResult.Failed(UsbImportError.UnsafeName)
-            if (!UsbManifestParser.isExpectedName(item.kind, item.id, item.file)) return UsbItemResult.Failed(UsbImportError.UnsafeName)
-            if (!source.isFile) return UsbItemResult.Failed(UsbImportError.SourceMissing)
-            if (source.length() != item.bytes) return UsbItemResult.Failed(UsbImportError.SourceBadSize)
-            val plain: () -> Source = { PlainSource(FileInputStream(source)) }
-            plain
-        } else {
-            val files = UsbPackFiles.sourceParts(packDir, item) ?: return UsbItemResult.Failed(UsbImportError.UnsafeName)
-            if (!UsbManifestParser.isExpectedName(item.kind, item.id, item.file)) return UsbItemResult.Failed(UsbImportError.UnsafeName)
-            if (files.any { !it.isFile }) return UsbItemResult.Failed(UsbImportError.SourceMissing)
-            if (files.zip(transfer.parts).any { (file, part) -> file.length() != part.bytes }) {
-                return UsbItemResult.Failed(UsbImportError.SourceBadSize)
-            }
-            val compressed: () -> Source = { CompressedSource(files, transfer.parts, bufferSize) }
-            compressed
+        // The stored files of the item (one file, or numbered parts), read as one stream
+        val files = UsbPackFiles.sourceParts(packDir, item) ?: return UsbItemResult.Failed(UsbImportError.UnsafeName)
+        if (!UsbFolderReader.isExpectedName(item.kind, item.id, item.file)) return UsbItemResult.Failed(UsbImportError.UnsafeName)
+        if (files.any { !it.isFile }) return UsbItemResult.Failed(UsbImportError.SourceMissing)
+        if (files.zip(item.storage.parts).any { (file, part) -> file.length() != part.bytes }) {
+            return UsbItemResult.Failed(UsbImportError.SourceBadSize)
         }
+        val open: () -> Source = { StoredSource(files, item.storage, bufferSize) }
         val dir = dirs(item.kind)
         if (!dir.isDirectory && !dir.mkdirs()) return UsbItemResult.Failed(UsbImportError.Storage)
         val target = File(dir, item.file)
@@ -346,7 +338,7 @@ class UsbImporter(
         }
         if (done != item.bytes) {
             // Authenticated parts that unpack to the wrong length: a retry would fail the same way, the part goes
-            if (item.transfer != null) RegionStore.deletePart(dir, item.file)
+            if (item.storage.gzip) RegionStore.deletePart(dir, item.file)
             return failed(UsbImportError.SourceBadSize)
         }
         progress(done, true)
@@ -366,6 +358,7 @@ class UsbImporter(
             return failed(UsbImportError.Storage)
         }
         RegionStore.deletePart(dir, item.file)
+        if (item.kind == UsbKind.ROUTING) RegionStore.deleteSupersededRouting(dir, item.file)
         onChanged()
         return Attempt.Finished(UsbItemResult.Installed)
     }
@@ -468,31 +461,34 @@ class UsbImporter(
         fun finish()
     }
 
-    private class PlainSource(override val input: InputStream) : Source {
-        override val compressed = false
-        override fun classify(e: IOException): UsbImportError = UsbImportError.SourceUnreadable
-        override fun finish() = Unit
-        override fun close() = input.close()
-    }
-
-    private class CompressedSource(files: List<File>, parts: List<UsbPart>, bufferSize: Int) : Source {
-        private val raw = VerifyingPartsInputStream(files, parts)
+    private class StoredSource(files: List<File>, storage: UsbStorage, bufferSize: Int) : Source {
+        // One identity part is the plain file itself: its SHA-256 is checked on the output, not twice
+        private val raw = VerifyingPartsInputStream(
+            files,
+            storage.parts,
+            hashParts = storage.gzip || storage.parts.size > 1,
+            wholeSha256 = storage.sha256.takeIf { storage.parts.size > 1 },
+        )
 
         // The gzip header is read here: a damaged first part fails at once (classified by failedSource)
-        override val input: InputStream = try {
-            GZIPInputStream(raw, maxOf(bufferSize, 64 * 1024))
-        } catch (e: IOException) {
-            raw.close()
-            throw e
+        override val input: InputStream = if (storage.gzip) {
+            try {
+                GZIPInputStream(raw, maxOf(bufferSize, 64 * 1024))
+            } catch (e: IOException) {
+                raw.close()
+                throw e
+            }
+        } else {
+            raw
         }
-        override val compressed = true
+        override val compressed = storage.gzip
 
         override fun classify(e: IOException): UsbImportError = when {
             e is PartCheckException -> if (e.check == PartCheck.SIZE) UsbImportError.SourceBadSize else UsbImportError.HashMismatch
             // The stick itself could not be read: the part file stays for a resume
             raw.sourceFailed -> UsbImportError.SourceUnreadable
             // The inflater found damaged or missing data although every byte read so far came from the stick
-            e is ZipException || e is EOFException -> UsbImportError.HashMismatch
+            compressed && (e is ZipException || e is EOFException) -> UsbImportError.HashMismatch
             else -> UsbImportError.SourceUnreadable
         }
 
@@ -502,26 +498,36 @@ class UsbImporter(
     }
 }
 
-// What a part of a compressed item failed: its size (shorter or longer than the manifest says) or its SHA-256
+// What a part of a stored item failed: its size (shorter or longer than the manifest says) or its SHA-256
 internal enum class PartCheck { SIZE, HASH }
 
 internal class PartCheckException(val check: PartCheck, val index: Int) : IOException("part ${index + 1}: ${check.name.lowercase()} check failed")
 
-// The parts of a compressed item read as one stream, in order. Every part is counted and hashed as it is read; at the end
-// of each part its size and SHA-256 are compared with the manifest (PartCheckException). sourceFailed: a read of the stick
-// itself failed (not a check). finish() reads the rest of the parts (bytes behind the gzip end are authenticated too)
+// The parts of a stored item read as one stream, in order. Every part is counted (and hashed unless hashParts is false)
+// as it is read; at the end of each part its size and SHA-256 are compared with files.json (PartCheckException). When
+// wholeSha256 is given, the whole stream is hashed too and compared when the last part ends. sourceFailed: a read of the
+// stick itself failed (not a check). finish() reads the rest of the parts (bytes behind the gzip end are checked too)
 internal class VerifyingPartsInputStream(
     private val files: List<File>,
     private val parts: List<UsbPart>,
+    private val hashParts: Boolean = true,
+    private val wholeSha256: String? = null,
 ) : InputStream() {
     @Volatile
     var sourceFailed = false
         private set
 
+    // A failed check stays failed: GZIPInputStream swallows an exception it meets while looking for another gzip member
+    // behind the end of the stream, so the next read has to throw the same error again
+    private var failure: PartCheckException? = null
+
+    private fun fail(check: PartCheck): PartCheckException = PartCheckException(check, index).also { failure = it }
+
     private var index = 0
     private var current: FileInputStream? = null
     private var count = 0L
     private var digest = MessageDigest.getInstance("SHA-256")
+    private val whole = if (wholeSha256 != null) MessageDigest.getInstance("SHA-256") else null
     private val one = ByteArray(1)
 
     override fun read(): Int {
@@ -530,6 +536,7 @@ internal class VerifyingPartsInputStream(
     }
 
     override fun read(b: ByteArray, off: Int, len: Int): Int {
+        failure?.let { throw it }
         if (len == 0) return 0
         while (index < parts.size) {
             val part = parts[index]
@@ -538,13 +545,14 @@ internal class VerifyingPartsInputStream(
             if (remaining <= 0) {
                 // The part must end here: one more byte means it is longer than the manifest says
                 val extra = stick { input.read() }
-                if (extra >= 0) throw PartCheckException(PartCheck.SIZE, index)
+                if (extra >= 0) throw fail(PartCheck.SIZE)
                 endPart()
                 continue
             }
             val n = stick { input.read(b, off, minOf(len.toLong(), remaining).toInt()) }
-            if (n < 0) throw PartCheckException(PartCheck.SIZE, index)
-            digest.update(b, off, n)
+            if (n < 0) throw fail(PartCheck.SIZE)
+            if (hashParts) digest.update(b, off, n)
+            whole?.update(b, off, n)
             count += n
             return n
         }
@@ -560,8 +568,14 @@ internal class VerifyingPartsInputStream(
     private fun endPart() {
         val part = parts[index]
         closeCurrent()
-        val hash = digest.digest().joinToString("") { "%02x".format(it) }
-        if (!hash.equals(part.sha256, ignoreCase = true)) throw PartCheckException(PartCheck.HASH, index)
+        if (hashParts) {
+            val hash = digest.digest().joinToString("") { "%02x".format(it) }
+            if (!hash.equals(part.sha256, ignoreCase = true)) throw fail(PartCheck.HASH)
+        }
+        if (whole != null && index == parts.size - 1) {
+            val all = whole.digest().joinToString("") { "%02x".format(it) }
+            if (!all.equals(wholeSha256, ignoreCase = true)) throw fail(PartCheck.HASH)
+        }
         index++
         count = 0L
         digest = MessageDigest.getInstance("SHA-256")
