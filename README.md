@@ -249,6 +249,33 @@ Not in the code: map tile servers. The map is read from a local PMTiles file and
 - Map labels use the local names only. Every UI string has a German translation (704 English, 704 German). The spoken prompts follow the separate Voice prompts language setting.
 - A trip needs at least 300 m and 60 s to be stored.
 
+## Device screen in the car (Android Auto)
+
+For a headless box (Raspberry Pi 4 / CM4) that is the "phone" for wireless Android Auto. The app appears in Android Auto as a navigation app and shows the device's whole current screen, scaled evenly (bars if the aspect ratio differs). No third-party mirroring app is needed. Code: package `carscreen`.
+
+Status: prototype, **NOT tested on a Pi or in a car**. Open points: whether Android Auto lists the sideloaded app in a real car, whether it opens by itself on connect (Android Auto is expected to reopen the last used navigation app; unverified), frame rate on the Pi.
+
+One-time setup over adb:
+
+```bash
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+adb shell appops set com.smsoft.carnavigationhelper PROJECT_MEDIA allow
+adb shell appops set com.smsoft.carnavigationhelper SYSTEM_ALERT_WINDOW allow
+adb shell settings get secure enabled_accessibility_services
+adb shell settings put secure enabled_accessibility_services com.smsoft.carnavigationhelper/com.smsoft.carnavigationhelper.carscreen.MirrorTouchService
+adb shell settings put secure accessibility_enabled 1
+```
+
+- `PROJECT_MEDIA` = no "share your screen" dialog. `SYSTEM_ALERT_WINDOW` = the capture may start from the background.
+- The `settings put` line replaces the whole list of accessibility services. If the `get` line prints other services, append ours with `:`.
+- An uninstall clears these grants.
+
+The device needs no lock screen (Android can stop a capture when it locks). In Android Auto's developer settings, "Unknown sources" must be on. Open the app once from Android Auto's launcher in the car.
+
+Touch: tap, scroll, fling, pinch. No long press; a drag starts in the middle of the screen, because Android Auto reports only distances. Back and Home are buttons on the car display.
+
+Content protected against capture (FLAG_SECURE, DRM) is black. Log: `adb logcat -s ScreenMirror`.
+
 ## Building
 
 Needs JDK 21 (Android Studio's bundled JBR works) and the Android SDK with platform 37.

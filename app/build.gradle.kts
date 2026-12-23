@@ -68,6 +68,8 @@ dependencies {
     implementation(libs.valhalla.mobile)
     implementation(libs.valhalla.models.config)
     implementation(libs.moshi)
+    implementation(libs.androidx.car.app)
+    implementation(libs.androidx.car.app.projected)
 
     implementation(project(":library"))
     implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*.jar"))))

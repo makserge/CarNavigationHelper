@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="car_mirror_channel">Screen on the car display</string>
+    <string name="car_mirror_running">This screen is shown in the car</string>
+    <string name="car_mirror_starting">Starting the screen…</string>
+    <string name="car_mirror_stopped">The screen capture is not running. Tap the arrow to try again.</string>
+    <string name="car_mirror_touch_label">Car touch control</string>
+    <string name="car_mirror_touch_description">Plays taps, swipes and zoom from the car display on this screen. It does not read what is on the screen.</string>
+</resources>

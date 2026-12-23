@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="car_mirror_channel">Bildschirm auf dem Autodisplay</string>
+    <string name="car_mirror_running">Dieser Bildschirm wird im Auto angezeigt</string>
+    <string name="car_mirror_starting">Bildschirm wird gestartet…</string>
+    <string name="car_mirror_stopped">Die Bildschirmaufnahme läuft nicht. Zum erneuten Versuch auf den Pfeil tippen.</string>
+    <string name="car_mirror_touch_label">Touch-Steuerung aus dem Auto</string>
+    <string name="car_mirror_touch_description">Überträgt Tippen, Wischen und Zoomen vom Autodisplay auf diesen Bildschirm. Der Bildschirminhalt wird nicht gelesen.</string>
+</resources>
