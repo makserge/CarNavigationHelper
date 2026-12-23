@@ -30,6 +30,7 @@ Versions are from `gradle/libs.versions.toml`. Licence entries marked "(pom)" we
 | Moshi, Okio, Gson | 1.15.1, 3.9.1, 2.10.1 | Apache-2.0 (pom) |
 | AndroidX: core-ktx, core-splashscreen, lifecycle, activity-compose, Compose (BOM 2026.09.00: ui, material3, foundation, material-icons-extended), DataStore, Navigation Compose, Room, WorkManager, Hilt navigation, Fragment | see toml | Apache-2.0 (Fragment: pom; others **verify**, AndroidX is Apache-2.0 as a rule) |
 | Media3 (session, ui-compose-material3) | 1.11.1 | Apache-2.0 (**verify**) |
+| AndroidX Car App Library (`androidx.car.app:app`, `app-projected`) | 1.8.0 | Apache-2.0 (**verify**) |
 | Dagger / Hilt | 2.60.1 | Apache-2.0 (**verify**) |
 | Kotlin stdlib, kotlinx-coroutines, kotlinx-serialization | Kotlin 2.4.21, serialization 1.12.0 | Apache-2.0 (coroutines and Kotlin stdlib poms: yes; serialization **verify**) |
 | Google Play services location (`play-services-location`) | 21.4.0 | Proprietary, Google APIs / Play services terms; not open source (**verify** terms for redistribution of the APK) |
