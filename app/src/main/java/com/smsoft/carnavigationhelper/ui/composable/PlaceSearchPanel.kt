@@ -81,6 +81,8 @@ fun PlaceSearchPanel(
     onChooseHistory: (HistoryEntry) -> Unit = {},
     onDeleteHistory: (HistoryEntry) -> Unit = {},
     onClearHistory: () -> Unit = {},
+    onlineEnabled: Boolean = true,
+    onTurnOnOnline: () -> Unit = {},
 ) {
     Surface(
         modifier = modifier.topOverlayInsets().padding(8.dp).fillMaxWidth()
@@ -136,6 +138,19 @@ fun PlaceSearchPanel(
                     }
                 }
             }
+            // Offline found nothing (or no address data) and the online search is off: a short hint with a one-tap switch
+            if (SearchPanelRules.showOnlineHint(state, onlineEnabled)) {
+                Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                    Text(
+                        stringResource(R.string.search_online_hint),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    TextButton(onClick = onTurnOnOnline, modifier = Modifier.heightIn(min = 56.dp)) {
+                        Text(stringResource(R.string.search_online_turn_on))
+                    }
+                }
+            }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 TextButton(onClick = onClose, modifier = Modifier.heightIn(min = 56.dp)) { Text(stringResource(R.string.nav_pick_back)) }
             }
@@ -148,6 +163,13 @@ object SearchPanelRules {
     /** Only while nothing is typed, there is something to show, and the offline data is there to route with. */
     fun showHistory(query: String, historySize: Int, noData: Boolean): Boolean =
         !noData && query.isBlank() && historySize > 0
+
+    /**
+     * The "turn on online search" hint: only while the online search is off and the offline search is done and found nothing
+     * for a typed query, or there is no address data at all. Never turns anything on by itself.
+     */
+    fun showOnlineHint(state: PlaceSearchUiState, onlineEnabled: Boolean): Boolean =
+        !onlineEnabled && !state.searching && (state.noData || (state.noMatch && state.query.isNotBlank()))
 }
 
 // The recent destinations, newest first: a tap navigates there, the X removes one entry, the last row removes all

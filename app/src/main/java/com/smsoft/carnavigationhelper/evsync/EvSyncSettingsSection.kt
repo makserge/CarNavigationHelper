@@ -1,19 +1,14 @@
 package com.smsoft.carnavigationhelper.evsync
 
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
+import com.smsoft.carnavigationhelper.ui.composable.SettingsTone
+import com.smsoft.carnavigationhelper.ui.composable.StatusLine
+import com.smsoft.carnavigationhelper.ui.composable.SwitchRow
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -52,31 +47,26 @@ fun EvSyncSettingsSection() {
     val configured by vm.configured.collectAsStateWithLifecycle(initialValue = false)
     val lastOk by vm.lastOkMs.collectAsStateWithLifecycle()
     val status by vm.lastStatus.collectAsStateWithLifecycle()
-    Column(Modifier.fillMaxWidth().padding(top = 8.dp, end = 16.dp)) {
-        Row(Modifier.heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                modifier = Modifier.weight(1f).padding(end = 16.dp),
-                text = stringResource(R.string.evsync_switch),
-            )
-            Switch(checked = enabled && configured, enabled = configured, onCheckedChange = vm::setEnabled)
-        }
+    Column(Modifier.fillMaxWidth()) {
+        SwitchRow(
+            title = stringResource(R.string.evsync_switch),
+            checked = enabled && configured,
+            onChange = vm::setEnabled,
+            enabled = configured,
+        )
         if (!configured) {
-            Text(modifier = Modifier.padding(top = 8.dp), text = stringResource(R.string.evsync_hint))
+            StatusLine(stringResource(R.string.evsync_hint), SettingsTone.Notice)
         } else if (enabled) {
             val error = status?.takeIf { !it.ok }?.let { evSyncErrorRes(it) }
             if (error != null) {
-                Text(
-                    modifier = Modifier.padding(top = 8.dp),
-                    text = stringResource(error),
-                    color = MaterialTheme.colorScheme.error,
-                )
+                StatusLine(stringResource(error), SettingsTone.Error)
             }
             val last = if (lastOk > 0) {
                 DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(lastOk))
             } else {
                 stringResource(R.string.evsync_never)
             }
-            Text(modifier = Modifier.padding(top = 8.dp), text = stringResource(R.string.evsync_status, last))
+            StatusLine(stringResource(R.string.evsync_status, last))
         }
     }
 }

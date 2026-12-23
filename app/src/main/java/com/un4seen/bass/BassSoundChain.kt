@@ -7,13 +7,12 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 /**
- * Hooks the music sound chain (equaliser, preamp, balance, limiter: [MusicSoundProcessor]) into a BASS stream as a
+ * Hooks the music sound chain (equaliser, preamp, balance: [MusicSoundProcessor]) into a BASS stream as a
  * floating-point DSP. Each stream gets its own processor, passed to the callback as its user object, so a stream that
  * is replaced never shares filter state with the next one. [update] applies new settings to the playing stream at
  * once (the processor glides to them, so nothing clicks).
  *
- * The DSP runs after BASS_ATTRIB_VOLDSP (normalisation and the player gain), so the limiter catches whatever they
- * add, and before BASS_ATTRIB_VOL (user volume and ducking), which only lowers.
+ * The DSP runs after BASS_ATTRIB_VOLDSP (normalisation and the player gain), and before BASS_ATTRIB_VOL (user volume and ducking), which only lowers.
  */
 class BassSoundChain {
     companion object {

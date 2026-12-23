@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="settings_buildings_3d">Show 3D buildings</string>
-    <string name="use_current_location_home">Use current location as home</string>
-    <string name="use_current_location_work">Use current location as work</string>
-    <string name="location_permission_needed">Location permission is needed to use the current location.</string>
+    <string name="settings_buildings_3d">3D buildings</string>
+    <string name="use_current_location_home">Set home here</string>
+    <string name="use_current_location_work">Set work here</string>
+    <string name="location_permission_needed">Location permission needed.</string>
     <string name="location_unavailable">No location available yet. Try again outdoors.</string>
-    <string name="home_work_not_set">Set home and work above to get the Go home and Go to work buttons. Until then they stay hidden and the start countdown does not run.</string>
+    <string name="home_work_not_set">Without home and work, Go home, Go to work and the start countdown stay off.</string>
 </resources>

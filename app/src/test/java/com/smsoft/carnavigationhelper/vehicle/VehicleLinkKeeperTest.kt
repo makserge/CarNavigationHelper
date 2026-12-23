@@ -51,27 +51,43 @@ class VehicleLinkKeeperTest {
 
     @Test
     fun rule() {
-        assertTrue(VehicleLinkKeeper.wanted(AdapterChoice.REAL, appInFront = true, navigating = false))
-        assertTrue(VehicleLinkKeeper.wanted(AdapterChoice.REAL, appInFront = false, navigating = true))
-        assertFalse(VehicleLinkKeeper.wanted(AdapterChoice.REAL, appInFront = false, navigating = false))
+        assertTrue(VehicleLinkKeeper.wanted(AdapterChoice.REAL, focused = true))
+        assertFalse(VehicleLinkKeeper.wanted(AdapterChoice.REAL, focused = false))
         // the mock stays cheap: never held by the app
-        assertFalse(VehicleLinkKeeper.wanted(AdapterChoice.MOCK, appInFront = true, navigating = true))
-        assertFalse(VehicleLinkKeeper.wanted(null, appInFront = true, navigating = true))
+        assertFalse(VehicleLinkKeeper.wanted(AdapterChoice.MOCK, focused = true))
+        assertFalse(VehicleLinkKeeper.wanted(null, focused = true))
     }
 
     @Test
-    fun keeperHoldsWhileNavigatingEvenInTheBackground() {
+    fun keeperHoldsTheLinkOnlyWhileFocused() {
         val choice = MutableStateFlow<AdapterChoice?>(AdapterChoice.REAL)
-        val fg = MutableStateFlow(true)
-        val nav = MutableStateFlow(false)
+        val focus = MutableStateFlow(true)
         val holds = Holds()
-        VehicleLinkKeeper(holds, choice, fg, nav, scope).start()
+        VehicleLinkKeeper(holds, choice, focus, scope).start()
         assertEquals("app" to true, holds.log.last())
-        nav.value = true
-        fg.value = false
-        assertEquals("app" to true, holds.log.last())
-        nav.value = false
+        focus.value = false                           // navigating or not: the link is released
         assertEquals("app" to false, holds.log.last())
+        focus.value = true
+        assertEquals("app" to true, holds.log.last())
+    }
+
+    @Test
+    fun appFocusNeedsResumedAndTopResumed() {
+        AppFocus.reset(topResumedCallbackAvailable = true)
+        assertFalse(AppFocus.state.value)
+        AppFocus.onResumed(true)
+        assertFalse("resumed alone (split view, not on top) is no focus", AppFocus.state.value)
+        AppFocus.onTopResumed(true)
+        assertTrue(AppFocus.state.value)
+        AppFocus.onTopResumed(false)
+        assertFalse(AppFocus.state.value)
+        AppFocus.onTopResumed(true)
+        AppFocus.onResumed(false)
+        assertFalse(AppFocus.state.value)
+        AppFocus.reset(topResumedCallbackAvailable = false)  // before API 29 resumed is enough
+        AppFocus.onResumed(true)
+        assertTrue(AppFocus.state.value)
+        AppFocus.reset(true)
     }
 
     @Test

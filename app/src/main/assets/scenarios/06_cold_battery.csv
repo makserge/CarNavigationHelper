@@ -1,5 +1,0 @@
-#carnav-scenario proto=1.0 id=6 name=cold_battery
-# Shared scenario format (protocol doc section 5.1). A blank cell keeps the value of the row before.
-t_s,mode,bus_fps,v12_mV,bus_err,uds,ble,SOC_DISPLAY,SOC_BMS,HV_VOLTAGE,HV_CURRENT,HV_POWER,HV_TEMP_MIN,HV_TEMP_MAX,CELL_V_MIN,CELL_V_MAX,CELL_V_DELTA,CELL_T_MIN,CELL_T_MAX,V12_CAR,V12_SOC_EST,ODOMETER,SPEED,OUTSIDE_TEMP,CHARGE_STATE,CHARGE_POWER,RANGE_REMAINING,DRIVE_STATE,CELL_COUNT,expect_state
-0,ramp,300,13900,0,ok,up,30.0,28.5,360.0,-97.2,-35.0,-5.0,1.5,3650,3700,50,-5.5,2.0,14.0,96,12500.0,0,-8.0,3,35.0,120,0,96,CHARGING_POLLING
-600,step,,,,,,33.0,31.5,366.0,-109.3,-40.0,-3.0,3.0,3690,3735,45,-3.5,3.5,14.0,96,12500.0,0,-8.0,3,40.0,135,0,96,

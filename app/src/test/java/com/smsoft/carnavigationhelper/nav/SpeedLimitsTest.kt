@@ -123,4 +123,22 @@ class SpeedLimitsTest {
         assertTrue(NoSpeedLimits.speedLimits(r).isEmpty())
         assertTrue(r.speedLimits.isEmpty())
     }
+
+    @Test
+    fun untaggedBuiltUpEdgesGetTheUsualFifty() {
+        assertNull(SpeedLimits.builtUpDefault("residential", 1))
+        assertNull(SpeedLimits.builtUpDefault("tertiary", 12, "living_street"))
+        assertEquals(50, SpeedLimits.builtUpDefault("secondary", 9))
+        assertNull(SpeedLimits.builtUpDefault("secondary", 5))
+        assertNull(SpeedLimits.builtUpDefault("secondary", null))
+        assertNull(SpeedLimits.builtUpDefault("motorway", 12))
+        assertNull(SpeedLimits.builtUpDefault("service_other", 12))
+        val json = """{"units":"kilometers","edges":[
+            {"length":0.5,"road_class":"residential","density":3},
+            {"length":0.5,"road_class":"tertiary","density":10,"speed_limit":30},
+            {"length":0.5,"road_class":"secondary","density":4}]}"""
+        val s = SpeedLimits.parse(json)
+        assertEquals(listOf(null, 30, null), s.map { it.limitKmh })
+        assertEquals(listOf(false, false, false), s.map { it.inferred })
+    }
 }

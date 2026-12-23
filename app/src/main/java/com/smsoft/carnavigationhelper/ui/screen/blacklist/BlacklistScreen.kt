@@ -1,6 +1,9 @@
 package com.smsoft.carnavigationhelper.ui.screen.blacklist
 
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.material3.MaterialTheme
+import com.smsoft.carnavigationhelper.ui.composable.SettingsDimens
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -43,18 +46,22 @@ fun BlacklistContent(modifier: Modifier = Modifier) {
                 title = stringResource(R.string.no_blacklisted_tracks)
             )
         } else {
-            LazyColumn(modifier = modifier.fillMaxSize()) {
+            LazyColumn(
+                modifier = modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = SettingsDimens.PagePad, end = SettingsDimens.PagePad, bottom = SettingsDimens.PagePad),
+            ) {
                 items(songs, key = { it.id }) { song ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 56.dp)
-                            .padding(start = 24.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+                            .heightIn(min = SettingsDimens.RowMin)
+                            .padding(vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            modifier = Modifier.weight(1f),
-                            text = formatTitle(song)
+                            modifier = Modifier.weight(1f).padding(end = SettingsDimens.TextEnd),
+                            text = formatTitle(song),
+                            style = MaterialTheme.typography.bodyLarge,
                         )
                         IconButton(
                             modifier = Modifier.size(56.dp),

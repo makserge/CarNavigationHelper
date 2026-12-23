@@ -35,7 +35,20 @@ class NavigationControllerTest {
     private class FakeSpeaker : Speaker {
         val spoken = ArrayList<String>()
         var stops = 0
+        val priorities = ArrayList<PromptPriority>()
+        // A prompt plays or waits / the last one ended this long ago (the INFO gate reads them)
+        var busy = false
+        var sinceEnd: Long? = null
+        override fun isBusy() = busy
+        override fun msSinceSpeechEnd() = sinceEnd
+        override fun speak(text: String, language: NavLanguage, priority: PromptPriority, key: String?, validForMs: Long?) {
+            spoken += text
+            priorities += priority
+        }
+        // Every text handed to prepare (rendered ahead, no sound)
+        val prepared = ArrayList<String>()
         override fun speak(text: String, language: NavLanguage) { spoken += text }
+        override fun prepare(texts: List<String>, language: NavLanguage) { prepared += texts }
         override fun stop() { stops++ }
         override fun isVoiceAvailable(language: NavLanguage) = true
         override fun release() {}
@@ -209,6 +222,22 @@ class NavigationControllerTest {
     }
 
     @Test
+    fun theArrivalSentenceIsRenderedAheadWithTheFirstManeuvers() {
+        val engine = FakeEngine(RouteResult.Ok(route()))
+        val locations = FakeLocations(fix(49.0))
+        val c = controller(engine, locations, NavLanguage.ENGLISH)
+        c.start(destination)
+        // Before any fix of the drive: the sentence at the destination is known with the route
+        assertTrue(speaker.prepared.toString(), speaker.prepared.contains(VoicePrompter.arrivalText(NavLanguage.ENGLISH)))
+        assertTrue(speaker.prepared.toString(), speaker.prepared.contains("Turn left onto Main Street"))
+        assertTrue(speaker.spoken.none { it == "You have arrived" })
+        // What is spoken at the destination is exactly the text that was rendered ahead
+        locations.channel.trySend(fix(49.0199, timeMs = 1000))
+        assertEquals(listOf("You have arrived"), speaker.spoken.filter { it in speaker.prepared && it.startsWith("You have") })
+        c.stop()
+    }
+
+    @Test
     fun arrivalSpeaksOnceAndStops() {
         val engine = FakeEngine(RouteResult.Ok(route()))
         val locations = FakeLocations(fix(49.0))
@@ -334,27 +363,97 @@ class NavigationControllerTest {
         assertTrue(c.events.value.isEmpty())
     }
 
-    @Test
-    fun roadWarningDroppedOnATurnPromptTickIsSpokenOnTheNextTick() {
-        val event = RoadEvent("w1", RoadEventType.ROADWORKS, "Baustelle", "", emptyList(), 49.015, 11.0, false, false)
+    private fun eventController(lat: Double, locations: FakeLocations): NavigationController {
+        val event = RoadEvent("w1", RoadEventType.ROADWORKS, "Baustelle", "", emptyList(), lat, 11.0, false, false)
         val client = FakeAutobahn(mapOf(RoadEventType.ROADWORKS to listOf(event)))
         val tracker = RoadEventTracker(client, { true }, scope, pause = { awaitCancellation() }, computeContext = Dispatchers.Unconfined)
-        val locations = FakeLocations(fix(49.0))
-        val c = NavigationController(
+        return NavigationController(
             FakeEngine(RouteResult.Ok(autobahnRoute())), speaker, locations, { NavLanguage.ENGLISH }, scope,
             roadEvents = tracker, maxFixAgeMs = Long.MAX_VALUE,
         )
+    }
+
+    @Test
+    fun roadWarningWaitsForAFreeWindowAndIsSpokenOnTheFirstFreeTickAsInfo() {
+        val locations = FakeLocations(fix(49.0))
+        val c = eventController(49.015, locations)
         c.start(destination)
         // 165 m before the turn: the "near" turn prompt takes this tick, the warning must wait
         locations.channel.trySend(fix(49.0085, timeMs = 1000))
-        val promptsAfterFirst = speaker.spoken.size
-        assertTrue(promptsAfterFirst >= 1)
+        assertTrue(speaker.spoken.size >= 1)
         assertEquals(0, speaker.spoken.count { it.contains("Roadworks") })
-        // next tick has no turn prompt: the warning is spoken now, and only once
+        // 111 m before the turn: no prompt now, but the "now" stage is due within the time the warning takes: it waits
         locations.channel.trySend(fix(49.0090, timeMs = 2000))
-        assertEquals(1, speaker.spoken.count { it.contains("Roadworks") })
+        assertEquals(0, speaker.spoken.count { it.contains("Roadworks") })
+        // the "now" prompt takes this tick
         locations.channel.trySend(fix(49.0095, timeMs = 3000))
+        assertEquals(0, speaker.spoken.count { it.contains("Roadworks") })
+        // after it nothing is due for a long time: the first free tick speaks the warning, once, as INFO
+        locations.channel.trySend(fix(49.0097, timeMs = 4000))
+        assertEquals(1, speaker.spoken.count { it.contains("Roadworks") })
+        assertEquals(PromptPriority.INFO, speaker.priorities[speaker.spoken.indexOfFirst { it.contains("Roadworks") }])
+        locations.channel.trySend(fix(49.0098, timeMs = 5000))
         assertEquals(1, speaker.spoken.count { it.contains("Roadworks") })
         c.stop()
+    }
+
+    @Test
+    fun roadWarningIsNotSpokenWhileASpeakerIsBusyAndCommittedSilentlyUnder300Meters() {
+        val locations = FakeLocations(fix(49.0))
+        val c = eventController(49.003, locations)
+        c.start(destination)
+        speaker.busy = true
+        // 55 m from the event and the speaker is busy: no window, and it is too close to wait: marked as spoken, silently
+        locations.channel.trySend(fix(49.0025, timeMs = 1000))
+        assertEquals(0, speaker.spoken.count { it.contains("Roadworks") })
+        speaker.busy = false
+        locations.channel.trySend(fix(49.0026, timeMs = 2000))
+        assertEquals(0, speaker.spoken.count { it.contains("Roadworks") })
+        c.stop()
+    }
+
+    @Test
+    fun roadWarningFarAwayWaitsWhileBusyAndIsSpokenWhenTheSpeakerIsFree() {
+        val locations = FakeLocations(fix(49.0))
+        val c = eventController(49.015, locations)
+        c.start(destination)
+        speaker.busy = true
+        locations.channel.trySend(fix(49.002, timeMs = 1000))
+        assertEquals(0, speaker.spoken.count { it.contains("Roadworks") })
+        speaker.busy = false
+        locations.channel.trySend(fix(49.003, timeMs = 2000))
+        assertEquals(1, speaker.spoken.count { it.contains("Roadworks") })
+        c.stop()
+    }
+
+    // ---- the idle map has an own position (lastFix only exists while navigating) ----
+
+    @Test
+    fun idlePositionShowsTheLastKnownFixAtOnceThenFollowsAndStopsWhenNotWanted() {
+        val locations = FakeLocations(fix(49.0))
+        val c = controller(FakeEngine(RouteResult.Ok(route())), locations)
+        assertEquals(null, c.idleFix.value)
+        c.setIdlePositionWanted(true)
+        assertEquals(49.0, c.idleFix.value!!.point.lat, 1e-9)           // centered at once from the last known position
+        locations.channel.trySend(fix(49.5))
+        assertEquals(49.5, c.idleFix.value!!.point.lat, 1e-9)           // then the fresh fixes
+        assertEquals(null, c.lastFix.value)                              // the navigation fix is not touched
+        c.setIdlePositionWanted(false)
+        locations.channel.trySend(fix(50.0))
+        assertEquals(49.5, c.idleFix.value!!.point.lat, 1e-9)           // a trip has its own updates: the idle ones are over
+    }
+
+    @Test
+    fun idlePositionWithoutPermissionOrProviderThrowsNothingAndCanBeAskedAgain() {
+        val locations = FakeLocations(null)
+        locations.updatesFlow = flow { throw SecurityException("no location permission") }
+        val c = controller(FakeEngine(RouteResult.Ok(route())), locations)
+        c.setIdlePositionWanted(true)
+        assertEquals(null, c.idleFix.value)
+        locations.updatesFlow = locations.channel.receiveAsFlow()      // permission granted later, the app comes to the front again
+        c.setIdlePositionWanted(false)
+        c.setIdlePositionWanted(true)
+        locations.channel.trySend(fix(49.2))
+        assertEquals(49.2, c.idleFix.value!!.point.lat, 1e-9)
     }
 }

@@ -26,3 +26,30 @@ class AccessKeyRulesTest {
         assertFalse(AccessKeyRules.isValidSyncToken("two words"))
     }
 }
+
+class SyncAddressRulesTest {
+    @Test
+    fun emptyIsNotConfigured() {
+        org.junit.Assert.assertEquals("", SyncAddressRules.normalize("  "))
+    }
+
+    @Test
+    fun keepsAndCleansFullAddresses() {
+        org.junit.Assert.assertEquals("http://192.168.8.233:8100", SyncAddressRules.normalize(" http://192.168.8.233:8100/ "))
+        org.junit.Assert.assertEquals("https://ha.local/sync", SyncAddressRules.normalize("HTTPS://ha.local/sync//"))
+    }
+
+    @Test
+    fun addsMissingScheme() {
+        org.junit.Assert.assertEquals("http://192.168.8.233:8100", SyncAddressRules.normalize("192.168.8.233:8100"))
+        org.junit.Assert.assertEquals("http://homeassistant.local", SyncAddressRules.normalize("homeassistant.local"))
+    }
+
+    @Test
+    fun refusesNonAddresses() {
+        org.junit.Assert.assertNull(SyncAddressRules.normalize("ftp://host"))
+        org.junit.Assert.assertNull(SyncAddressRules.normalize("http://"))
+        org.junit.Assert.assertNull(SyncAddressRules.normalize("http://my host"))
+        org.junit.Assert.assertNull(SyncAddressRules.normalize("http:///x"))
+    }
+}

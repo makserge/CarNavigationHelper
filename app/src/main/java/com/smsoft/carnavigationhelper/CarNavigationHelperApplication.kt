@@ -29,12 +29,20 @@ class CarNavigationHelperApplication : Application() {
     @javax.inject.Inject
     lateinit var usbWatcher: com.smsoft.carnavigationhelper.data.usb.UsbWatcher
 
+    // Lazy: the vehicle link is only built on the background thread below, not during injection on the main thread
+    @javax.inject.Inject
+    lateinit var vehicleServices: dagger.Lazy<com.smsoft.carnavigationhelper.vehicle.export.VehicleServices>
+
     override fun onCreate() {
         // Before anything of this process opens an HttpURLConnection: the platform reads this setting only once
         com.smsoft.carnavigationhelper.data.transfer.TransferHttp.ensureConnectionPool()
         super.onCreate()
         // Syncs the EV settings with the add-on: at start, after a change and when the address or token is set
         evSettingsSync.start()
+        // A USB import is only ever started by the user's confirmation. One left over from an earlier run (queued, or cut
+        // short by a stop of the process) is not resumed silently: it is dropped here, the partial files stay, and the
+        // "USB update found" card asks again
+        com.smsoft.carnavigationhelper.data.usb.UsbImportScheduler.dropLeftover(this)
         // "Update from USB": looks for a pack on a plugged-in stick (never imports by itself)
         usbWatcher.start()
         // A process started in the background (for example by the hourly sync) is not allowed to start the server
@@ -53,7 +61,7 @@ class CarNavigationHelperApplication : Application() {
                     tileDir.cleanup(routing) // the folder of a deleted or replaced extract
                 }
             }
-            usbWatcher.refresh()
+            usbWatcher.recheck()
             // A server that runs or is starting ends here at once; for a stopped one the switch is read, and only a
             // server that is switched on gets started
             if (ContentServerService.state.value == ServerState.STOPPED) {
@@ -65,6 +73,12 @@ class CarNavigationHelperApplication : Application() {
             val enabled = dataStore.data.first()[UserPreferencesRepository.SYNC_AUTO] ?: false
             SyncScheduler.setAutomatic(this@CarNavigationHelperApplication, enabled)
             com.smsoft.carnavigationhelper.trips.TripUploadScheduler.ensurePeriodic(this@CarNavigationHelperApplication)
+            // Stats history of the vehicle values, the veh: diag line, the export sampler, the upload on joining the home Wi-Fi
+            try {
+                vehicleServices.get().start()
+            } catch (e: Exception) {
+                android.util.Log.w("CarNav", "vehicle services not started", e)
+            }
             com.smsoft.carnavigationhelper.data.maps.RegionUpdateScheduler.ensurePeriodic(this@CarNavigationHelperApplication)
             // Regions the owner installs or removes in the add-on: check at start, on a change to Wi-Fi, report back
             haRegionsSync.start()

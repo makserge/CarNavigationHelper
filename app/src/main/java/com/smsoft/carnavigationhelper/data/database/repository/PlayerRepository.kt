@@ -6,6 +6,7 @@ import android.net.Uri
 import android.provider.DocumentsContract
 import com.smsoft.carnavigationhelper.data.database.CarNavigationHelperDatabase
 import com.smsoft.carnavigationhelper.data.database.entity.Song
+import com.smsoft.carnavigationhelper.data.database.dao.PlaylistRules
 import com.smsoft.carnavigationhelper.data.sync.SyncRules
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -14,7 +15,13 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -27,6 +34,13 @@ class PlayerRepository@Inject constructor(
     private val playerPlaylistDao = database.playerPlaylistDao()
     // Playable songs only
     val getAll = playerPlaylistDao.getAll()
+    // The same songs for the screen, the queue and the rescan watcher: one query for all of them (a query per collector
+    // ran 3 times after every write of the table, each filling several CursorWindows at 15,000 rows) and no new list
+    // when only a loudness was written (PlaylistRules.sameForQueue)
+    val playlist: Flow<List<Song>> = playerPlaylistDao.getPlaylist()
+        .conflate()
+        .distinctUntilChanged(PlaylistRules::sameForQueue)
+        .shareIn(CoroutineScope(SupervisorJob() + Dispatchers.IO), SharingStarted.WhileSubscribed(5000), replay = 1)
     val getBlacklisted: Flow<List<Song>> = playerPlaylistDao.getBlacklisted()
 
     // Every writer of the playlist table takes this lock. A rescan lists the folder first and commits that list at

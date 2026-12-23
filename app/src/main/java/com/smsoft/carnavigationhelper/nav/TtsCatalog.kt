@@ -9,6 +9,9 @@ import android.speech.tts.TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED
 /** An installed speech engine: [name] is its package, [label] what the system shows. */
 data class TtsEngineEntry(val name: String, val label: String)
 
+/** The engine selector is only worth showing when there is a real choice: more than one engine installed. */
+fun showEngineChoice(engines: List<TtsEngineEntry>): Boolean = engines.size > 1
+
 /** What the settings show: the installed engines, the default one, and the voices of [engine]. */
 data class TtsCatalogData(
     val engines: List<TtsEngineEntry>,
@@ -39,10 +42,18 @@ class TtsCatalog(context: Context, enginePackage: String?, private val onLoaded:
         }
     }
 
+    // The voice list is a large parcel (0.4-1 s on the box): read on a thread of its own, the result comes on the main thread
     private fun loaded(status: Int, enginePackage: String?) {
         val engine = tts ?: return
         if (done) return
-        val data = try {
+        Thread({
+            val data = read(engine, status, enginePackage)
+            main.post { if (tts === engine) finish(data) }
+        }, "TtsCatalog").apply { isDaemon = true }.start()
+    }
+
+    private fun read(engine: TextToSpeech, status: Int, enginePackage: String?): TtsCatalogData {
+        return try {
             val engines = engine.engines.orEmpty().map { TtsEngineEntry(it.name, it.label ?: it.name) }
             val voices = if (status == TextToSpeech.SUCCESS) engine.voices.orEmpty().map { v ->
                 VoiceInfo(
@@ -63,7 +74,6 @@ class TtsCatalog(context: Context, enginePackage: String?, private val onLoaded:
         } catch (e: Exception) {
             TtsCatalogData(emptyList(), null, enginePackage, emptyList(), null, ok = false)
         }
-        finish(data)
     }
 
     private fun finish(data: TtsCatalogData) {

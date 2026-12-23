@@ -16,6 +16,8 @@ import com.smsoft.carnavigationhelper.audio.Equalizer
 import com.smsoft.carnavigationhelper.audio.MusicSound
 import com.smsoft.carnavigationhelper.audio.MusicSoundRules
 import com.smsoft.carnavigationhelper.nav.AutoZoom
+import com.smsoft.carnavigationhelper.nav.RouteOptions
+import com.smsoft.carnavigationhelper.nav.RouteType
 import com.smsoft.carnavigationhelper.nav.MusicDuck
 import com.smsoft.carnavigationhelper.nav.VoiceGain
 import com.smsoft.carnavigationhelper.nav.AutoZoomConfig
@@ -144,6 +146,25 @@ class UserPreferencesRepository @Inject constructor(
         const val DEFAULT_BUILDINGS_3D = true
         const val DEFAULT_SHOW_SPEED_LIMIT = true
         val SHOW_SPEED_LIMIT = booleanPreferencesKey("nav_show_speed_limit")
+        /** Old route type key (boolean, true = shorter): only read for the migration, never written or removed. */
+        val ROUTE_SHORTEST = booleanPreferencesKey("nav_route_shortest")
+        // 2026-12-09: Fastest / Balanced (default) / Shortest, see RouteType.migrate for the old key
+        val ROUTE_TYPE = stringPreferencesKey("nav_route_type")
+        val ROUTE_AVOID_TOLLS = booleanPreferencesKey("nav_route_avoid_tolls")
+        val ROUTE_AVOID_UNPAVED = booleanPreferencesKey("nav_route_avoid_unpaved")
+        val ROUTE_AVOID_FERRIES = booleanPreferencesKey("nav_route_avoid_ferries")
+        val ROUTE_AVOID_MOTORWAYS = booleanPreferencesKey("nav_route_avoid_motorways")
+        val ROUTE_PREFER_NUMBERED = booleanPreferencesKey("nav_route_prefer_numbered")
+
+        /** The route settings of a preferences snapshot, with the defaults and the migration of the old boolean. */
+        fun routeOptionsOf(preferences: Preferences): RouteOptions = RouteOptions(
+            type = RouteType.migrate(preferences[ROUTE_TYPE], preferences[ROUTE_SHORTEST]),
+            avoidTolls = preferences[ROUTE_AVOID_TOLLS] ?: RouteOptions.DEFAULT.avoidTolls,
+            avoidUnpaved = preferences[ROUTE_AVOID_UNPAVED] ?: RouteOptions.DEFAULT.avoidUnpaved,
+            avoidFerries = preferences[ROUTE_AVOID_FERRIES] ?: RouteOptions.DEFAULT.avoidFerries,
+            avoidMotorways = preferences[ROUTE_AVOID_MOTORWAYS] ?: RouteOptions.DEFAULT.avoidMotorways,
+            preferNumbered = preferences[ROUTE_PREFER_NUMBERED] ?: RouteOptions.DEFAULT.preferNumbered,
+        )
         val BUILDINGS_3D = booleanPreferencesKey("map_buildings_3d")
 
         // Voice prompt loudness in percent (applied to the speech engine), 100 = unchanged
@@ -155,11 +176,18 @@ class UserPreferencesRepository @Inject constructor(
         val VOICE_GAIN_DB = doublePreferencesKey("voice_gain_db")
         // Delay of the audio path in ms: prompts are spoken this much earlier
         val AUDIO_LAG_MS = intPreferencesKey("audio_lag_ms")
-        // Where the rendered prompts play: "nav" = AudioTrack on the navigation guidance usage (default), "bass" = the old BASS output
-        val PROMPT_OUTPUT = stringPreferencesKey("prompt_output")
+        // The key "prompt_output" ("nav" / "bass") of older versions is not read any more: the prompts always play on the
+        // navigation stream. A stored value stays in the file and has no effect
         // Keeps the audio path to the car awake during a navigation or EV trip (an inaudible keep-alive stream)
         const val DEFAULT_KEEP_PATH_AWAKE = true
         val KEEP_PATH_AWAKE = booleanPreferencesKey("keep_audio_path_awake")
+        // Whether the prompts take the audio focus: "always", "plan" (default: none next to the own music), "never"
+        val FOCUS_MODE = stringPreferencesKey("prompt_focus_mode")
+        // Experiment: an inaudible stream on the guidance usage during a trip (off by default)
+        val GUIDANCE_KEEP_ALIVE = booleanPreferencesKey("guidance_keep_alive")
+        val TEST_SKIP_COLD_NEXT_TO_MUSIC = booleanPreferencesKey("test_skip_cold_next_to_music")
+        val TEST_ENHANCER_IN_SAMPLES = booleanPreferencesKey("test_enhancer_in_samples")
+        val TEST_KEEP_ALIVE_LOUD = booleanPreferencesKey("test_keep_alive_loud")
         // How much the app's own music is lowered while a prompt is spoken, in percent
         val MUSIC_DUCK_PERCENT = intPreferencesKey("music_duck_level_percent")
         // Sound of the app's own music player: preamp, balance (percent, -100 left .. 100 right) and the equaliser
@@ -298,6 +326,33 @@ class UserPreferencesRepository @Inject constructor(
         dataStore.edit { preferences -> preferences[SHOW_NOW_PLAYING] = enabled }
     }
 
+    /** All route settings; the engine reads the current value at each request. */
+    val routeOptionsFlow: Flow<RouteOptions> = preferencesFlow.map { routeOptionsOf(it) }
+
+    suspend fun setRouteType(type: RouteType) {
+        dataStore.edit { preferences -> preferences[ROUTE_TYPE] = type.stored }
+    }
+
+    suspend fun setRouteAvoidTolls(avoid: Boolean) {
+        dataStore.edit { preferences -> preferences[ROUTE_AVOID_TOLLS] = avoid }
+    }
+
+    suspend fun setRouteAvoidUnpaved(avoid: Boolean) {
+        dataStore.edit { preferences -> preferences[ROUTE_AVOID_UNPAVED] = avoid }
+    }
+
+    suspend fun setRouteAvoidFerries(avoid: Boolean) {
+        dataStore.edit { preferences -> preferences[ROUTE_AVOID_FERRIES] = avoid }
+    }
+
+    suspend fun setRouteAvoidMotorways(avoid: Boolean) {
+        dataStore.edit { preferences -> preferences[ROUTE_AVOID_MOTORWAYS] = avoid }
+    }
+
+    suspend fun setRoutePreferNumbered(prefer: Boolean) {
+        dataStore.edit { preferences -> preferences[ROUTE_PREFER_NUMBERED] = prefer }
+    }
+
     suspend fun setShowSpeedLimit(enabled: Boolean) {
         dataStore.edit { preferences -> preferences[SHOW_SPEED_LIMIT] = enabled }
     }
@@ -348,18 +403,43 @@ class UserPreferencesRepository @Inject constructor(
     val audioLagMsFlow: Flow<Int> = preferencesFlow
         .map { preferences -> com.smsoft.carnavigationhelper.nav.AudioLag.clamp(preferences[AUDIO_LAG_MS] ?: com.smsoft.carnavigationhelper.nav.AudioLag.DEFAULT_MS) }
 
-    val promptOutputFlow: Flow<com.smsoft.carnavigationhelper.nav.PromptOutputMode> = preferencesFlow
-        .map { preferences -> com.smsoft.carnavigationhelper.nav.PromptOutputMode.fromKey(preferences[PROMPT_OUTPUT]) }
-
-    suspend fun setPromptOutput(mode: com.smsoft.carnavigationhelper.nav.PromptOutputMode) {
-        dataStore.edit { preferences -> preferences[PROMPT_OUTPUT] = mode.key }
-    }
-
     val keepPathAwakeFlow: Flow<Boolean> = preferencesFlow
         .map { preferences -> preferences[KEEP_PATH_AWAKE] ?: DEFAULT_KEEP_PATH_AWAKE }
 
     suspend fun setKeepPathAwake(enabled: Boolean) {
         dataStore.edit { preferences -> preferences[KEEP_PATH_AWAKE] = enabled }
+    }
+
+    val focusModeFlow: Flow<com.smsoft.carnavigationhelper.nav.FocusMode> = preferencesFlow
+        .map { preferences -> com.smsoft.carnavigationhelper.nav.FocusMode.fromKey(preferences[FOCUS_MODE]) }
+
+    suspend fun setFocusMode(mode: com.smsoft.carnavigationhelper.nav.FocusMode) {
+        dataStore.edit { preferences -> preferences[FOCUS_MODE] = mode.key }
+    }
+
+    val guidanceKeepAliveFlow: Flow<Boolean> = preferencesFlow
+        .map { preferences -> preferences[GUIDANCE_KEEP_ALIVE] ?: false }
+
+    suspend fun setGuidanceKeepAlive(enabled: Boolean) {
+        dataStore.edit { preferences -> preferences[GUIDANCE_KEEP_ALIVE] = enabled }
+    }
+
+    /** The test switches of the quiet-prompt experiments (all off by default). */
+    val audioTestFlagsFlow: Flow<com.smsoft.carnavigationhelper.nav.AudioTestFlags> = preferencesFlow
+        .map { preferences ->
+            com.smsoft.carnavigationhelper.nav.AudioTestFlags(
+                skipColdNextToMusic = preferences[TEST_SKIP_COLD_NEXT_TO_MUSIC] ?: false,
+                enhancerInSamples = preferences[TEST_ENHANCER_IN_SAMPLES] ?: false,
+                keepAliveLoud = preferences[TEST_KEEP_ALIVE_LOUD] ?: false,
+            )
+        }
+
+    suspend fun setAudioTestFlags(flags: com.smsoft.carnavigationhelper.nav.AudioTestFlags) {
+        dataStore.edit { preferences ->
+            preferences[TEST_SKIP_COLD_NEXT_TO_MUSIC] = flags.skipColdNextToMusic
+            preferences[TEST_ENHANCER_IN_SAMPLES] = flags.enhancerInSamples
+            preferences[TEST_KEEP_ALIVE_LOUD] = flags.keepAliveLoud
+        }
     }
 
     suspend fun setAudioLagMs(ms: Int) {

@@ -11,8 +11,9 @@ import com.smsoft.carnavigationhelper.ui.composable.PlayerSettings
 import com.smsoft.carnavigationhelper.ui.composable.PlayerSettingsPart
 
 /**
- * The player settings inside the settings screen: [PlayerSettingsPart.LIBRARY] is the "Music" tab, [PlayerSettingsPart.SYNC]
- * the sync rows of the "Sync" tab ([afterSync] is shown right below the address and token of the add-on).
+ * The player settings inside the settings screen: [PlayerSettingsPart.LIBRARY] is the "Music" tab (library only,
+ * the sync block is not repeated there), [PlayerSettingsPart.SYNC] the sync rows of the "Home Assistant sync" tab
+ * ([afterSync] is shown between the music sync and the second sync server: trips and EV settings).
  */
 @Composable
 fun PlayerSettingsContent(

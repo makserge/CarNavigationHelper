@@ -5,6 +5,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.smsoft.carnavigationhelper.repository.privateDataStore
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -27,6 +28,8 @@ data class VehicleConfig(
     // Bonded adapter (set by the pairing button). Null = none paired
     val adapterAddress: String?,
     val adapterName: String?,
+    // Bond generation the adapter advertised when this device paired (see AdapterWire.GEN_STEP_ON_BOND); a different one later means the adapter was paired with another device since. Null = unknown
+    val adapterGen: Int? = null,
 )
 
 // Vehicle settings in DataStore. The adapter choice is a normal setting (user_prefs, backed up, default Mock); the
@@ -50,6 +53,7 @@ class VehicleSettings @Inject constructor(
             choice = AdapterChoice.fromStored(prefs[ADAPTER_CHOICE]),
             adapterAddress = priv[ADAPTER_ADDRESS]?.takeIf { it.isNotBlank() },
             adapterName = priv[ADAPTER_NAME]?.takeIf { it.isNotBlank() },
+            adapterGen = priv[ADAPTER_GEN],
         )
     }.map<VehicleConfig, VehicleConfig?> { it }.stateIn(scope, SharingStarted.Eagerly, null)
 
@@ -57,9 +61,10 @@ class VehicleSettings @Inject constructor(
         dataStore.edit { it[ADAPTER_CHOICE] = choice.stored }
     }
 
-    suspend fun setPaired(address: String, name: String?) {
+    suspend fun setPaired(address: String, name: String?, gen: Int? = null) {
         privateStore.edit {
             it[ADAPTER_ADDRESS] = address
+            if (gen == null) it.remove(ADAPTER_GEN) else it[ADAPTER_GEN] = gen
             if (name.isNullOrBlank()) it.remove(ADAPTER_NAME) else it[ADAPTER_NAME] = name
         }
     }
@@ -68,6 +73,7 @@ class VehicleSettings @Inject constructor(
         privateStore.edit {
             it.remove(ADAPTER_ADDRESS)
             it.remove(ADAPTER_NAME)
+            it.remove(ADAPTER_GEN)
         }
     }
 
@@ -75,5 +81,6 @@ class VehicleSettings @Inject constructor(
         val ADAPTER_CHOICE = stringPreferencesKey("vehicle_adapter")
         val ADAPTER_ADDRESS = stringPreferencesKey("vehicle_adapter_address")
         val ADAPTER_NAME = stringPreferencesKey("vehicle_adapter_name")
+        val ADAPTER_GEN = intPreferencesKey("vehicle_adapter_gen")
     }
 }

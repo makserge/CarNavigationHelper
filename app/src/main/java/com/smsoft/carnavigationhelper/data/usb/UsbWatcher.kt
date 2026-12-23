@@ -84,6 +84,7 @@ class UsbWatcher @Inject constructor(
     val dismissed: StateFlow<Set<String>> = _dismissed.asStateFlow()
 
     private var pending: Job? = null
+    private var retries: Job? = null
     private var started = false
     private val hashCache = ConcurrentHashMap<String, String>()
 
@@ -94,7 +95,21 @@ class UsbWatcher @Inject constructor(
         started = true
         runCatching { registerReceiver() }
         runCatching { registerVolumeCallback() }
+        recheck()
+    }
+
+    // The app starts (or comes to the foreground) with a stick that is already in: no "mounted" event follows, and the first look can come
+    // before the volume's app folder is readable. So it looks again a few times over the next minute (a failed look costs nothing)
+    @Synchronized
+    fun recheck() {
         refresh()
+        retries?.cancel()
+        retries = scope.launch {
+            for (d in RECHECK_DELAYS_MS) {
+                delay(d)
+                scanLock.withLock { scanNow() }
+            }
+        }
     }
 
     // Looks again after [delayMs] (a freshly mounted volume needs a moment before its folders can be listed)
@@ -229,6 +244,11 @@ class UsbWatcher @Inject constructor(
         hashCache[key] = sha
         return sha
     }
+
+    companion object {
+        /** Gaps between the looks after the app start / foreground: 1.5 s, 6 s, 20 s and 60 s after it. */
+        val RECHECK_DELAYS_MS = listOf(1_500L, 4_500L, 14_000L, 40_000L)
+    }
 }
 
 object UsbVolumes {
@@ -258,4 +278,5 @@ object UsbVolumes {
 
     // Where to copy the pack on the stick, for the help text: <stick>/Android/data/<package>/files/carnav-update
     fun folderHint(context: Context): String = "Android/data/" + context.packageName + "/files/" + UsbLimits.PACK_FOLDER
+
 }

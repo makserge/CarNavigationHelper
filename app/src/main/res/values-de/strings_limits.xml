@@ -1,6 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="settings_show_speed_limit">Tempolimit anzeigen</string>
+    <string name="settings_show_speed_limit">Tempolimit-Schild</string>
     <string name="limits_sign_cd">Tempolimit %1$d Kilometer pro Stunde</string>
     <string name="limits_exit_number">Ausfahrt %1$s</string>
+    <string name="settings_route_title">Route</string>
+    <string name="settings_route_fastest">Schnellste</string>
+    <string name="settings_route_balanced">Ausgewogen</string>
+    <string name="settings_route_shortest">Kürzeste</string>
+    <string name="settings_route_avoid_tolls">Mautstraßen meiden</string>
+    <string name="settings_route_avoid_tolls_hint">Maut lässt sich nicht ganz ausschließen; ein Hinweis erscheint, wenn die Route doch Maut enthält</string>
+    <string name="settings_route_avoid_unpaved">Feld- und unbefestigte Wege meiden</string>
+    <string name="settings_route_prefer_numbered">Straßen mit Nummer bevorzugen</string>
+    <string name="settings_route_prefer_numbered_hint">Kleine Straßen ohne Straßennummer werden unterwegs gemieden, wenn es wenig Zeit kostet; nicht bei der kürzesten Route</string>
+    <string name="settings_route_avoid_ferries">Fähren meiden</string>
+    <string name="settings_route_avoid_motorways">Autobahnen meiden</string>
+    <string name="nav_notice_toll">Route enthält Mautstraßen</string>
 </resources>

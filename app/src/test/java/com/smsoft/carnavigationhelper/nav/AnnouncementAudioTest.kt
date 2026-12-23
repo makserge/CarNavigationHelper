@@ -34,9 +34,9 @@ class AnnouncementAudioTest {
     // ---- Music duck ----
 
     @Test
-    fun theMusicDropsToTwentyPercentByDefault() {
-        assertEquals(20, MusicDuck.DEFAULT_PERCENT)
-        assertEquals(0.2f, MusicDuck.factor(MusicDuck.DEFAULT_PERCENT), 1e-6f)
+    fun theMusicDropsToThirtyPercentByDefault() {
+        assertEquals(30, MusicDuck.DEFAULT_PERCENT)
+        assertEquals(0.3f, MusicDuck.factor(MusicDuck.DEFAULT_PERCENT), 1e-6f)
         assertEquals(0f, MusicDuck.factor(0), 0f)
         assertEquals(0.8f, MusicDuck.factor(80), 1e-6f)
         // Clamped to 0..100 %
@@ -107,7 +107,7 @@ class AnnouncementAudioTest {
     // ---- Prompts: priority and the lead-in in the distances ----
 
     private fun maneuver(i: Int) = Maneuver(
-        type = 1, instruction = "Turn $i.", verbalPre = "Turn $i onto Road $i.", verbalPost = null,
+        type = 1, instruction = "Turn $i.", verbalPre = "Turn $i onto Road $i.", verbalPost = null, verbalSuccinct = "Turn $i.",
         streetNames = emptyList(), lengthMeters = 1000.0, timeSeconds = 60.0, beginShapeIndex = i, endShapeIndex = i + 1,
     )
 
@@ -151,8 +151,8 @@ class AnnouncementAudioTest {
 
     @Test
     fun voiceGainIsSixDbByDefault() {
-        assertEquals(6.0, VoiceGain.DEFAULT_DB, 0.0)
-        assertEquals(600, VoiceGain.millibel(VoiceGain.DEFAULT_DB))
+        assertEquals(8.0, VoiceGain.DEFAULT_DB, 0.0)
+        assertEquals(800, VoiceGain.millibel(VoiceGain.DEFAULT_DB))
     }
 }
 
@@ -178,5 +178,59 @@ class AudioLagTest {
         assertTrue(lagged.now > base.now)
         assertTrue(lagged.near > base.near)
         assertTrue(lagged.far >= base.far)
+    }
+
+    // ---- 2026-12-10: focus mode, INFO gate, prompt window ----
+
+    @Test
+    fun focusModePlanRequestsNoFocusNextToOwnMusicAndAlwaysDoes() {
+        val own = AnnouncementPlanner.plan(ownMusicPlaying = true, otherMusicActive = false, rendered = true)
+        val alone = AnnouncementPlanner.plan(ownMusicPlaying = false, otherMusicActive = true, rendered = true)
+        assertFalse(own.requestFocus)
+        assertTrue(alone.requestFocus)
+        assertFalse(FocusMode.PLAN.requests(own.requestFocus))
+        assertTrue(FocusMode.PLAN.requests(alone.requestFocus))
+        assertTrue(FocusMode.ALWAYS.requests(own.requestFocus))
+        assertFalse(FocusMode.NEVER.requests(alone.requestFocus))
+        // The default is the app's own rule
+        assertEquals(FocusMode.PLAN, FocusMode.DEFAULT)
+        assertEquals(FocusMode.PLAN, FocusMode.fromKey(null))
+        assertEquals(FocusMode.PLAN, FocusMode.fromKey("garbage"))
+        assertEquals(FocusMode.ALWAYS, FocusMode.fromKey("always"))
+        assertEquals(FocusMode.NEVER, FocusMode.fromKey("never"))
+        // A refusal drops the prompts only when the plan needed the focus
+        assertTrue(FocusMode.dropsOnRefusal(requested = true, planRequestFocus = true))
+        assertFalse(FocusMode.dropsOnRefusal(requested = true, planRequestFocus = false))
+        assertFalse(FocusMode.dropsOnRefusal(requested = false, planRequestFocus = true))
+    }
+
+    @Test
+    fun theInfoGateNeedsAnIdleSpeakerAQuietMomentAndRoomBeforeTheNextPrompt() {
+        // 3 s of text: 6 s or more until the next prompt
+        assertTrue(InfoGate.open(busy = false, msSinceSpeechEnd = null, textSeconds = 3.0, secondsUntilNextPrompt = 6.0))
+        assertTrue(InfoGate.open(false, 2000L, 3.0, 6.0))
+        assertFalse(InfoGate.open(true, null, 3.0, 600.0))
+        assertFalse(InfoGate.open(false, 1999L, 3.0, 600.0))
+        assertFalse(InfoGate.open(false, null, 3.0, 5.9))
+        assertTrue(InfoGate.commitSilently(299.0))
+        assertFalse(InfoGate.commitSilently(300.0))
+    }
+
+    @Test
+    fun thePromptWindowCountsDownAndGoesStale() {
+        PromptWindow.publish(20.0, nowMs = 1_000L)
+        assertEquals(17.0, PromptWindow.secondsUntilNext(4_000L), 1e-9)
+        assertEquals(0.0, PromptWindow.secondsUntilNext(4_900L + 20_000L).coerceAtMost(0.0), 0.0)
+        // No update for a while: no navigation runs, nothing is due
+        assertEquals(VoicePrompter.NO_PROMPT_SECONDS, PromptWindow.secondsUntilNext(1_000L + PromptWindow.MAX_AGE_MS + 1), 0.0)
+        PromptWindow.clear()
+        assertEquals(VoicePrompter.NO_PROMPT_SECONDS, PromptWindow.secondsUntilNext(2_000L), 0.0)
+    }
+
+    @Test
+    fun theGuidanceKeepAliveRunsOnlyWhenEnabledDuringATrip() {
+        assertTrue(GuidanceKeepAliveRule.shouldRun(enabled = true, tripActive = true))
+        assertFalse(GuidanceKeepAliveRule.shouldRun(enabled = false, tripActive = true))
+        assertFalse(GuidanceKeepAliveRule.shouldRun(enabled = true, tripActive = false))
     }
 }

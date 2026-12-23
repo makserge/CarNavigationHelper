@@ -6,18 +6,18 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -25,9 +25,22 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import com.smsoft.carnavigationhelper.ui.composable.ChoiceChips
+import com.smsoft.carnavigationhelper.ui.composable.SettingsButton
+import com.smsoft.carnavigationhelper.ui.composable.SettingsDescription
+import com.smsoft.carnavigationhelper.ui.composable.SettingsDimens
+import com.smsoft.carnavigationhelper.ui.composable.SettingsHeader
+import com.smsoft.carnavigationhelper.ui.composable.SettingsTextField
+import com.smsoft.carnavigationhelper.ui.composable.SettingsTone
+import com.smsoft.carnavigationhelper.ui.composable.StatusLine
+import com.smsoft.carnavigationhelper.ui.composable.SwitchRow
+import com.smsoft.carnavigationhelper.ui.composable.isWideSettings
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.smsoft.carnavigationhelper.R
@@ -51,19 +64,18 @@ fun OperatorsContent(modifier: Modifier = Modifier) {
             Column(modifier.fillMaxSize()) {}
             return@run
         }
-        LazyColumn(modifier.fillMaxSize().padding(horizontal = 24.dp)) {
+        LazyColumn(modifier.fillMaxSize().padding(horizontal = SettingsDimens.PagePad)) {
             item(key = "restrict") { RestrictRow(p, vm) }
             item(key = "cards") { CardsSection(p, vm) }
             item(key = "default") { DefaultTariffSection(p, vm) }
             item(key = "opsHeader") {
-                Column(Modifier.padding(top = 16.dp, bottom = 8.dp)) {
-                    Text(stringResource(R.string.ops_operators), style = MaterialTheme.typography.titleMedium)
+                Column(Modifier.padding(bottom = SettingsDimens.RowGap)) {
+                    SettingsHeader(stringResource(R.string.ops_operators))
                     val l = listing
                     if (l != null) {
-                        Text(
+                        StatusLine(
                             stringResource(if (l.builtIn) R.string.ops_builtin_note else R.string.ops_db_note),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (l.builtIn) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                            if (l.builtIn) SettingsTone.Notice else SettingsTone.Neutral,
                         )
                     }
                 }
@@ -80,41 +92,46 @@ fun OperatorsContent(modifier: Modifier = Modifier) {
 
 @Composable
 private fun RestrictRow(p: OperatorPreferences, vm: OperatorsViewModel) {
-    Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text(stringResource(R.string.ops_restrict))
-            Text(stringResource(R.string.ops_restrict_hint), style = MaterialTheme.typography.bodySmall)
-        }
-        Switch(checked = p.restrictToUsable, onCheckedChange = { on -> vm.edit { it.copy(restrictToUsable = on) } })
-    }
+    SwitchRow(
+        title = stringResource(R.string.ops_restrict),
+        checked = p.restrictToUsable,
+        description = stringResource(R.string.ops_restrict_hint),
+        onChange = { on -> vm.edit { it.copy(restrictToUsable = on) } },
+    )
 }
 
 @Composable
 private fun CardsSection(p: OperatorPreferences, vm: OperatorsViewModel) {
     var text by rememberSaveable { mutableStateOf("") }
-    Column(Modifier.padding(top = 16.dp)) {
-        Text(stringResource(R.string.ops_cards), style = MaterialTheme.typography.titleMedium)
+    Column(Modifier.fillMaxWidth()) {
+        SettingsHeader(stringResource(R.string.ops_cards))
         for (card in p.ownedCards.sorted()) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(card, Modifier.weight(1f))
-                TextButton(onClick = { vm.edit { it.copy(ownedCards = it.ownedCards - card) } }) {
-                    Text(stringResource(R.string.ops_card_remove))
-                }
+            Row(Modifier.fillMaxWidth().heightIn(min = SettingsDimens.RowMin), verticalAlignment = Alignment.CenterVertically) {
+                Text(card, Modifier.weight(1f).padding(end = SettingsDimens.TextEnd), style = MaterialTheme.typography.bodyLarge)
+                SettingsButton(
+                    text = stringResource(R.string.ops_card_remove),
+                    onClick = { vm.edit { it.copy(ownedCards = it.ownedCards - card) } },
+                )
             }
         }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(
-                value = text, onValueChange = { text = it }, singleLine = true,
-                label = { Text(stringResource(R.string.ops_card_hint)) }, modifier = Modifier.weight(1f),
+            SettingsTextField(
+                value = text,
+                onValueChange = { text = it },
+                label = stringResource(R.string.ops_card_hint),
+                modifier = Modifier.weight(1f),
             )
-            TextButton(
+            Spacer(Modifier.width(SettingsDimens.RowGap))
+            SettingsButton(
+                text = stringResource(R.string.ops_card_add),
                 enabled = text.isNotBlank(),
+                modifier = Modifier.padding(top = SettingsDimens.RowGap),
                 onClick = {
                     val name = text.trim()
                     vm.edit { it.copy(ownedCards = it.ownedCards + name) }
                     text = ""
                 },
-            ) { Text(stringResource(R.string.ops_card_add)) }
+            )
         }
     }
 }
@@ -122,19 +139,42 @@ private fun CardsSection(p: OperatorPreferences, vm: OperatorsViewModel) {
 @Composable
 private fun DefaultTariffSection(p: OperatorPreferences, vm: OperatorsViewModel) {
     val d = p.defaultTariff ?: DefaultTariff()
-    Column(Modifier.padding(top = 16.dp)) {
-        Text(stringResource(R.string.ops_default_tariff), style = MaterialTheme.typography.titleMedium)
-        Text(stringResource(R.string.ops_default_hint), style = MaterialTheme.typography.bodySmall)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            PriceField(stringResource(R.string.ops_ac), d.acPerKwh, Modifier.weight(1f)) { v ->
-                vm.edit { it.copy(defaultTariff = normalizeDefault(d.copy(acPerKwh = v))) }
-            }
-            PriceField(stringResource(R.string.ops_dc), d.dcPerKwh, Modifier.weight(1f)) { v ->
-                vm.edit { it.copy(defaultTariff = normalizeDefault(d.copy(dcPerKwh = v))) }
-            }
-            PriceField(stringResource(R.string.ops_fee), d.sessionFee.takeIf { it > 0.0 }, Modifier.weight(1f)) { v ->
-                vm.edit { it.copy(defaultTariff = normalizeDefault(d.copy(sessionFee = v ?: 0.0))) }
-            }
+    Column(Modifier.fillMaxWidth()) {
+        SettingsHeader(stringResource(R.string.ops_default_tariff))
+        SettingsDescription(stringResource(R.string.ops_default_hint))
+        PriceFields(
+            ac = d.acPerKwh,
+            dc = d.dcPerKwh,
+            fee = d.sessionFee.takeIf { it > 0.0 },
+            onAc = { v -> vm.edit { it.copy(defaultTariff = normalizeDefault(d.copy(acPerKwh = v))) } },
+            onDc = { v -> vm.edit { it.copy(defaultTariff = normalizeDefault(d.copy(dcPerKwh = v))) } },
+            onFee = { v -> vm.edit { it.copy(defaultTariff = normalizeDefault(d.copy(sessionFee = v ?: 0.0))) } },
+        )
+    }
+}
+
+// The three price fields: side by side on the wide screen, stacked on the phone
+@Composable
+private fun PriceFields(
+    ac: Double?, dc: Double?, fee: Double?,
+    onAc: (Double?) -> Unit, onDc: (Double?) -> Unit, onFee: (Double?) -> Unit,
+) {
+    val acL = stringResource(R.string.ops_ac)
+    val dcL = stringResource(R.string.ops_dc)
+    val feeL = stringResource(R.string.ops_fee)
+    val kwh = stringResource(R.string.ops_unit_kwh)
+    val eur = stringResource(R.string.ops_unit_eur)
+    if (isWideSettings()) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(SettingsDimens.RowGap)) {
+            PriceField(acL, kwh, ac, Modifier.weight(1f), onAc)
+            PriceField(dcL, kwh, dc, Modifier.weight(1f), onDc)
+            PriceField(feeL, eur, fee, Modifier.weight(1f), onFee)
+        }
+    } else {
+        Column(Modifier.fillMaxWidth()) {
+            PriceField(acL, kwh, ac, Modifier, onAc)
+            PriceField(dcL, kwh, dc, Modifier, onDc)
+            PriceField(feeL, eur, fee, Modifier, onFee)
         }
     }
 }
@@ -142,51 +182,59 @@ private fun DefaultTariffSection(p: OperatorPreferences, vm: OperatorsViewModel)
 private fun normalizeDefault(d: DefaultTariff): DefaultTariff? =
     if (d.acPerKwh == null && d.dcPerKwh == null && d.sessionFee == 0.0) null else d
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun OperatorRow(op: OperatorInfo, setting: OperatorSetting, onChange: (OperatorSetting) -> Unit) {
     var expanded by rememberSaveable(op.name) { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-        Row(Modifier.fillMaxWidth().clickable { expanded = !expanded }, verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(op.name, style = MaterialTheme.typography.titleMedium)
-                op.points?.let { Text(stringResource(R.string.ops_points, it), style = MaterialTheme.typography.bodySmall) }
+    Column(Modifier.fillMaxWidth().padding(vertical = SettingsDimens.RowGap)) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = SettingsDimens.RowMin)
+                .clickable(role = Role.Button) { expanded = !expanded },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f).padding(end = SettingsDimens.TextEnd)) {
+                Text(op.name, style = MaterialTheme.typography.bodyLarge)
+                op.points?.let { SettingsDescription(stringResource(R.string.ops_points, it), maxLines = 1) }
             }
-            Text(stringResource(modeLabel(setting.mode)), style = MaterialTheme.typography.labelLarge)
+            Text(
+                stringResource(modeLabel(setting.mode)),
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            // The row opens its options: the chevron says it can be tapped (it turns down while open)
+            Icon(
+                Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                modifier = Modifier.size(SettingsDimens.Icon).then(if (expanded) Modifier.rotate(90f) else Modifier),
+            )
         }
         if (expanded) {
-            Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                for (mode in OperatorMode.entries) {
-                    FilterChip(
-                        selected = setting.mode == mode,
-                        onClick = { onChange(setting.copy(mode = mode)) },
-                        label = { Text(stringResource(modeLabel(mode))) },
-                    )
-                }
-            }
+            val modeLabels = OperatorMode.entries.associateWith { stringResource(modeLabel(it)) }
+            ChoiceChips(
+                options = OperatorMode.entries.toList(),
+                selected = setting.mode,
+                label = { modeLabels.getValue(it) },
+                onSelect = { onChange(setting.copy(mode = it)) },
+            )
             val t = setting.tariff ?: Tariff()
-            Text(stringResource(R.string.ops_tariff_title), style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PriceField(stringResource(R.string.ops_ac), t.acPerKwh, Modifier.weight(1f)) { v ->
-                    onChange(setting.copy(tariff = normalizeTariff(t.copy(acPerKwh = v))))
-                }
-                PriceField(stringResource(R.string.ops_dc), t.dcPerKwh, Modifier.weight(1f)) { v ->
-                    onChange(setting.copy(tariff = normalizeTariff(t.copy(dcPerKwh = v))))
-                }
-                PriceField(stringResource(R.string.ops_fee), t.sessionFee.takeIf { it > 0.0 }, Modifier.weight(1f)) { v ->
-                    onChange(setting.copy(tariff = normalizeTariff(t.copy(sessionFee = v ?: 0.0))))
-                }
-            }
+            SettingsHeader(stringResource(R.string.ops_tariff_title))
+            PriceFields(
+                ac = t.acPerKwh,
+                dc = t.dcPerKwh,
+                fee = t.sessionFee.takeIf { it > 0.0 },
+                onAc = { v -> onChange(setting.copy(tariff = normalizeTariff(t.copy(acPerKwh = v)))) },
+                onDc = { v -> onChange(setting.copy(tariff = normalizeTariff(t.copy(dcPerKwh = v)))) },
+                onFee = { v -> onChange(setting.copy(tariff = normalizeTariff(t.copy(sessionFee = v ?: 0.0)))) },
+            )
             var cards by rememberSaveable(op.name) { mutableStateOf(setting.requiredCards.sorted().joinToString(", ")) }
-            OutlinedTextField(
+            SettingsTextField(
                 value = cards,
                 onValueChange = { text ->
                     cards = text
                     onChange(setting.copy(requiredCards = text.split(',').map { it.trim() }.filter { it.isNotEmpty() }.toSet()))
                 },
-                singleLine = true,
-                label = { Text(stringResource(R.string.ops_cards_here)) },
-                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                label = stringResource(R.string.ops_cards_here),
             )
         }
     }
@@ -204,19 +252,19 @@ private fun modeLabel(m: OperatorMode): Int = when (m) {
 
 /** A price field: keeps the typed text, reports only valid values (blank = not entered). */
 @Composable
-private fun PriceField(label: String, value: Double?, modifier: Modifier, onValue: (Double?) -> Unit) {
+private fun PriceField(label: String, unit: String, value: Double?, modifier: Modifier, onValue: (Double?) -> Unit) {
     var text by rememberSaveable(label) { mutableStateOf(value?.let { trimNumber(it) } ?: "") }
     val parsed = OperatorPrefsEdit.parsePrice(text)
-    OutlinedTextField(
+    SettingsTextField(
         value = text,
         onValueChange = {
             text = it
             val r = OperatorPrefsEdit.parsePrice(it)
             if (r is OperatorPrefsEdit.Parsed.Value) onValue(r.v)
         },
-        singleLine = true,
+        label = label,
+        suffix = unit,
         isError = parsed is OperatorPrefsEdit.Parsed.Invalid,
-        label = { Text(label, maxLines = 1) },
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
         modifier = modifier,
     )

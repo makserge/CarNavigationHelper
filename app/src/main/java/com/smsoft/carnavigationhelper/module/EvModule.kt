@@ -52,10 +52,13 @@ object EvModule {
         navigation = NavigationControllerEvAdapter(navigation),
         speaker = speaker,
         language = { NavLanguage.fromTag(preferences.navLanguageFlow.first()) },
-        live = VehicleLinkLiveSource(link, clock),
+        live = VehicleLinkLiveSource(link, clock, com.smsoft.carnavigationhelper.nav.ev.data.PrefsLastSocStore(context)),
         operatorPrefs = { evPreferences.operatorPrefs.first() },
         vehicle = { evPreferences.battery.first().profile() },
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + CoroutineExceptionHandler { _, e -> android.util.Log.e("CarNav", "Unhandled error in a navigation coroutine", e) }),
         chargerDataAvailable = { chargers.hasData() },
+        maxChargeFrac = { evPreferences.maxChargeFrac.first() },
+        homePriceEurPerKwh = { evPreferences.homePriceEurPerKwh.first() },
+        diag = { line -> com.smsoft.carnavigationhelper.diag.AnnounceDiagLog.get(context).event(line) },
     )
 }

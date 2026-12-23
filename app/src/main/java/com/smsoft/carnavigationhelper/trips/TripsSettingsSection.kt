@@ -1,20 +1,14 @@
 package com.smsoft.carnavigationhelper.trips
 
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.produceState
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
+import com.smsoft.carnavigationhelper.ui.composable.SettingsTone
+import com.smsoft.carnavigationhelper.ui.composable.StatusLine
+import com.smsoft.carnavigationhelper.ui.composable.SwitchRow
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -70,45 +64,33 @@ fun TripsSettingsSection() {
     val configured by viewModel.configured.collectAsStateWithLifecycle(initialValue = false)
     val includeTrack by viewModel.includeTrack.collectAsStateWithLifecycle()
     val plainHttp by viewModel.plainHttp.collectAsStateWithLifecycle(initialValue = false)
-    Column(Modifier.fillMaxWidth().padding(top = 8.dp, end = 16.dp)) {
-        Row(Modifier.heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                modifier = Modifier.weight(1f).padding(end = 16.dp),
-                text = stringResource(R.string.trips_upload_switch),
-            )
-            Switch(
-                checked = enabled && configured,
-                enabled = configured,
-                onCheckedChange = viewModel::setEnabled,
-            )
-        }
+    Column(Modifier.fillMaxWidth()) {
+        SwitchRow(
+            title = stringResource(R.string.trips_upload_switch),
+            checked = enabled && configured,
+            onChange = viewModel::setEnabled,
+            description = stringResource(R.string.trips_upload_what),
+            enabled = configured,
+        )
         if (!configured) {
-            Text(modifier = Modifier.padding(top = 8.dp), text = stringResource(R.string.trips_upload_hint))
+            StatusLine(stringResource(R.string.trips_upload_hint), SettingsTone.Notice)
         }
-        Text(modifier = Modifier.padding(top = 8.dp), text = stringResource(R.string.trips_upload_what))
         if (configured && plainHttp) {
-            Text(
-                modifier = Modifier.padding(top = 8.dp),
-                text = stringResource(R.string.trips_http_warning),
-                color = MaterialTheme.colorScheme.error,
-            )
+            StatusLine(stringResource(R.string.trips_http_warning), SettingsTone.Error)
         }
-        Row(Modifier.padding(top = 16.dp).heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                modifier = Modifier.weight(1f).padding(end = 16.dp),
-                text = stringResource(R.string.trips_include_track),
-            )
-            Switch(checked = includeTrack, onCheckedChange = viewModel::setIncludeTrack)
-        }
-        Text(modifier = Modifier.padding(top = 4.dp), text = stringResource(R.string.trips_include_track_hint))
+        SwitchRow(
+            title = stringResource(R.string.trips_include_track),
+            checked = includeTrack,
+            onChange = viewModel::setIncludeTrack,
+            description = stringResource(R.string.trips_include_track_hint),
+        )
         val last = if (lastMs > 0) {
             DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(lastMs))
         } else {
             stringResource(R.string.trips_never)
         }
-        Text(
-            modifier = Modifier.padding(top = 8.dp),
-            text = stringResource(R.string.trips_status, pending, last),
-        )
+        StatusLine(stringResource(R.string.trips_status, pending, last))
+        // The vehicle values (same address and token), switched on separately
+        com.smsoft.carnavigationhelper.vehicle.export.VehicleExportSettingsSection()
     }
 }

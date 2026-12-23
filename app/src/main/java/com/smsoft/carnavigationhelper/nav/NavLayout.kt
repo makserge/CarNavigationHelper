@@ -83,7 +83,7 @@ data class NavMetrics(
      */
     val buttonDp: Float,
     val informerHeightDp: Float,
-    /** Width of the song banner: [NavLayout.INFORMER_WIDTH_FRACTION] of the screen width, with and without a trip. */
+    /** Width of the song banner without a trip: [NavLayout.INFORMER_WIDTH_FRACTION] of the screen width. While a trip runs it takes all the room the trip elements leave ([SongInformerWidth]). */
     val informerMaxWidthDp: Float,
     val informerMinWidthDp: Float,
     val informerTextDp: Float,
@@ -113,6 +113,8 @@ data class NavWants(
     val streetLines: Int = 1,
     /** The name of the current road is known: a pill under the car shows it. */
     val roadName: Boolean = false,
+    /** The lane row (lane guidance) is wanted under the main part of the turn card. */
+    val lanes: Boolean = false,
 )
 
 /** The places of the navigation overlay. A null slot is hidden (no room or not wanted). */
@@ -127,7 +129,8 @@ data class NavSlots(
     /** The bar at the bottom: on the wide screen from the left edge to the button column. */
     val eta: RectDp,
     /**
-     * The song title, [NavLayout.INFORMER_WIDTH_FRACTION] of the screen wide. Wide: the right part of the bar [eta]
+     * The song title: without a trip [NavLayout.INFORMER_WIDTH_FRACTION] of the screen wide, while navigating all the
+     * room the trip elements leave ([SongInformerWidth]). Wide: the right part of the bar [eta]
      * up to its right end (it is inside that rectangle). Portrait: a pill of its own in the row above the bar.
      */
     val informer: RectDp?,
@@ -150,6 +153,8 @@ data class NavSlots(
     val streetLines: Int = 1,
     /** The pill with the name of the current road under the car, null when not wanted or without room. */
     val roadPill: RectDp? = null,
+    /** The lane row: the part of [turnCard] above the "then" row, null when not wanted or without room. */
+    val laneRow: RectDp? = null,
 ) {
     /** The parts of the button column that hold at least one button. */
     fun buttonColumn(): List<RectDp> =
@@ -463,27 +468,37 @@ object NavLayout {
     const val ETA_VALUES_DP = 460f
 
     /**
-     * The song banner is this share of the screen width, on the idle map and while a trip runs (the same rule). It is
-     * narrower only where the neighbours leave less room, and hidden below [NavMetrics.informerMinWidthDp].
+     * The song banner is this share of the screen width on the idle map; while a trip runs it takes the maximum room
+     * the trip elements leave ([SongInformerWidth]). Hidden below [NavMetrics.informerMinWidthDp].
      */
     const val INFORMER_WIDTH_FRACTION = 0.5f
-
-    /** Share of the idle song banner width that the song part of the trip bar takes (0.76 of half = 38 % of the screen). */
-    const val TRIP_SONG_SHARE = 0.76f
 
     /**
      * The least room the menu button, the paddings and the three values of the ETA bar need at scale 1.0 beside the
      * song: the two small values in two lines beside the big one ([fitEta]), all at the smallest text size
-     * ("11:59 PM", "12 h 05 min", "1234 km" need 294 dp; the rest covers the rounding of the text sizes).
+     * ("11:59 PM", "12 h 05 min", "1234 km" need 294 dp at most sizes, 246.14 of 246.1 at 115 %; the rest covers the rounding of the text sizes).
      */
-    const val ETA_STACKED_DP = 300f
+    const val ETA_STACKED_DP = 304f
 
     /** [ETA_STACKED_DP] at the scale and font of [m]. */
     fun etaStackedWidthDp(m: NavMetrics): Float = ETA_STACKED_DP * m.scale * m.textFactor
 
     /** Height of the turn card with [streetLines] lines of the street name and, with [then], the "then" row. */
-    fun turnCardHeightDp(m: NavMetrics, streetLines: Int, then: Boolean): Float =
-        m.turnCardHeightDp + (streetLines.coerceIn(1, 2) - 1) * lineHeightDp(m.turnStreetTextDp) + (if (then) m.thenHeightDp else 0f)
+    fun turnCardHeightDp(m: NavMetrics, streetLines: Int, then: Boolean, lanes: Boolean = false): Float =
+        m.turnCardHeightDp + (streetLines.coerceIn(1, 2) - 1) * lineHeightDp(m.turnStreetTextDp) + (if (then) m.thenHeightDp else 0f) +
+            (if (lanes) laneRowHeightDp(m) else 0f)
+
+    /** Height of the lane row of the turn card: that of the "then" row. */
+    fun laneRowHeightDp(m: NavMetrics): Float = m.thenHeightDp
+
+    /** Width of one lane cell: 36 dp at scale 1, shrinking to fit [lanes] in [innerWidthDp], never under 24 dp; null = it does not fit, no row. */
+    fun laneCellDp(lanes: Int, innerWidthDp: Float, scale: Float): Float? {
+        if (lanes <= 0) return null
+        val gap = 4f * scale
+        val fit = (innerWidthDp - gap * (lanes - 1)) / lanes
+        val cell = minOf(36f * scale, fit)
+        return if (cell >= 24f * scale) cell else null
+    }
 
     /** Room for the street name in the turn card: the card without the arrow, the gap and the paddings. */
     fun turnStreetWidthDp(m: NavMetrics): Float = m.turnCardWidthDp - TURN_CARD_FIXED_DP * m.scale
@@ -632,10 +647,15 @@ object NavLayout {
         val cardRight = if (wide) l + m.turnCardWidthDp else r
         var lines = wants.streetLines.coerceIn(1, 2)
         var thenIn = wants.then
-        if (t + turnCardHeightDp(m, lines, thenIn) > columnLimit) lines = 1
-        if (t + turnCardHeightDp(m, lines, thenIn) > columnLimit) thenIn = false
-        val turnCard = RectDp(l, t, cardRight, t + turnCardHeightDp(m, lines, thenIn))
+        // Drop order when the column is too short: second street line, then the "then" row, the lane row last
+        var lanesIn = wants.lanes
+        if (t + turnCardHeightDp(m, lines, thenIn, lanesIn) > columnLimit) lines = 1
+        if (t + turnCardHeightDp(m, lines, thenIn, lanesIn) > columnLimit) thenIn = false
+        if (t + turnCardHeightDp(m, lines, thenIn, lanesIn) > columnLimit) lanesIn = false
+        val turnCard = RectDp(l, t, cardRight, t + turnCardHeightDp(m, lines, thenIn, lanesIn))
         val then = if (thenIn) RectDp(l, turnCard.bottom - m.thenHeightDp, cardRight, turnCard.bottom) else null
+        val laneBottom = if (thenIn) turnCard.bottom - m.thenHeightDp else turnCard.bottom
+        val laneRow = if (lanesIn) RectDp(l, laneBottom - laneRowHeightDp(m), cardRight, laneBottom) else null
 
         // The notice pill under the turn card
         var notice: RectDp? = null
@@ -675,24 +695,25 @@ object NavLayout {
         }
         val hasColumn = fit.buttons + fit.mapControls > 0
 
-        // The song title, half of the screen width. Wide: the right part of the bar up to its end (the trip values
+        // The song title: all the room the trip elements leave (half of the screen width only without a trip, see
+        // SongInformerWidth). Wide: the right part of the bar up to its end (the trip values
         // go into two lines beside it when they need to, see fitEta); narrower only when the menu button and the
         // values would not fit otherwise. Portrait: a pill in the row above the bar between the speed and the button
         // column. Hidden without room.
         var informer: RectDp? = null
         if (wants.informer) {
             if (wide) {
-                // Shorter than on the idle map: the trip values get the room (a long title scrolls)
-                val width = minOf(m.informerMaxWidthDp * TRIP_SONG_SHARE, eta.width - etaStackedWidthDp(m))
-                if (width >= m.informerMinWidthDp) {
+                // The widest it can be: all of the bar but the room the menu button and the trip values need (stacked)
+                val width = SongInformerWidth.compute(true, screen.widthDp, eta.width - etaStackedWidthDp(m), minDp = m.informerMinWidthDp)
+                if (width > 0f) {
                     val centreY = (eta.top + eta.bottom) / 2f
                     informer = RectDp(eta.right - width, centreY - m.informerHeightDp / 2f, eta.right, centreY + m.informerHeightDp / 2f)
                 }
             } else {
                 val from = speed.right + m.gapDp
                 val to = (if (hasColumn) columnLeft - m.gapDp else r)
-                val width = minOf(m.informerMaxWidthDp, to - from)
-                if (width >= m.informerMinWidthDp) {
+                val width = SongInformerWidth.compute(true, screen.widthDp, to - from, minDp = m.informerMinWidthDp)
+                if (width > 0f) {
                     val centreY = columnEnd - m.buttonDp / 2f
                     val x = from + (to - from - width) / 2f
                     val rect = RectDp(x, centreY - m.informerHeightDp / 2f, x + width, centreY + m.informerHeightDp / 2f)
@@ -729,7 +750,7 @@ object NavLayout {
             turnCard = turnCard, thenRow = then, noticePill = notice, speed = speed, eta = eta, informer = informer,
             buttons = buttons, buttonCount = fit.buttons, mapControls = mapControls,
             mapControlCount = fit.mapControls, panel = panel, buttonDp = columnButton, columnGapDp = columnGap,
-            streetLines = lines, roadPill = roadPill,
+            streetLines = lines, roadPill = roadPill, laneRow = laneRow,
         )
     }
 
@@ -792,11 +813,11 @@ object NavLayout {
         var informer: RectDp? = null
         if (wants.informer) {
             val to = controls.left - m.gapDp
-            val width = minOf(m.informerMaxWidthDp, to - l)
+            val width = SongInformerWidth.compute(false, screen.widthDp, availableIdleDp = to - l, minDp = m.informerMinWidthDp)
             val rect = RectDp(l, b - m.informerHeightDp, l + width, b)
             // With the start dialog up the pill only stays when it ends left of the dialog
             val clear = !wants.startDialog || rect.right + m.gapDp <= dialogLeft
-            if (width >= m.informerMinWidthDp && clear) informer = rect
+            if (width > 0f && clear) informer = rect
         }
         return IdleSlots(
             search, buttons, controls, controlCount, informer, dialogLeft, dialogLeft + dialogWidth,

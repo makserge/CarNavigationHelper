@@ -1,34 +1,16 @@
 package com.smsoft.carnavigationhelper.ui.ev
 
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Switch
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.smsoft.carnavigationhelper.R
@@ -36,6 +18,14 @@ import com.smsoft.carnavigationhelper.nav.ev.BatteryCapacity
 import com.smsoft.carnavigationhelper.nav.ev.BatteryPresets
 import com.smsoft.carnavigationhelper.nav.ev.BatterySetting
 import com.smsoft.carnavigationhelper.nav.ev.EvVehicleChoice
+import com.smsoft.carnavigationhelper.nav.ev.MaxCharge
+import com.smsoft.carnavigationhelper.ui.composable.NavRow
+import com.smsoft.carnavigationhelper.ui.composable.RadioGroup
+import com.smsoft.carnavigationhelper.ui.composable.RadioRow
+import com.smsoft.carnavigationhelper.ui.composable.SettingsDescription
+import com.smsoft.carnavigationhelper.ui.composable.SettingsHeader
+import com.smsoft.carnavigationhelper.ui.composable.SettingsTextField
+import com.smsoft.carnavigationhelper.ui.composable.SwitchRow
 
 /** Settings rows of the EV trip planner: enable switch, car battery and the entry to the Preferred operators screen. */
 @Composable
@@ -43,24 +33,23 @@ fun EvSettingsSection(onOpenOperators: () -> Unit, modifier: Modifier = Modifier
     val vm: EvSettingsViewModel = hiltViewModel()
     val enabled by vm.enabled.collectAsStateWithLifecycle(initialValue = true)
     val vehicle by vm.vehicle.collectAsStateWithLifecycle(initialValue = EvVehicleChoice.ID3_58)
-    Column(modifier.fillMaxWidth().padding(top = 16.dp)) {
-        Text(stringResource(R.string.ev_settings_title), style = MaterialTheme.typography.titleMedium)
-        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(top = 8.dp, end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(stringResource(R.string.ev_enable))
-                Text(stringResource(R.string.ev_enable_hint), style = MaterialTheme.typography.bodySmall)
-            }
-            Switch(checked = enabled, onCheckedChange = vm::setEnabled)
-        }
-        Text(stringResource(R.string.ev_vehicle), modifier = Modifier.padding(top = 12.dp))
+    Column(modifier.fillMaxWidth()) {
+        SettingsHeader(stringResource(R.string.ev_settings_title))
+        // The shared switch row: the text never runs under the switch, the same right margin as the other tabs
+        SwitchRow(
+            title = stringResource(R.string.ev_enable),
+            checked = enabled,
+            description = stringResource(R.string.ev_enable_hint),
+            onChange = vm::setEnabled,
+        )
+        SettingsHeader(stringResource(R.string.ev_vehicle))
         BatteryChoiceRow(vm, vehicle)
-        Row(
-            Modifier.fillMaxWidth().clickable(onClick = onOpenOperators).heightIn(min = 56.dp).padding(top = 16.dp, bottom = 16.dp, end = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(stringResource(R.string.ev_operators_entry), modifier = Modifier.weight(1f))
-            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
-        }
+        SettingsHeader(stringResource(R.string.ev_max_charge))
+        MaxChargeRow(vm)
+        SettingsDescription(stringResource(R.string.ev_max_charge_fewest_hint))
+        SettingsHeader(stringResource(R.string.ev_home_price))
+        HomePriceField(vm)
+        NavRow(title = stringResource(R.string.ev_operators_entry), onClick = onOpenOperators)
     }
 }
 
@@ -71,21 +60,21 @@ private fun BatteryChoiceRow(vm: EvSettingsViewModel, vehicle: EvVehicleChoice) 
     val battery by vm.battery.collectAsStateWithLifecycle(initialValue = BatterySetting())
     var customMode by remember { mutableStateOf(false) }
     val custom = customMode || battery.isCustom
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+    RadioGroup {
         for (preset in BatteryPresets.ALL) {
             val selected = !custom && vehicle == preset.choice
-            ChoiceRadio(
+            RadioRow(
+                text = stringResource(R.string.ev_vehicle_preset, preset.netKwh, preset.grossKwh),
                 selected = selected,
-                label = stringResource(R.string.ev_vehicle_preset, preset.netKwh, preset.grossKwh),
                 onClick = {
                     customMode = false
                     vm.setVehicle(preset.choice)
                 },
             )
         }
-        ChoiceRadio(
+        RadioRow(
+            text = stringResource(R.string.ev_vehicle_custom),
             selected = custom,
-            label = stringResource(R.string.ev_vehicle_custom),
             onClick = {
                 customMode = true
                 // The field starts with the capacity in use, so "Custom" is a valid choice at once
@@ -97,36 +86,58 @@ private fun BatteryChoiceRow(vm: EvSettingsViewModel, vehicle: EvVehicleChoice) 
 }
 
 @Composable
-private fun ChoiceRadio(selected: Boolean, label: String, onClick: () -> Unit) {
-    Row(
-        Modifier.heightIn(min = 56.dp).selectable(selected = selected, role = Role.RadioButton, onClick = onClick).padding(end = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        RadioButton(selected = selected, onClick = null)
-        Text(label, modifier = Modifier.padding(start = 4.dp))
-    }
-}
-
-@Composable
 private fun CustomCapacityField(vm: EvSettingsViewModel, battery: BatterySetting) {
     var text by remember(battery.customKwh) { mutableStateOf(BatteryCapacity.displayText(battery.customKwh)) }
     var error by remember { mutableStateOf(false) }
-    OutlinedTextField(
-        modifier = Modifier.width(220.dp).heightIn(min = 72.dp).padding(top = 8.dp),
+    SettingsTextField(
         value = text,
         onValueChange = {
             val digits = BatteryCapacity.filterDigits(it)
             text = digits
             error = !vm.setCustomKwh(digits)
         },
-        singleLine = true,
-        textStyle = MaterialTheme.typography.titleLarge,
-        label = { Text(stringResource(R.string.ev_custom_capacity)) },
-        suffix = { Text(stringResource(R.string.ev_custom_capacity_unit)) },
+        label = stringResource(R.string.ev_custom_capacity),
+        suffix = stringResource(R.string.ev_custom_capacity_unit),
         isError = error,
-        supportingText = {
-            Text(if (error) stringResource(R.string.ev_custom_capacity_error) else stringResource(R.string.ev_custom_capacity_hint))
-        },
+        supportingText = if (error) stringResource(R.string.ev_custom_capacity_error) else stringResource(R.string.ev_custom_capacity_hint),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
     )
+}
+
+// The home electricity price (EUR/kWh) for the battery energy of the total trip cost; empty = the default AC tariff
+@Composable
+private fun HomePriceField(vm: EvSettingsViewModel) {
+    val stored by vm.homePrice.collectAsStateWithLifecycle(initialValue = null)
+    // The typed text wins once the user typed (a save must not rewrite "0," to "0"); before that the stored price shows
+    var typed by remember { mutableStateOf<String?>(null) }
+    val shown = typed ?: stored?.let { if (it % 1.0 == 0.0) it.toLong().toString() else it.toString() } ?: ""
+    var error by remember { mutableStateOf(false) }
+    SettingsTextField(
+        value = shown,
+        onValueChange = {
+            typed = it
+            error = !vm.setHomePrice(it)
+        },
+        label = stringResource(R.string.ev_home_price),
+        suffix = stringResource(R.string.ops_unit_kwh),
+        isError = error,
+        supportingText = stringResource(if (error) R.string.ev_home_price_error else R.string.ev_home_price_hint),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+    )
+}
+
+// The highest SOC a stop may charge to (70/80/90/100 percent); "Fewest stops" may go above it for the last stop only, and a plan that needs more
+@Composable
+private fun MaxChargeRow(vm: EvSettingsViewModel) {
+    val percent by vm.maxChargePercent.collectAsStateWithLifecycle(initialValue = MaxCharge.DEFAULT_PERCENT)
+    RadioGroup {
+        for (p in MaxCharge.CHOICES) {
+            RadioRow(
+                text = stringResource(R.string.ev_max_charge_value, p),
+                selected = percent == p,
+                onClick = { vm.setMaxChargePercent(p) },
+                secondary = if (p == MaxCharge.DEFAULT_PERCENT) stringResource(R.string.ev_max_charge_default) else if (p == 100) stringResource(R.string.ev_max_charge_full) else null,
+            )
+        }
+    }
 }

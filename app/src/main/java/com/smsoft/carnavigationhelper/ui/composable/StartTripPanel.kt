@@ -4,6 +4,7 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -61,6 +62,8 @@ fun StartTripPanel(
     remainingSeconds: Int,
     totalSeconds: Int,
     onCancel: () -> Unit,
+    /** PROBLEM only: a button above "Close" that starts the trip to the home place; null shows none. */
+    onGoHome: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     /** Scale of the map overlay ([com.smsoft.carnavigationhelper.nav.NavMetrics.scale]). */
     scale: Float = 1f,
@@ -166,18 +169,24 @@ fun StartTripPanel(
                     softWrap = false,
                 )
             }
-            // The one action: a big target for the car screen
-            Button(
-                onClick = onCancel,
-                modifier = Modifier.fillMaxWidth().padding(top = (18f * s).dp).height((64f * s).dp),
-                shape = barShape,
-                colors = ButtonDefaults.buttonColors(containerColor = colors.track, contentColor = colors.text),
-                border = colors.border,
-            ) {
-                Text(
-                    stringResource(if (state == StartCountdownRules.Dialog.PROBLEM) R.string.start_trip_close else R.string.start_trip_cancel),
-                    style = MaterialTheme.typography.titleMedium,
-                )
+            // The buttons of the settings: the same theme, shape, height and type
+            com.smsoft.carnavigationhelper.ui.screen.settings.SettingsTheme {
+                Column(Modifier.fillMaxWidth().padding(top = (18f * s).dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (state == StartCountdownRules.Dialog.PROBLEM && onGoHome != null) {
+                        SettingsButton(
+                            text = stringResource(R.string.start_trip_go_home),
+                            onClick = onGoHome,
+                            primary = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    SettingsButton(
+                        text = stringResource(if (state == StartCountdownRules.Dialog.PROBLEM) R.string.start_trip_close else R.string.start_trip_cancel),
+                        onClick = onCancel,
+                        primary = state != StartCountdownRules.Dialog.PROBLEM || onGoHome == null,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
             }
         }
     }

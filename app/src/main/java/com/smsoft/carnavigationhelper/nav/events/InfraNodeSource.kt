@@ -284,7 +284,7 @@ class InfraNodeSource(
                     } catch (e: Exception) {
                         null
                     }
-                    slug to body?.let { InfraNodeParser.parse(it, slug, nowMs) }
+                    slug to body?.let { withContext(Dispatchers.Default) { InfraNodeParser.parse(it, slug, nowMs) } }
                 }
             }.awaitAll()
         }

@@ -3,11 +3,9 @@ package com.smsoft.carnavigationhelper.nav
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
-import android.os.Handler
+import android.media.audiofx.LoudnessEnhancer
 import android.os.Process
 import android.util.Log
-import com.un4seen.bass.BASS
-import com.un4seen.bass.BassPromptPlayer
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -17,9 +15,10 @@ import java.util.concurrent.TimeUnit
  * setting is the track volume) are written by a worker thread with blocking writes; the end is the playback head
  * reaching the last frame. A cut fades the track out (a few ms) before it is paused and flushed. The track is released
  * on the worker thread, always, whatever ended the prompt. Not unit-tested (Android): the pure parts are
- * [NavTrackFormat] and [PromptPlayer].
+ * [NavTrackFormat] and [PromptPlayer]. The only output of the prompts (the BASS push stream that
+ * was the other one until 2026-12-08 is gone).
  */
-class AudioTrackPromptSink : PromptSink {
+class AudioTrackPromptSink(private val useEnhancer: Boolean = true) : PromptSink {
     override val mode = PromptOutputMode.NAV
 
     private var track: AudioTrack? = null
@@ -32,6 +31,27 @@ class AudioTrackPromptSink : PromptSink {
     private var released = false
     @Volatile
     private var playStarted = false
+    private var enhancer: LoudnessEnhancer? = null
+    // What became of the loudness boost of this prompt (for the per-prompt log line)
+    @Volatile
+    private var boost: String? = null
+    override val boostInfo: String? get() = boost
+    @Volatile
+    private var routed: String? = null
+    override val routedDevice: String? get() = routed
+    // Test fields of the per-prompt line: play() to the first moved playback head, the effect state again after
+    // [ENH2_AFTER_MS], underruns of the track (last value before release)
+    @Volatile
+    private var playedAtMs = 0L
+    @Volatile
+    private var firstMoveMs = 0L
+    @Volatile
+    private var enhAfter: String? = null
+    @Volatile
+    private var underrunCount = -1
+    override val startLagMs: Long? get() = if (playedAtMs != 0L && firstMoveMs != 0L) firstMoveMs - playedAtMs else null
+    override val enhancerLater: String? get() = enhAfter
+    override val underruns: Int? get() = underrunCount.takeIf { it >= 0 }
     private var fadeDone: CountDownLatch? = null
     @Volatile
     private var volume = 1f
@@ -49,6 +69,7 @@ class AudioTrackPromptSink : PromptSink {
             built.first.setVolume(this.volume)
         } catch (_: Exception) {
         }
+        if (useEnhancer) attachEnhancer(built.first, this.volume, sampleRate) else boost = "samples"
         val slice = NavTrackFormat.sliceFrames(built.second, if (float) 4 else 2)
         val thread = Thread({ run(built.first, samples, float, slice, listener) }, "PromptTrack")
         worker = thread
@@ -129,7 +150,9 @@ class AudioTrackPromptSink : PromptSink {
                 if (!playing && !cancelled && (written >= slice * PRIME_SLICES || written >= samples.size)) {
                     playStarted = true
                     t.play()
+                    playedAtMs = android.os.SystemClock.elapsedRealtime()
                     playing = true
+                    noteRouting(t)
                     if (paused) t.pause()
                 }
                 if (r == 0 && !cancelled) Thread.sleep(5)
@@ -138,6 +161,7 @@ class AudioTrackPromptSink : PromptSink {
                 if (!playing) {
                     playStarted = true
                     t.play()
+                    playedAtMs = android.os.SystemClock.elapsedRealtime()
                     if (paused) t.pause()
                 }
                 // The rest of the buffer plays out; the playback head reaching the last frame is the end
@@ -149,11 +173,49 @@ class AudioTrackPromptSink : PromptSink {
             if (!cancelled) error = e.toString()
         }
         val played = if (error != null) headFrames(t) else 0L
+        noteUnderruns(t)
         // A cut fades the track out first: its release waits for that
         if (cancelled) fadeDone?.await(FADE_WAIT_MS, TimeUnit.MILLISECONDS)
         releaseTrack(t)
         if (cancelled) return
         if (error != null) listener.onError(error, played) else listener.onCompleted()
+    }
+
+    // The device Android routed the track to (the box may send the guidance usage to another output than the media)
+    private fun noteRouting(t: AudioTrack) {
+        routed = try {
+            t.routedDevice?.let { com.smsoft.carnavigationhelper.diag.AnnounceDiag.deviceTypeName(it.type) }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun noteUnderruns(t: AudioTrack) {
+        try {
+            if (!released) underrunCount = t.underrunCount
+        } catch (_: Throwable) {
+        }
+    }
+
+    // Polled by the diagnostics (positionFrames): the first moved head and, a moment after play(), the effect state again
+    private fun notePoll(t: AudioTrack, head: Long) {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (playedAtMs == 0L) return
+        if (firstMoveMs == 0L && head > 0) firstMoveMs = now
+        if (enhAfter == null && now - playedAtMs >= ENH2_AFTER_MS) {
+            val e = enhancer
+            enhAfter = when {
+                !useEnhancer -> "samples"
+                e == null -> "none"
+                released -> null
+                else -> try {
+                    "enabled=${e.enabled},control=${e.hasControl()}"
+                } catch (x: Throwable) {
+                    "error"
+                }
+            }
+        }
+        noteUnderruns(t)
     }
 
     private fun headFrames(t: AudioTrack): Long = try {
@@ -162,9 +224,30 @@ class AudioTrackPromptSink : PromptSink {
         0L
     }
 
+    // +6 dB at the top of the volume setting on this track's session only (the music is another session). Whether it
+    // attached is logged (adb logcat -s PromptTrack) and goes into the prompt's AnnounceAudio line ([boostInfo])
+    private fun attachEnhancer(t: AudioTrack, vol: Float, rate: Int) {
+        val mb = PromptLevel.boostMb(vol)
+        try {
+            val e = LoudnessEnhancer(t.audioSessionId)
+            e.setTargetGain(mb)
+            e.enabled = true
+            enhancer = e
+            boost = if (e.enabled) "on(+${mb}mB)" else "off"
+            Log.i(TAG, "LoudnessEnhancer attached: enabled=${e.enabled} gain=+${mb}mB session=${t.audioSessionId} rate=${rate}Hz")
+        } catch (e: Throwable) {
+            boost = "failed"
+            Log.w(TAG, "LoudnessEnhancer NOT attached (the prompt plays without the +${mb}mB boost): $e")
+        }
+    }
+
     private fun releaseTrack(t: AudioTrack) {
         if (released) return
         released = true
+        try {
+            enhancer?.release()
+        } catch (_: Exception) {
+        }
         try {
             t.release()
         } catch (_: Exception) {
@@ -191,6 +274,7 @@ class AudioTrackPromptSink : PromptSink {
         this.volume = volume.coerceIn(0f, 1f)
         try {
             track?.takeIf { !released }?.setVolume(this.volume)
+            enhancer?.takeIf { !released }?.setTargetGain(PromptLevel.boostMb(this.volume))
         } catch (_: Exception) {
         }
     }
@@ -201,6 +285,7 @@ class AudioTrackPromptSink : PromptSink {
         val head = headFrames(t)
         // The worker released the track meanwhile (the prompt ended by itself): no position
         if (released) return -1L
+        notePoll(t, head)
         return head.coerceAtMost(totalFrames.toLong())
     }
 
@@ -248,67 +333,12 @@ class AudioTrackPromptSink : PromptSink {
         private const val DRAIN_EXTRA_MS = 1500L
         private const val FADE_STEP_MS = 10
         private const val FADE_WAIT_MS = 300L
+        private const val ENH2_AFTER_MS = 300L
 
         /** The attributes of the prompts: a navigation app's voice (Waze plays this way). */
         val ATTRIBUTES: AudioAttributes = AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
             .build()
-    }
-}
-
-/** One prompt as a push stream of the app's BASS output (media usage, mixed with the music): the old output. */
-class BassPromptSink(private val player: BassPromptPlayer, private val handler: Handler) : PromptSink {
-    override val mode = PromptOutputMode.BASS
-
-    private var handle = 0
-    private var started: Int? = null
-    override val startedBefore: Int? get() = started
-
-    override fun start(samples: FloatArray, sampleRate: Int, volume: Float, listener: PromptSink.Listener): Boolean {
-        handle = player.play(samples, sampleRate, volume) { listener.onCompleted() }
-        started = if (handle != 0) player.startedBeforeLastPlay else null
-        return handle != 0
-    }
-
-    // The old output never paused a prompt
-    override fun pause() {
-        if (handle != 0) BASS.BASS_ChannelPause(handle)
-    }
-
-    override fun resume() {
-        if (handle != 0) BASS.BASS_ChannelPlay(handle, false)
-    }
-
-    override fun setVolume(volume: Float) {
-        if (handle != 0) BASS.BASS_ChannelSetAttribute(handle, BASS.BASS_ATTRIB_VOL, volume.coerceIn(0f, 1f))
-    }
-
-    // BASS counts bytes of the mono float stream
-    override fun positionFrames(): Long {
-        if (handle == 0) return -1L
-        val bytes = BASS.BASS_ChannelGetPosition(handle, BASS.BASS_POS_BYTE)
-        return if (bytes < 0) -1L else bytes / 4
-    }
-
-    override fun cancel(fadeMs: Int) {
-        val h = handle
-        handle = 0
-        if (h == 0) return
-        if (!player.fadeOut(h, fadeMs)) {
-            player.free(h)
-            return
-        }
-        handler.postDelayed({ player.free(h) }, fadeMs + FREE_EXTRA_MS)
-    }
-
-    override fun release() {
-        val h = handle
-        handle = 0
-        if (h != 0) player.free(h)
-    }
-
-    private companion object {
-        const val FREE_EXTRA_MS = 30L
     }
 }

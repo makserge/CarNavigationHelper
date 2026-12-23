@@ -23,7 +23,7 @@ class RankerTest {
     }
 
     @Test fun kindOrder() {
-        val rows = listOf(row(1, "x", "poi"), row(2, "x", "place"), row(3, "x", "street"), row(4, "x", "address"))
+        val rows = listOf(row(1, "xa", "poi"), row(2, "xa", "place"), row(3, "xa", "street"), row(4, "xa", "address"))
         assertEquals(listOf(4L, 3L, 2L, 1L), ids(Ranker.rank(rows, "x", null)))
     }
 
@@ -50,5 +50,27 @@ class RankerTest {
         assertEquals("Hauptstrasse 5, 93047 Regensburg", r.subtitle)
         val p = Ranker.toResult(row(2, "Dom"))
         assertEquals("93047 Regensburg", p.subtitle)
+    }
+
+    @Test fun farTownBeatsNearStreetPrefixHits() {
+        val near = RoutePoint(49.0, 12.0)
+        val rows = listOf(
+            row(1, "Hamburger Strasse", "street", lat = 49.001),
+            row(2, "Hamburger Weg", "street", lat = 49.002),
+            row(3, "Hamburg", "place", lat = 53.55, lon = 10.0),
+        )
+        assertEquals(3L, ids(Ranker.rank(rows, "hamburg", near)).first())
+    }
+
+    @Test fun poiExactNameBeatsStreetPrefix() {
+        val near = RoutePoint(49.0, 12.0)
+        val rows = listOf(row(1, "Aldistrasse", "street", lat = 49.001), row(2, "Aldi", "poi", lat = 49.05))
+        assertEquals(2L, ids(Ranker.rank(rows, "aldi", near)).first())
+    }
+
+    @Test fun wholeNameBonusOnlyForExactName() {
+        assertEquals(40.0, Ranker.wholeNameBonus(row(1, "Hamburg", "place"), listOf("hamburg")), 0.0)
+        assertEquals(0.0, Ranker.wholeNameBonus(row(1, "Hamburg-Harburg", "place"), listOf("hamburg")), 0.0)
+        assertEquals(0.0, Ranker.wholeNameBonus(row(1, "Hamburg", "street"), listOf("hamburg")), 0.0)
     }
 }

@@ -10,11 +10,12 @@ fun interface VehicleClock {
     fun nowMs(): Long
 }
 
-enum class Freshness { FRESH, STALE, INVALID, UNAVAILABLE }
+// NO_READING: the adapter sent the signal but could not read a usable value and no earlier value is held (shown as a dash)
+enum class Freshness { FRESH, STALE, NO_READING, UNAVAILABLE }
 
 // The last record of one signal as the app holds it, with the app clock time it arrived at.
-// A VALID value is FRESH only while (age on the wire + time since it arrived) <= 3 x the signal's interval (INV-12).
-// A stale value is never shown as live, an INVALID or NOT_AVAILABLE one is never shown as a number.
+// A VALID value is FRESH only while (age on the wire + time since it arrived) <= max(3 x the signal's interval, 12 s) (INV-12).
+// A stale value is never shown as live; a NO_READING or UNAVAILABLE one is never shown as a number.
 data class SignalState(
     val id: Int,
     val state: QualityState,
@@ -37,13 +38,13 @@ data class SignalState(
         val d = def ?: return Freshness.UNAVAILABLE
         return when (state) {
             QualityState.NOT_AVAILABLE -> Freshness.UNAVAILABLE
-            QualityState.INVALID -> Freshness.INVALID
+            QualityState.INVALID -> Freshness.NO_READING
             else -> when {
                 physical == null -> Freshness.UNAVAILABLE
                 state == QualityState.STALE || linkLost -> Freshness.STALE
                 else -> {
                     val age = ageMs(nowMs)
-                    if (age == null || age > d.staleAfterMs(profile)) Freshness.STALE else Freshness.FRESH
+                    if (age == null || age > d.staleAfterMs()) Freshness.STALE else Freshness.FRESH
                 }
             }
         }
@@ -103,7 +104,15 @@ class VehicleDataStore(private val clock: VehicleClock) {
             }
             lastSeq = frame.header.seq
         }
+        val held = _signals.value
         val incoming = frame.records.associate { r ->
+            // A reading the adapter could not use (INVALID or NOT_AVAILABLE) does not erase the last known value: it stays, as stale, with its growing age
+            val last = held[r.id]
+            if ((r.quality.state == QualityState.INVALID || r.quality.state == QualityState.NOT_AVAILABLE) && last != null && last.physical != null &&
+                (last.state == QualityState.VALID || last.state == QualityState.STALE)
+            ) {
+                return@associate r.id to last.copy(state = QualityState.STALE)
+            }
             r.id to SignalState(
                 id = r.id,
                 state = r.quality.state,
@@ -145,11 +154,23 @@ class VehicleDataStore(private val clock: VehicleClock) {
         _cellBlock.value = CellBlockState.Failed
     }
 
+    /**
+     * The user stopped a check while a cell request was on its way: no error. What was read stays (the last block received, a
+     * partial pass included), the half-received block is dropped. Without any block it is Idle, not Failed.
+     */
+    fun abortCellRequest() {
+        synchronized(lock) { assembler.reset() }
+        if (_cellBlock.value is CellBlockState.Loading) _cellBlock.value = lastBlock?.let { CellBlockState.Ready(it) } ?: CellBlockState.Idle
+    }
+
+    @Volatile
+    private var lastBlock: CellBlock? = null
+
     fun onCellBlock(bytes: ByteArray) {
         val r = synchronized(lock) { assembler.accept(bytes, clock.nowMs()) }
         when (r) {
             is CellBlockResult.Progress -> _cellBlock.value = CellBlockState.Loading(r.received, r.total)
-            is CellBlockResult.Complete -> _cellBlock.value = CellBlockState.Ready(r.block)
+            is CellBlockResult.Complete -> { lastBlock = r.block; _cellBlock.value = CellBlockState.Ready(r.block) }
             CellBlockResult.Rejected -> rejectedFrames++
         }
     }
@@ -203,6 +224,10 @@ data class SignalDisplay(
     val freshness: Freshness,
     val age: AgeText,
     val mock: Boolean,
+    // False while no record of this id ever arrived on this link (an older adapter firmware): optional tiles are then not drawn
+    val received: Boolean = true,
+    // The physical value while FRESH or STALE (null otherwise), for the models of the Charge and Battery tabs
+    val value: Double? = null,
 )
 
 object SignalFormat {
@@ -213,9 +238,10 @@ object SignalFormat {
 
     // Display data for one signal. A missing signal is UNAVAILABLE with no text
     fun display(def: SignalDef, s: SignalState?, nowMs: Long, profile: PollProfile?): SignalDisplay {
-        if (s == null) return SignalDisplay(def.id, null, def.unit, Freshness.UNAVAILABLE, AgeText.Unknown, false)
+        if (s == null) return SignalDisplay(def.id, null, def.unit, Freshness.UNAVAILABLE, AgeText.Unknown, false, received = false)
         val f = s.freshness(nowMs, profile)
         val text = if (f == Freshness.FRESH || f == Freshness.STALE) s.physical?.let { number(def, it) } else null
-        return SignalDisplay(def.id, text, def.unit, f, AgeText.of(s.ageMs(nowMs)), s.isMock)
+        val shown = f == Freshness.FRESH || f == Freshness.STALE
+        return SignalDisplay(def.id, text, def.unit, f, AgeText.of(s.ageMs(nowMs)), s.isMock, value = if (shown) s.physical else null)
     }
 }

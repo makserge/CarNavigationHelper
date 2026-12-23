@@ -1,6 +1,5 @@
 package com.smsoft.carnavigationhelper.diag
 
-import com.smsoft.carnavigationhelper.audio.PathTestPlan
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -41,6 +40,14 @@ class AnnounceDiagTest {
             "other=false,music=true,keeper=true,base=1/false",
         )) assertTrue("$part in $line", line.contains(part))
         assertFalse(line.contains("\n"))
+    }
+
+    @Test
+    fun theLineCarriesTheEngineIdleAndTheWarmLineItsFields() {
+        assertTrue(AnnounceDiag.line(sample().copy(engineIdleMs = 1_200_000)).contains(" engineIdle=1200000ms "))
+        assertTrue(AnnounceDiag.line(sample()).contains(" engineIdle=-ms "))
+        assertEquals("warm render 420ms gap=61000ms", AnnounceDiag.warmLine(420, 61_000))
+        assertEquals("warm render 900ms gap=-ms", AnnounceDiag.warmLine(900, null))
     }
 
     @Test
@@ -102,6 +109,17 @@ class AnnounceDiagTest {
     }
 
     @Test
+    fun theLineSaysVoiceSampleRateAndWhetherTheEnhancerAttached() {
+        val line = AnnounceDiag.line(sample().copy(voice = "de-de-x-nfh-local", sampleRate = 24000, enhancer = "on(+600mB)"))
+        assertTrue(line, line.contains(" voice=de-de-x-nfh-local rate=24000Hz enh=on(+600mB)"))
+        // A voice name with a blank stays one field; nothing known: dashes
+        assertTrue(AnnounceDiag.line(sample().copy(voice = "Some Voice")).contains(" voice=Some_Voice "))
+        val unknown = AnnounceDiag.line(sample())
+        assertTrue(unknown, unknown.contains(" voice=- rate=-Hz enh=-"))
+        assertTrue(AnnounceDiag.line(sample().copy(enhancer = "failed")).contains(" enh=failed "))
+    }
+
+    @Test
     fun unknownValuesAreDashesAndAFallbackNamesItsReason() {
         val line = AnnounceDiag.line(PromptDiag(timeText = "t", route = "SYSTEM_VOICE", priority = "ROUTINE", fallbackReason = "render-deadline", primerToEngineMs = 850))
         assertTrue(line, line.contains("reason=render-deadline"))
@@ -109,12 +127,6 @@ class AnnounceDiagTest {
         assertTrue(line, line.contains("bassStarted=-"))
         assertTrue(line, line.contains("keeper=off"))
         assertTrue(line, line.contains("dev=-"))
-    }
-
-    @Test
-    fun pathTestLineNamesTheParameters() {
-        val line = AnnounceDiag.pathTest("t", 60_000, withKeeper = false, bassStartedBefore = 0, devices = "USB_DEVICE")
-        assertTrue(line, line.contains("pathtest idle=60000ms keeper=off beeps=10 bassStarted=0 dev=USB_DEVICE"))
     }
 
     @Test
@@ -180,79 +192,18 @@ class AnnounceDiagTest {
         assertFalse(io.old.exists())
     }
 
-    // ---- path test plan ----
-
     @Test
-    fun theTestHasTenBeepsAHundredMsApartRisingInPitch() {
-        assertEquals(10, PathTestPlan.BEEPS)
-        assertEquals(100, PathTestPlan.SPACING_MS)
-        for (i in 1 until PathTestPlan.BEEPS) {
-            assertEquals(100, PathTestPlan.startMs(i) - PathTestPlan.startMs(i - 1))
-            assertTrue(PathTestPlan.frequencyHz(i) > PathTestPlan.frequencyHz(i - 1))
-        }
-        assertTrue(PathTestPlan.BEEP_MS < PathTestPlan.SPACING_MS)
-    }
-
-    @Test
-    fun renderedBeepsSitWhereThePlanSaysAndStayBelowFullScale() {
-        val rate = 44100
-        val s = PathTestPlan.render(rate)
-        assertEquals(rate * PathTestPlan.totalMs() / 1000, s.size)
-        assertTrue(s.maxOf { kotlin.math.abs(it) } <= PathTestPlan.AMPLITUDE + 1e-6f)
-        for (i in 0 until PathTestPlan.BEEPS) {
-            val start = rate * PathTestPlan.startMs(i) / 1000
-            val beepEnd = start + rate * PathTestPlan.BEEP_MS / 1000
-            // Energy inside the beep, silence in the gap after it
-            val inside = (start until beepEnd).maxOf { kotlin.math.abs(s[it]) }
-            assertTrue("beep $i", inside > 0.2f)
-            val gapEnd = minOf(s.size, start + rate * PathTestPlan.SPACING_MS / 1000)
-            if (beepEnd + 10 < gapEnd) assertEquals("gap $i", 0f, (beepEnd + 5 until gapEnd).maxOf { kotlin.math.abs(s[it]) }, 0f)
-        }
-    }
-
-    @Test
-    fun theTestCanPlayTheWakePreRollBeforeTheBeepsAsAPromptHasIt() {
-        val rate = 44100
-        val beeps = PathTestPlan.render(rate)
-        val s = PathTestPlan.withWake(beeps, rate, 600)
-        val lead = rate * 600 / 1000
-        assertEquals(lead + beeps.size, s.size)
-        // The pre-roll has the level of the wake tone, far below the beeps; the beeps follow unchanged
-        val pre = s.copyOfRange(0, lead).maxOf { kotlin.math.abs(it) }
-        assertTrue("pre-roll peak $pre", pre > 0.002f && pre < 0.04f)
-        assertTrue(beeps.contentEquals(s.copyOfRange(lead, s.size)))
-        // Without it the beeps are played as they are
-        assertTrue(PathTestPlan.withWake(beeps, rate, 0) === beeps)
-        val line = AnnounceDiag.pathTest("t", 60_000, withKeeper = true, bassStartedBefore = 1, devices = "USB_DEVICE", note = "wake=600ms")
-        assertTrue(line, line.endsWith("keeper=on beeps=10 bassStarted=1 dev=USB_DEVICE wake=600ms"))
-    }
-
-    @Test
-    fun theBeepsStartWithoutAClick() {
-        val s = PathTestPlan.render(44100)
-        assertEquals(0f, s[0], 1e-6f)
-    }
-
-    @Test
-    fun frequenciesAreRecoveredByZeroCrossings() {
-        val rate = 44100
-        val s = PathTestPlan.render(rate)
-        for (i in listOf(0, 4, 9)) {
-            val start = rate * PathTestPlan.startMs(i) / 1000
-            val end = start + rate * PathTestPlan.BEEP_MS / 1000
-            var crossings = 0
-            for (n in start + 1 until end) if ((s[n - 1] < 0) != (s[n] < 0)) crossings++
-            val hz = crossings / 2.0 / (PathTestPlan.BEEP_MS / 1000.0)
-            assertEquals("beep $i", PathTestPlan.frequencyHz(i), hz, 60.0)
-        }
-    }
-
-    @Test
-    fun lostMsFollowsTheCountOfHeardBeeps() {
-        assertEquals(0, PathTestPlan.lostMs(10))
-        assertEquals(300, PathTestPlan.lostMs(7))
-        assertEquals(1000, PathTestPlan.lostMs(0))
-        assertEquals(1000, PathTestPlan.lostMs(-3))
-        assertEquals(listOf(0L, 10_000L, 60_000L, 300_000L), PathTestPlan.IDLE_OPTIONS_MS)
+    fun theLineCarriesTheLevelVolumeFocusAndRoutingFields() {
+        val d = sample().copy(
+            boxVolume = "9/30", focusMode = "plan", outRmsDb = -12.14, outPeakDb = -1.0, gainDb = 8.0, volumePercent = 100,
+            routed = "BUS", ownDuck = "0.80->0.16",
+        )
+        val line = AnnounceDiag.line(d)
+        assertTrue(line, line.contains(" boxVol=9/30 focusMode=plan outRms=-12.1dB peak=-1.0dB gain=8.0dB vol=100% routed=BUS duck=0.80->0.16"))
+        // Gap since the last prompt and music are in the same line
+        assertTrue(line, line.contains("sincePrompt=65000ms"))
+        assertTrue(line, line.contains("ownMusic=false musicActive=false"))
+        val unknown = AnnounceDiag.line(sample())
+        assertTrue(unknown, unknown.contains(" boxVol=- focusMode=- outRms=- peak=- gain=- vol=- routed=- duck=-"))
     }
 }

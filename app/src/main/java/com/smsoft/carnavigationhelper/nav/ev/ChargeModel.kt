@@ -106,7 +106,65 @@ class ChargeModel(private val config: EvConfig = EvConfig()) {
         return ChargeResult(hours * 60.0, battery, battery / eff)
     }
 
+    /**
+     * One integration pass from [fromSoc] up to [maxToSoc]: [ChargeProfile.at] then gives the result of [charge] for any target in
+     * between without integrating again (the planner asks for many targets from the same start).
+     */
+    fun profile(
+        vehicle: VehicleProfile,
+        dc: Boolean,
+        chargerKw: Double,
+        fromSoc: Double,
+        maxToSoc: Double,
+        batteryTempC: Double = 25.0,
+    ): ChargeProfile {
+        val from = fromSoc.coerceIn(0.0, 1.0)
+        val to = maxToSoc.coerceIn(0.0, 1.0)
+        val step = config.curveStepFrac
+        val c = vehicle.capacityKwh
+        fun power(soc: Double): Double =
+            if (chargerKw <= 0.0) 0.0 else if (dc) dcPowerKw(vehicle.curve, soc, batteryTempC, chargerKw) else acPowerKw(soc, chargerKw)
+        val n = if (to <= from) 0 else Math.floor((to - from) / step + 1e-9).toInt()
+        val h = DoubleArray(n + 1)
+        for (k in 1..n) {
+            val p = power(from + (k - 0.5) * step)
+            h[k] = if (h[k - 1].isInfinite() || p <= 0.0) Double.POSITIVE_INFINITY else h[k - 1] + c * step / p
+        }
+        return ChargeProfile(c, from, step, h, ::power, if (dc) config.dcGridEfficiency else config.acGridEfficiency)
+    }
+
+
     /** Battery temperature on arrival at a charger after [driveMinutes] of driving (rough warm-up, design 3.1). */
     fun arrivalBatteryTempC(startTempC: Double, driveMinutes: Double): Double =
         startTempC + min(config.batteryWarmupMaxC, config.batteryWarmupPerMin * max(0.0, driveMinutes))
+}
+
+/**
+ * The charge time from one start SOC to any target up to a maximum, with one integration pass: [at] gives what
+ * [ChargeModel.charge] gives for the same start and target (full steps are summed once, the last partial step is added).
+ */
+class ChargeProfile internal constructor(
+    private val capacityKwh: Double,
+    private val from: Double,
+    private val step: Double,
+    /** hours[k] = hours of the first k full steps (infinite once a step has no power). */
+    private val hours: DoubleArray,
+    private val powerOfPartial: (Double) -> Double,
+    private val gridEfficiency: Double,
+) {
+    fun at(toSoc: Double): ChargeResult {
+        val to = toSoc.coerceIn(0.0, 1.0)
+        if (to <= from) return ChargeResult(0.0, 0.0, 0.0)
+        val span = to - from
+        var k = Math.floor(span / step + 1e-9).toInt().coerceAtMost(hours.size - 1)
+        var h = hours[k]
+        val rest = span - k * step
+        if (rest > 1e-12) {
+            val p = powerOfPartial(from + k * step + rest / 2.0)
+            h += if (p <= 0.0) Double.POSITIVE_INFINITY else capacityKwh * rest / p
+        }
+        val battery = capacityKwh * span
+        if (h.isInfinite()) return ChargeResult(Double.POSITIVE_INFINITY, battery, Double.POSITIVE_INFINITY)
+        return ChargeResult(h * 60.0, battery, battery / gridEfficiency)
+    }
 }

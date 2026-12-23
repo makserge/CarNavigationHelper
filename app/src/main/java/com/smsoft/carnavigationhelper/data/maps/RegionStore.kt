@@ -113,7 +113,15 @@ object RegionStore {
 
     // The kinds of the pack whose file is installed (finished files only, not *.part)
     fun installedKinds(dirs: KindDirs, pack: RegionPack): Set<RegionFileKind> =
-        pack.files.filter { File(dirs(it.kind), it.name).isFile }.map { it.kind }.toSet()
+        pack.files.filter { File(dirs(it.kind), it.name).isFile || (it.kind == RegionFileKind.ROUTING && hasWideRouting(dirs(it.kind))) }
+            .map { it.kind }.toSet()
+
+    // One routing file for all of Central Europe ("centraleurope-<sha8>-tiles.tar", from a USB pack or a group
+    // download) already holds the roads of every region of the list: the region's own routing file is then not missing
+    private val WIDE_ROUTING = Regex("^centraleurope-[0-9a-f]{8}-tiles[.]tar$")
+
+    fun hasWideRouting(routingDir: File): Boolean =
+        routingDir.listFiles { f -> f.isFile && WIDE_ROUTING.matches(f.name) }?.isNotEmpty() == true
 
     // Removes the files of the pack and leftover partial downloads, except the files for which keep is true (shared
     // with another region that still needs them: neither the file nor a download of it is touched). True when no file

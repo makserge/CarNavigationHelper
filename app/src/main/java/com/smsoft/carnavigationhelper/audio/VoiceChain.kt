@@ -132,7 +132,7 @@ data class VoiceChainParams(
  */
 object VoiceChain {
     /** Raise this whenever the chain or [VoiceChainParams] change: cached prompts of the old chain are not used then. */
-    const val VERSION = 3
+    const val VERSION = 4
 
     /** Frames for the level measurement. */
     private const val FRAME_MS = 20
@@ -141,21 +141,40 @@ object VoiceChain {
     /** Samples this far below the peak count as silence for the trim. */
     private const val TRIM_RANGE_DB = 45.0
 
-    fun process(input: Pcm, p: VoiceChainParams = VoiceChainParams()): Pcm {
+    /** What [processDetailed] measured (for the log of the render and the cache decision). */
+    class Processed(val pcm: Pcm, val inputDb: Double, val gainDb: Double, val outputDb: Double) {
+        /** The result is more than [LOW_LEVEL_DB] under the target: something fooled the normalisation, it is not cached. */
+        fun levelLow(p: VoiceChainParams = VoiceChainParams()): Boolean = outputDb.isFinite() && outputDb < p.targetActiveRmsDb - LOW_LEVEL_DB
+    }
+
+    fun process(input: Pcm, p: VoiceChainParams = VoiceChainParams()): Pcm = processDetailed(input, p).pcm
+
+    fun processDetailed(input: Pcm, p: VoiceChainParams = VoiceChainParams()): Processed {
         val rate = input.sampleRate
-        if (rate <= 0 || input.samples.isEmpty()) return input
+        if (rate <= 0 || input.samples.isEmpty()) return Processed(input, Double.NaN, 0.0, Double.NaN)
         var x = trim(input.samples, rate, p)
-        if (x.isEmpty()) return Pcm(x, rate)
+        if (x.isEmpty()) return Processed(Pcm(x, rate), Double.NaN, 0.0, Double.NaN)
         x = filter(x, VoiceFilters.highPass(p.highPassHz, 0.707, rate))
         x = filter(x, Biquad.peaking(p.presenceHz, p.presenceDb, p.presenceQ, rate))
         val level = activeRmsDb(x, rate)
-        if (level.isFinite()) scale(x, Gain.linear(min(p.targetActiveRmsDb - level, p.maxBoostDb)))
+        var applied = 0.0
+        if (level.isFinite()) {
+            applied = min(p.targetActiveRmsDb - level, p.maxBoostDb)
+            scale(x, Gain.linear(applied))
+        }
         compress(x, rate, p)
         val after = activeRmsDb(x, rate)
-        if (after.isFinite()) scale(x, Gain.linear(min(p.targetActiveRmsDb - after, p.maxBoostDb)))
+        if (after.isFinite()) {
+            val g = min(p.targetActiveRmsDb - after, p.maxBoostDb)
+            applied += g
+            scale(x, Gain.linear(g))
+        }
         limit(x, rate, 0.0)
-        return Pcm(x, rate)
+        return Processed(Pcm(x, rate), level, applied, activeRmsDb(x, rate))
     }
+
+    /** A render this far under the target level is not cached (dB). */
+    const val LOW_LEVEL_DB = 3.0
 
     /**
      * What is played: [leadInMs] of silence, then the prompt raised by [gainDb] (the "voice gain" setting) with a
@@ -169,6 +188,8 @@ object VoiceChain {
         val out = FloatArray(lead + prompt.samples.size)
         System.arraycopy(prompt.samples, 0, out, lead, prompt.samples.size)
         if (rate > 0) limit(out, rate, gainDb)
+        // Whatever the cache holds, the played prompt starts and ends on exactly 0 (no click at the first or last sample)
+        if (rate > 0) PcmEdges.fade(out, lead, out.size, rate)
         if (wake && lead > 0) WakeSignal.fill(out, 0, lead, rate, wakeGain)
         return out
     }
@@ -185,10 +206,14 @@ object VoiceChain {
             energies.add(sum / (end - i))
             i = end
         }
-        val loudest = energies.maxOrNull() ?: return Double.NEGATIVE_INFINITY
-        if (loudest <= 0.0) return Double.NEGATIVE_INFINITY
-        val floor = loudest * 10.0.pow(-ACTIVE_RANGE_DB / 10.0)
-        val active = energies.filter { it >= floor }
+        if (energies.isEmpty()) return Double.NEGATIVE_INFINITY
+        // The reference is the 95th percentile of the frame energies, not the loudest frame: one click in an engine
+        // file must not make the speech count as "pause". Frames above the reference count with the reference only.
+        val sorted = energies.sorted()
+        val ref = sorted[((sorted.size - 1) * 0.95).toInt()]
+        if (ref <= 0.0) return Double.NEGATIVE_INFINITY
+        val floor = ref * 10.0.pow(-ACTIVE_RANGE_DB / 10.0)
+        val active = energies.filter { it >= floor }.map { min(it, ref) }
         return 10.0 * log10(active.average())
     }
 
@@ -327,5 +352,32 @@ object VoiceFilters {
         var sum = 0.0
         for (v in x) sum += v.toDouble() * v
         return 20.0 * log10(sqrt(sum / x.size))
+    }
+}
+
+/**
+ * Linear fade-in and fade-out of a sample range (pure, unit-tested): a prompt that starts or ends on a non-zero
+ * sample is a step for the speaker and the head unit (a pop). The ramps are short, so no latency is added.
+ */
+object PcmEdges {
+    const val FADE_IN_MS = 8
+    const val FADE_OUT_MS = 10
+
+    /**
+     * In [x] over [from] until [to] (exclusive): the first sample becomes 0 and rises linearly to full level over
+     * [fadeInMs], the last sample becomes 0 and the level falls linearly over [fadeOutMs]. Ramps are limited to half
+     * of the range each; the rest of [x] is untouched.
+     */
+    fun fade(x: FloatArray, from: Int, to: Int, rate: Int, fadeInMs: Int = FADE_IN_MS, fadeOutMs: Int = FADE_OUT_MS) {
+        val a = from.coerceIn(0, x.size)
+        val b = to.coerceIn(a, x.size)
+        val len = b - a
+        if (len <= 0 || rate <= 0) return
+        val inN = minOf(len / 2, (fadeInMs.coerceAtLeast(0).toLong() * rate / 1000).toInt())
+        val outN = minOf(len / 2, (fadeOutMs.coerceAtLeast(0).toLong() * rate / 1000).toInt())
+        for (k in 0 until inN) x[a + k] *= k.toFloat() / inN
+        for (k in 0 until outN) x[b - 1 - k] *= k.toFloat() / outN
+        if (inN == 0) x[a] = 0f
+        if (outN == 0) x[b - 1] = 0f
     }
 }

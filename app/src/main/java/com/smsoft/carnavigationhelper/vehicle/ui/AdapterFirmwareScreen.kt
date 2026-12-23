@@ -44,6 +44,18 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.smsoft.carnavigationhelper.R
+import com.smsoft.carnavigationhelper.ui.composable.ActionButtons
+import com.smsoft.carnavigationhelper.ui.composable.Notice
+import com.smsoft.carnavigationhelper.ui.composable.RadioGroup
+import com.smsoft.carnavigationhelper.ui.composable.RadioRow
+import com.smsoft.carnavigationhelper.ui.composable.SettingsBottomBar
+import com.smsoft.carnavigationhelper.ui.composable.SettingsButton
+import com.smsoft.carnavigationhelper.ui.composable.SettingsDescription
+import com.smsoft.carnavigationhelper.ui.composable.SettingsDimens
+import com.smsoft.carnavigationhelper.ui.composable.SettingsHeader
+import com.smsoft.carnavigationhelper.ui.composable.SettingsTone
+import com.smsoft.carnavigationhelper.ui.composable.StatusLine
+import com.smsoft.carnavigationhelper.ui.composable.ThickProgressBar
 import com.smsoft.carnavigationhelper.vehicle.ota.OtaBlocker
 import com.smsoft.carnavigationhelper.vehicle.ota.OtaFormat
 import com.smsoft.carnavigationhelper.vehicle.ota.OtaInfo
@@ -57,9 +69,6 @@ import com.smsoft.carnavigationhelper.vehicle.ota.OtaProgress
 import com.smsoft.carnavigationhelper.vehicle.ota.OtaRunPhase
 import com.smsoft.carnavigationhelper.vehicle.ota.OtaSource
 import com.smsoft.carnavigationhelper.vehicle.ota.OtaVersionText
-
-private const val BUTTON_DP = 64
-private const val ROW_MIN_DP = 64
 
 // Settings > Vehicle > Adapter firmware (over-the-air update of the CAN adapter, OTA_PROTOCOL.md CONTRACT v3).
 // Plain and large, like the USB import: the adapter, the packages, the safety box, and the bottom bar with Start / Cancel.
@@ -76,14 +85,14 @@ fun AdapterFirmwareContent(modifier: Modifier = Modifier) {
                 .weight(1f)
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp, vertical = 8.dp),
+                .padding(horizontal = SettingsDimens.PagePad, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text(stringResource(R.string.ota_intro), style = MaterialTheme.typography.bodyMedium)
+            SettingsDescription(stringResource(R.string.ota_intro), maxLines = Int.MAX_VALUE)
             when (run.phase) {
                 OtaRunPhase.QUEUED, OtaRunPhase.RUNNING -> {
                     RunningCard(run.packageName, run.targetVersion, run.progress, queued = run.phase == OtaRunPhase.QUEUED)
-                    Notice(stringResource(R.string.ota_safety_text))
+                    Notice(stringResource(R.string.ota_safety_text), SettingsTone.Neutral)
                 }
                 OtaRunPhase.FINISHED -> ResultCard(run.outcome, run.targetVersion, s.packages)
                 OtaRunPhase.IDLE -> {
@@ -92,47 +101,65 @@ fun AdapterFirmwareContent(modifier: Modifier = Modifier) {
                     PackagesSection(
                         s.packages, s.selected, s.info, s.folders, onSelect = viewModel::select, onRescan = viewModel::rescan,
                     )
-                    if (s.mockWarning) Notice(stringResource(R.string.ota_mock_warning), error = true)
+                    if (s.mockWarning) FwNotice(stringResource(R.string.ota_mock_warning), error = true)
                     SafetySection(s.confirmed, onChange = viewModel::setConfirmed, noVehicleData = s.noVehicleData)
                 }
             }
         }
-        BottomBar {
+        SettingsBottomBar {
             when (run.phase) {
-                OtaRunPhase.QUEUED, OtaRunPhase.RUNNING -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                OtaRunPhase.QUEUED, OtaRunPhase.RUNNING -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     // No Cancel once FINISH is sent: the adapter may activate the new image, a cancel could not undo that
                     val cancelAllowed = run.phase == OtaRunPhase.QUEUED || run.progress.cancelAllowed
                     Text(
                         stringResource(if (cancelAllowed) R.string.ota_do_not_drive else R.string.ota_no_cancel_now),
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.fillMaxWidth(),
                         style = MaterialTheme.typography.bodyLarge,
                     )
                     if (cancelAllowed) {
-                        OutlinedButton(onClick = viewModel::cancel, modifier = Modifier.height(BUTTON_DP.dp).widthIn(min = 160.dp), border = outline()) {
-                            Text(stringResource(R.string.ota_cancel), style = MaterialTheme.typography.titleMedium, maxLines = 1)
-                        }
+                        SettingsButton(
+                            text = stringResource(R.string.ota_cancel),
+                            onClick = viewModel::cancel,
+                            modifier = Modifier.fillMaxWidth().heightIn(min = SettingsDimens.BarButton),
+                        )
                     }
                 }
                 OtaRunPhase.FINISHED -> Row(verticalAlignment = Alignment.CenterVertically) {
                     Spacer(Modifier.weight(1f))
-                    Button(onClick = viewModel::clearResult, modifier = Modifier.height(BUTTON_DP.dp).widthIn(min = 160.dp)) {
-                        Text(stringResource(R.string.ota_ok), style = MaterialTheme.typography.titleMedium)
-                    }
-                }
-                OtaRunPhase.IDLE -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(
-                        text = s.startProblem?.let { problemText(it, 0) } ?: blockerLine(s),
-                        modifier = Modifier.weight(1f),
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = if (s.startProblem != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
-                        maxLines = 3,
+                    SettingsButton(
+                        text = stringResource(R.string.ota_ok),
+                        onClick = viewModel::clearResult,
+                        primary = true,
+                        modifier = Modifier.heightIn(min = SettingsDimens.BarButton).widthIn(min = 160.dp),
                     )
-                    Button(
-                        onClick = viewModel::start,
-                        enabled = s.blocker == null,
-                        modifier = Modifier.height(BUTTON_DP.dp).widthIn(min = 200.dp),
-                    ) {
-                        Text(stringResource(R.string.ota_start), style = MaterialTheme.typography.titleMedium, maxLines = 1)
+                }
+                OtaRunPhase.IDLE -> androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val wide = maxWidth > 600.dp
+                    val line: @Composable (Modifier) -> Unit = { m ->
+                        Text(
+                            text = s.startProblem?.let { problemText(it, 0) } ?: blockerLine(s),
+                            modifier = m,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = if (s.startProblem != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                            maxLines = 3,
+                        )
+                    }
+                    val start: @Composable (Modifier) -> Unit = { m ->
+                        SettingsButton(
+                            text = stringResource(R.string.ota_start),
+                            onClick = viewModel::start,
+                            primary = true,
+                            enabled = s.blocker == null,
+                            modifier = m.heightIn(min = SettingsDimens.BarButton),
+                        )
+                    }
+                    // Wide (car) screens: text and button side by side, the bar stays one row high
+                    if (wide) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                        line(Modifier.weight(1f))
+                        start(Modifier.widthIn(min = 200.dp))
+                    } else Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        line(Modifier.fillMaxWidth())
+                        start(Modifier.fillMaxWidth())
                     }
                 }
             }
@@ -140,57 +167,36 @@ fun AdapterFirmwareContent(modifier: Modifier = Modifier) {
     }
 }
 
+// Neutral (outline) frame for a note, error frame for a problem: the text is always readable without colour
 @Composable
-private fun outline() = BorderStroke(2.dp, MaterialTheme.colorScheme.outline)
-
-@Composable
-private fun BottomBar(content: @Composable () -> Unit) {
-    Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerLow)) {
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        Box(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp)) { content() }
-    }
-}
-
-@Composable
-private fun SectionTitle(text: String) {
-    Text(text, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp))
-}
-
-// A framed note: the text is always readable without colour
-@Composable
-private fun Notice(text: String, error: Boolean = false) {
-    val color = if (error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outline
-    Box(Modifier.fillMaxWidth().border(BorderStroke(2.dp, color), RoundedCornerShape(12.dp)).padding(12.dp)) {
-        Text(text, style = MaterialTheme.typography.bodyLarge, color = if (error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
-    }
+private fun FwNotice(text: String, error: Boolean = false) {
+    Notice(text, if (error) SettingsTone.Error else SettingsTone.Neutral)
 }
 
 @Composable
 private fun AdapterSection(s: FirmwareUiState, onCheck: () -> Unit) {
-    SectionTitle(stringResource(R.string.ota_adapter_title))
+    SettingsHeader(stringResource(R.string.ota_adapter_title))
     val info = s.info
     when {
         s.choice != com.smsoft.carnavigationhelper.vehicle.AdapterChoice.REAL ->
             Text(stringResource(R.string.ota_blocker_mock), style = MaterialTheme.typography.bodyLarge)
         !s.paired -> Text(stringResource(R.string.ota_blocker_not_paired), style = MaterialTheme.typography.bodyLarge)
         else -> {
-            Text(stringResource(R.string.vehicle_adapter_paired, s.adapterName ?: ""), style = MaterialTheme.typography.bodyLarge)
+            StatusLine(stringResource(R.string.vehicle_adapter_paired, s.adapterName ?: ""), SettingsTone.Ok)
             when {
-                s.checking -> Text(stringResource(R.string.ota_checking), style = MaterialTheme.typography.bodyLarge)
-                s.checkProblem != null -> Notice(problemText(s.checkProblem, s.checkProblemCode), error = true)
-                info == null -> Text(stringResource(R.string.ota_not_checked), style = MaterialTheme.typography.bodyLarge)
+                s.checking -> StatusLine(stringResource(R.string.ota_checking))
+                s.checkProblem != null -> FwNotice(problemText(s.checkProblem, s.checkProblemCode), error = true)
+                info == null -> StatusLine(stringResource(R.string.ota_not_checked))
                 else -> InfoLines(info, s.packages)
             }
-            if (s.navigating) Text(stringResource(R.string.ota_blocker_navigating), style = MaterialTheme.typography.bodyMedium)
-            OutlinedButton(
-                onClick = onCheck,
-                enabled = s.canCheck,
-                modifier = Modifier.heightIn(min = BUTTON_DP.dp),
-                border = outline(),
-            ) {
-                Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(26.dp))
-                Spacer(Modifier.size(8.dp))
-                Text(stringResource(R.string.ota_check), maxLines = 1)
+            if (s.navigating) StatusLine(stringResource(R.string.ota_blocker_navigating), SettingsTone.Notice)
+            ActionButtons {
+                SettingsButton(
+                    text = stringResource(R.string.ota_check),
+                    onClick = onCheck,
+                    icon = Icons.Default.Refresh,
+                    enabled = s.canCheck,
+                )
             }
         }
     }
@@ -216,7 +222,7 @@ private fun InfoLines(info: OtaInfo, packages: List<OtaPackageEntry>) {
 // The window is opened on the adapter itself (OTA_PROTOCOL.md section 7): the exact steps
 @Composable
 private fun WindowHelp() {
-    Notice(stringResource(R.string.ota_window_help_title) + "\n" + stringResource(R.string.ota_window_help))
+    FwNotice(stringResource(R.string.ota_window_help_title) + "\n" + stringResource(R.string.ota_window_help))
 }
 
 @Composable
@@ -228,19 +234,17 @@ private fun PackagesSection(
     onSelect: (OtaPackageEntry) -> Unit,
     onRescan: () -> Unit,
 ) {
-    SectionTitle(stringResource(R.string.ota_packages_title))
+    SettingsHeader(stringResource(R.string.ota_packages_title))
     if (packages.isEmpty()) {
         Text(stringResource(R.string.ota_no_packages), style = MaterialTheme.typography.bodyLarge)
     }
-    packages.forEach { entry -> PackageRow(entry, entry == selected, info, onSelect) }
-    Text(
+    RadioGroup { packages.forEach { entry -> PackageRow(entry, entry == selected, info, onSelect) } }
+    SettingsDescription(
         stringResource(R.string.ota_folder_hint, OtaFormat.EXTENSION, folders.joinToString("\n")),
-        style = MaterialTheme.typography.bodySmall,
+        maxLines = Int.MAX_VALUE,
     )
-    OutlinedButton(onClick = onRescan, modifier = Modifier.heightIn(min = BUTTON_DP.dp), border = outline()) {
-        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(26.dp))
-        Spacer(Modifier.size(8.dp))
-        Text(stringResource(R.string.ota_rescan), maxLines = 1)
+    ActionButtons {
+        SettingsButton(text = stringResource(R.string.ota_rescan), onClick = onRescan, icon = Icons.Default.Refresh)
     }
 }
 
@@ -255,28 +259,21 @@ private fun PackageRow(entry: OtaPackageEntry, selected: Boolean, info: OtaInfo?
         entry.isNewerThan(info) -> stringResource(R.string.ota_chip_newer)
         else -> stringResource(R.string.ota_chip_not_newer)
     }
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .heightIn(min = ROW_MIN_DP.dp)
-            .selectable(selected = selected, enabled = entry.usable, role = Role.RadioButton, onClick = { onSelect(entry) })
-            .padding(vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        RadioButton(selected = selected, onClick = null, enabled = entry.usable)
-        Column(Modifier.padding(start = 12.dp)) {
-            Text(
-                header?.let { stringResource(R.string.ota_pkg_title, it.versionStr, OtaFormat.boardName(it.boardId)) } ?: entry.name,
-                style = MaterialTheme.typography.titleSmall,
-            )
-            Text(
-                stringResource(R.string.ota_pkg_detail, entry.name, formatBytes(entry.size), sourceText(entry.source)) +
-                    if (header?.testKey == true) " - " + stringResource(R.string.ota_chip_test_key) else "",
-                style = MaterialTheme.typography.bodySmall,
-            )
-            if (chip.isNotEmpty()) {
-                Text(chip, style = MaterialTheme.typography.bodyMedium, color = if (entry.problem != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
-            }
+    RadioRow(
+        text = header?.let { stringResource(R.string.ota_pkg_title, it.versionStr, OtaFormat.boardName(it.boardId)) } ?: entry.name,
+        selected = selected,
+        enabled = entry.usable,
+        onClick = { onSelect(entry) },
+    )
+    // Under the radio text (24 dp button + 12 dp gap): the file details and the state of the package
+    Column(Modifier.padding(start = 36.dp, bottom = 4.dp)) {
+        SettingsDescription(
+            stringResource(R.string.ota_pkg_detail, entry.name, formatBytes(entry.size), sourceText(entry.source)) +
+                if (header?.testKey == true) " - " + stringResource(R.string.ota_chip_test_key) else "",
+            maxLines = Int.MAX_VALUE,
+        )
+        if (chip.isNotEmpty()) {
+            StatusLine(chip, if (entry.problem != null) SettingsTone.Error else SettingsTone.Neutral)
         }
     }
 }
@@ -292,13 +289,13 @@ private fun sourceText(source: OtaSource): String = stringResource(
 
 @Composable
 private fun SafetySection(confirmed: Boolean, onChange: (Boolean) -> Unit, noVehicleData: Boolean) {
-    SectionTitle(stringResource(R.string.ota_safety_title))
+    SettingsHeader(stringResource(R.string.ota_safety_title))
     Text(stringResource(R.string.ota_safety_text), style = MaterialTheme.typography.bodyLarge)
-    if (noVehicleData) Text(stringResource(R.string.ota_no_vehicle_data), style = MaterialTheme.typography.bodyMedium)
+    if (noVehicleData) StatusLine(stringResource(R.string.ota_no_vehicle_data), SettingsTone.Notice)
     Row(
         Modifier
             .fillMaxWidth()
-            .heightIn(min = ROW_MIN_DP.dp)
+            .heightIn(min = SettingsDimens.RowMin)
             .toggleable(value = confirmed, role = Role.Checkbox, onValueChange = onChange),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -325,13 +322,13 @@ private fun blockerLine(s: FirmwareUiState): String = when (val b = s.blocker) {
 @Composable
 private fun RunningCard(name: String, target: String, p: OtaProgress, queued: Boolean) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        SectionTitle(stringResource(R.string.ota_running_title, target.ifEmpty { name }))
+        SettingsHeader(stringResource(R.string.ota_running_title, target.ifEmpty { name }))
         Text(
             if (queued) stringResource(R.string.ota_phase_queued) else phaseText(p.phase),
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.SemiBold,
         )
-        ProgressBar(if (p.totalBytes > 0 && p.phase == OtaPhase.STREAMING) p.ackedBytes.toFloat() / p.totalBytes else null)
+        ThickProgressBar(if (p.totalBytes > 0 && p.phase == OtaPhase.STREAMING) p.ackedBytes.toFloat() / p.totalBytes else null)
         if (p.totalBytes > 0) {
             Text(
                 stringResource(R.string.ota_progress_line, p.percent, formatBytes(p.ackedBytes), formatBytes(p.totalBytes)),
@@ -346,7 +343,7 @@ private fun RunningCard(name: String, target: String, p: OtaProgress, queued: Bo
         }
         if (p.resumes > 0) Text(stringResource(R.string.ota_resumes, p.resumes), style = MaterialTheme.typography.bodyMedium)
         // CONTRACT v3: FINISH refused by an interlock; nothing is activated, the client asks again, Cancel is offered
-        if (p.phase == OtaPhase.FINISH_WAIT && p.blocker != null) Notice(problemText(p.blocker, p.blockerCode), error = true)
+        if (p.phase == OtaPhase.FINISH_WAIT && p.blocker != null) FwNotice(problemText(p.blocker, p.blockerCode), error = true)
     }
 }
 
@@ -355,36 +352,21 @@ private fun etaText(sec: Long): String =
     if (sec >= 60) stringResource(R.string.ota_eta_min, sec / 60, sec % 60) else stringResource(R.string.ota_eta_s, sec)
 
 @Composable
-private fun ProgressBar(fraction: Float?) {
-    val shape = RoundedCornerShape(percent = 50)
-    val colors = MaterialTheme.colorScheme
-    Box(Modifier.fillMaxWidth().height(14.dp).clip(shape).background(colors.surfaceContainerHighest)) {
-        if (fraction == null) {
-            androidx.compose.material3.LinearProgressIndicator(
-                modifier = Modifier.fillMaxSize(), color = colors.primary, trackColor = colors.surfaceContainerHighest,
-            )
-        } else {
-            Box(Modifier.fillMaxHeight().fillMaxWidth(fraction.coerceIn(0f, 1f)).background(colors.primary, shape))
-        }
-    }
-}
-
-@Composable
 private fun ResultCard(outcome: OtaOutcome?, target: String, packages: List<OtaPackageEntry>) {
-    SectionTitle(stringResource(R.string.ota_result_title))
+    SettingsHeader(stringResource(R.string.ota_result_title))
     when (outcome) {
-        is OtaOutcome.Updated -> Notice(stringResource(R.string.ota_result_updated, outcome.versionStr.ifEmpty { outcome.fwVersion.toString() }))
-        is OtaOutcome.RolledBack -> Notice(stringResource(R.string.ota_result_rolled_back, OtaVersionText.of(outcome.runningVersion, packages)), error = true)
-        is OtaOutcome.Unconfirmed -> Notice(stringResource(R.string.ota_result_unconfirmed, target.ifEmpty { outcome.fwVersion.toString() }), error = true)
+        is OtaOutcome.Updated -> FwNotice(stringResource(R.string.ota_result_updated, outcome.versionStr.ifEmpty { outcome.fwVersion.toString() }))
+        is OtaOutcome.RolledBack -> FwNotice(stringResource(R.string.ota_result_rolled_back, OtaVersionText.of(outcome.runningVersion, packages)), error = true)
+        is OtaOutcome.Unconfirmed -> FwNotice(stringResource(R.string.ota_result_unconfirmed, target.ifEmpty { outcome.fwVersion.toString() }), error = true)
         is OtaOutcome.Activated -> {
-            Notice(stringResource(R.string.ota_result_activated, target.ifEmpty { outcome.fwVersion.toString() }), error = true)
+            FwNotice(stringResource(R.string.ota_result_activated, target.ifEmpty { outcome.fwVersion.toString() }), error = true)
             if (outcome.reason != null) {
                 Text(stringResource(R.string.ota_result_not_restarted, problemText(outcome.reason, outcome.code)), style = MaterialTheme.typography.bodyLarge)
             }
         }
-        OtaOutcome.Aborted -> Notice(stringResource(R.string.ota_result_aborted))
+        OtaOutcome.Aborted -> FwNotice(stringResource(R.string.ota_result_aborted))
         is OtaOutcome.Failed -> {
-            Notice(stringResource(R.string.ota_result_failed, problemText(outcome.problem, outcome.code)), error = true)
+            FwNotice(stringResource(R.string.ota_result_failed, problemText(outcome.problem, outcome.code)), error = true)
             if (outcome.newImageMayRun) Text(stringResource(R.string.ota_result_may_run), style = MaterialTheme.typography.bodyLarge)
             else Text(stringResource(R.string.ota_result_old_kept), style = MaterialTheme.typography.bodyLarge)
         }

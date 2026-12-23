@@ -61,6 +61,21 @@ data class ReplacePlan(val seekToMs: Long?, val play: Boolean)
 
 // Pure decisions of the player, kept apart so they can be unit-tested without BASS or Android
 object PlaybackRules {
+    // Whether another app's duck still applies after the player gave its own focus back: no (no AUDIOFOCUS_GAIN follows
+    // an abandon, so the flag would stay set until the next prompt ended)
+    @Suppress("UNUSED_PARAMETER")
+    fun duckAfterAbandon(duckBefore: Boolean): Boolean = false
+
+    // The duration the timeline shows for a queue item (ms, null = unknown). The stored one (the tag, read at the scan)
+    // for every item, whether it is loaded or not: a duration that changed when an item became the loaded one made two
+    // timeline changes per song change, and with a big queue each one pushes the whole queue to the platform session.
+    // Only a song with no stored duration shows the one of its stream, and only while it is loaded
+    fun itemDurationMs(storedMs: Long, streamMs: Long?, isCurrent: Boolean): Long? = when {
+        storedMs > 0 -> storedMs
+        isCurrent && streamMs != null && streamMs > 0 -> streamMs
+        else -> null
+    }
+
     // One attempt opens at most this many songs in a row, on the main thread. A failed open costs one binder call to
     // the documents provider plus a BASS probe, which we estimate at 1 to 25 ms even on a slow SD card. So 20 songs
     // keep the main thread busy for half a second at worst, far below the 5 s after which Android reports the app as
@@ -97,6 +112,18 @@ object PlaybackRules {
             failure = mostTelling ?: OpenFailure.UNPLAYABLE,
             reachedEnd = last == queueSize - 1,
         )
+    }
+
+    // The queue indices whose loudness is measured, in this order: the loaded song, then what plays after it. With
+    // shuffle that is the next song of the play order (shuffleNextIndex, null at its end), else the next `ahead` songs
+    // of the queue
+    fun measureOrder(currentIndex: Int, queueSize: Int, shuffle: Boolean, shuffleNextIndex: Int?, ahead: Int): List<Int> {
+        if (currentIndex !in 0 until queueSize) return emptyList()
+        if (shuffle) {
+            val next = shuffleNextIndex?.takeIf { it in 0 until queueSize && it != currentIndex }
+            return listOfNotNull(currentIndex, next)
+        }
+        return (currentIndex..minOf(currentIndex + ahead.coerceAtLeast(0), queueSize - 1)).toList()
     }
 
     // Play and prepare try the queue again when no stream is open although there are songs: the last attempt found no

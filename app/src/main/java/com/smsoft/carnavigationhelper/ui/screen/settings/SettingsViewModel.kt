@@ -85,14 +85,41 @@ class SettingsViewModel @Inject constructor(
         speaker.setKeepPathAwake(enabled)
     }
 
-    /** Where the prompts play: the navigation stream (default) or the old BASS output. */
-    val promptOutput: Flow<com.smsoft.carnavigationhelper.nav.PromptOutputMode>
-        get() = userPreferencesRepository.promptOutputFlow
+    /** Whether the prompts take the audio focus (default: the plan, none next to the own music). */
+    val focusMode: Flow<com.smsoft.carnavigationhelper.nav.FocusMode>
+        get() = userPreferencesRepository.focusModeFlow
 
-    suspend fun setPromptOutput(mode: com.smsoft.carnavigationhelper.nav.PromptOutputMode) {
-        userPreferencesRepository.setPromptOutput(mode)
-        speaker.setPromptOutput(mode)
+    suspend fun setFocusMode(mode: com.smsoft.carnavigationhelper.nav.FocusMode) {
+        userPreferencesRepository.setFocusMode(mode)
+        speaker.setFocusMode(mode)
     }
+
+    val guidanceKeepAlive: Flow<Boolean>
+        get() = userPreferencesRepository.guidanceKeepAliveFlow
+
+    suspend fun setGuidanceKeepAlive(enabled: Boolean) {
+        userPreferencesRepository.setGuidanceKeepAlive(enabled)
+        speaker.setGuidanceKeepAlive(enabled)
+    }
+
+    /** Test switches of the quiet-prompt experiments (cold start next to music, boost in samples, keep-alive level). */
+    val audioTestFlags: Flow<com.smsoft.carnavigationhelper.nav.AudioTestFlags>
+        get() = userPreferencesRepository.audioTestFlagsFlow
+
+    suspend fun setAudioTestFlags(flags: com.smsoft.carnavigationhelper.nav.AudioTestFlags) {
+        userPreferencesRepository.setAudioTestFlags(flags)
+        speaker.setAudioTestFlags(flags)
+    }
+
+    /** Parked test: the same test prompt at gaps of 10 s, 30 s, 90 s and 5 min; each one is logged with its fields. */
+    suspend fun startParkedTest() {
+        val language = NavLanguage.fromTag(userPreferencesRepository.navLanguageFlow.first())
+        speaker.setVolume(userPreferencesRepository.voiceVolumeFlow.first())
+        speaker.setVoiceSelection(userPreferencesRepository.voiceSelectionFlow.first())
+        speaker.startParkedTest(VoiceTestPhrase.text(language), language)
+    }
+
+    fun stopParkedTest() = speaker.stopParkedTest()
 
     /** Extra voice gain in dB (0..12). */
     val voiceGainDb: Flow<Double>
@@ -197,6 +224,16 @@ class SettingsViewModel @Inject constructor(
 
     val showSpeedLimit: Flow<Boolean>
         get() = userPreferencesRepository.showSpeedLimitFlow
+
+    val routeOptions: Flow<com.smsoft.carnavigationhelper.nav.RouteOptions>
+        get() = userPreferencesRepository.routeOptionsFlow
+
+    suspend fun setRouteType(type: com.smsoft.carnavigationhelper.nav.RouteType) = userPreferencesRepository.setRouteType(type)
+    suspend fun setRouteAvoidTolls(avoid: Boolean) = userPreferencesRepository.setRouteAvoidTolls(avoid)
+    suspend fun setRouteAvoidUnpaved(avoid: Boolean) = userPreferencesRepository.setRouteAvoidUnpaved(avoid)
+    suspend fun setRoutePreferNumbered(prefer: Boolean) = userPreferencesRepository.setRoutePreferNumbered(prefer)
+    suspend fun setRouteAvoidFerries(avoid: Boolean) = userPreferencesRepository.setRouteAvoidFerries(avoid)
+    suspend fun setRouteAvoidMotorways(avoid: Boolean) = userPreferencesRepository.setRouteAvoidMotorways(avoid)
 
     suspend fun setShowSpeedLimit(enabled: Boolean) {
         userPreferencesRepository.setShowSpeedLimit(enabled)

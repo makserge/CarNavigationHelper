@@ -138,7 +138,7 @@ class PathWakeTest {
     @Test
     fun thePrompterAsksForTheDelayOnEveryUpdate() {
         val maneuver = Maneuver(
-            type = 1, instruction = "Turn.", verbalPre = "Turn onto the road.", verbalPost = null,
+            type = 1, instruction = "Turn.", verbalPre = "Turn onto the road.", verbalPost = null, verbalSuccinct = "Turn.",
             streetNames = emptyList(), lengthMeters = 3000.0, timeSeconds = 100.0, beginShapeIndex = 0, endShapeIndex = 1,
         )
         val route = Route(shape = emptyList(), maneuvers = listOf(maneuver), distanceMeters = 3000.0, durationSeconds = 100.0)
@@ -154,8 +154,8 @@ class PathWakeTest {
         }
         val usual = firstPromptAt(0.0)
         val woken = firstPromptAt(0.45)
-        // Far at 30 m/s with a 2 s phrase: 33 s of travel
-        assertEquals(990.0, usual, 1.0)
+        // Far at 30 m/s with a 2 s phrase: 30 s lead + 2 s + 1.4 s latency of travel
+        assertEquals(1002.0, usual, 1.0)
         // 0.45 s at 30 m/s: the prompt comes 13.5 m earlier
         assertEquals(13.5, woken - usual, 1.01)
     }

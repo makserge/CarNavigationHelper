@@ -96,14 +96,62 @@ data class EvConfig(
     val socBucketFrac: Double = 0.02,
     val valueOfTimeEurPerHour: Double = 15.0,
     val fewestStopsWeight: Double = 1_000_000.0,
+    /**
+     * "Fewest stops" may charge the LAST stop before the destination up to this SOC, even above the user's maximum charge
+     * target (fewer stops, one long final charge). Every other stop keeps the user's target.
+     */
+    val fewestStopsMaxChargeFrac: Double = 1.0,
 
     // --- Decision 2026-11-12: prices come from the user's operator settings ---
     /** Used for ranking when the user entered no default tariff; results are flagged "price estimated". */
     val fallbackDcEurPerKwh: Double = 0.59,
     val fallbackAcEurPerKwh: Double = 0.45,
     /** Operator mode adjustments, deliberately smaller than the cost of an extra stop so they never add a stop alone. */
-    val preferBonusEur: Double = 0.5,
+    val preferBonusEur: Double = PREFER_WORTH_MINUTES * 15.0 / 60.0,
     val avoidPenaltyEur: Double = 5.0,
-    val preferBonusMin: Double = 1.0,
+    val preferBonusMin: Double = PREFER_WORTH_MINUTES,
+    /** The preferred-operator bonus is this share of the charging minutes of the stop, capped at [preferBonusMin] (and [preferBonusEur]). */
+    val preferShareOfCharge: Double = 0.30,
     val avoidPenaltyMin: Double = 20.0,
-)
+    /** A preferred operator (or one the user has a card for) is cheaper by this share of the stop cost in the cheapest plan, on top of [preferBonusEur]. */
+    val preferDiscountFrac: Double = 0.10,
+    /** A preferred operator counts this much more in the choice of the sites kept per 10 km (kW equivalent). */
+    val preferKeepBonusKw: Double = 150.0,
+) {
+    companion object {
+        /**
+         * N: a stop at a preferred operator (or one the user has a card for) wins over a neutral one unless it costs more than N
+         * minutes extra. The euro bonus is worth the same N minutes at the default value of time (15 EUR/h).
+         */
+        const val PREFER_WORTH_MINUTES = 8.0
+    }
+}
+
+/** The user's maximum charge target: a percent choice of [CHOICES], default 80. */
+object MaxCharge {
+    val CHOICES = listOf(70, 80, 90, 100)
+    const val DEFAULT_PERCENT = 80
+
+    /** The nearest allowed percent (a missing or odd stored value gives the default). */
+    fun normalize(percent: Int?): Int = if (percent == null) DEFAULT_PERCENT else CHOICES.minByOrNull { kotlin.math.abs(it - percent) } ?: DEFAULT_PERCENT
+
+    fun fraction(percent: Int?): Double = normalize(percent) / 100.0
+}
+
+/**
+ * The user's home electricity price (EUR/kWh, the currency of the tariffs): the price of the battery energy the trip uses
+ * (charged at home before the trip). Not set = the default tariff AC price applies. Not synced.
+ */
+object HomePrice {
+    /** Highest accepted price; a larger number is a typing error. */
+    const val MAX_EUR_PER_KWH = 10.0
+
+    /** A valid stored price, or null (not set, negative, not finite or above [MAX_EUR_PER_KWH]). */
+    fun normalize(eurPerKwh: Double?): Double? = eurPerKwh?.takeIf { it.isFinite() && it >= 0.0 && it <= MAX_EUR_PER_KWH }
+
+    /** The typed text: blank = not set (Value null), a valid number = Value, anything else = Invalid. */
+    fun parse(text: String): OperatorPrefsEdit.Parsed = when (val r = OperatorPrefsEdit.parsePrice(text)) {
+        is OperatorPrefsEdit.Parsed.Value -> if (r.v == null || normalize(r.v) != null) r else OperatorPrefsEdit.Parsed.Invalid
+        else -> r
+    }
+}

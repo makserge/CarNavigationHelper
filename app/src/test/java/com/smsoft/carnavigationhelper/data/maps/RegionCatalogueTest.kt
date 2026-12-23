@@ -188,6 +188,28 @@ class RegionCatalogueTest {
     }
 
     @Test
+    fun aCentralEuropeRoutingFileCountsAsTheRoutingOfARegion() {
+        val root = java.nio.file.Files.createTempDirectory("packs").toFile()
+        try {
+            val dirs: KindDirs = { File(root, it.dirName).also { d -> d.mkdirs() } }
+            val pack = RegionCatalogue.parsePacks(
+                catalogue(pack("p", file("map", "p.pmtiles"), file("routing", "p.tar", "p.tar"), file("places", "p.sqlite", "p.sqlite")))
+            ).single()
+            File(dirs(RegionFileKind.MAP), "p.pmtiles").writeText("m")
+            File(dirs(RegionFileKind.PLACES), "p.sqlite").writeText("s")
+            assertEquals(PackStatus.PARTIAL, PackState.status(pack, RegionStore.installedKinds(dirs, pack)))
+            // another group's or a malformed name does not count
+            File(dirs(RegionFileKind.ROUTING), "germany-1b010426-tiles.tar").writeText("x")
+            File(dirs(RegionFileKind.ROUTING), "centraleurope-tiles.tar").writeText("x")
+            assertEquals(PackStatus.PARTIAL, PackState.status(pack, RegionStore.installedKinds(dirs, pack)))
+            File(dirs(RegionFileKind.ROUTING), "centraleurope-1b010426-tiles.tar").writeText("x")
+            assertEquals(PackStatus.COMPLETE, PackState.status(pack, RegionStore.installedKinds(dirs, pack)))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
     fun deletePackRemovesAllFilesAndParts() {
         val root = java.nio.file.Files.createTempDirectory("packs").toFile()
         try {

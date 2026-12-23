@@ -75,6 +75,7 @@ import com.smsoft.carnavigationhelper.ui.composable.MapSettingsTab
 import com.smsoft.carnavigationhelper.ui.composable.NavigationSettingsTab
 import com.smsoft.carnavigationhelper.ui.composable.PlayerSettingsPart
 import com.smsoft.carnavigationhelper.ui.composable.RoadEventsSettingsTab
+import com.smsoft.carnavigationhelper.ui.composable.SettingsDimens
 import com.smsoft.carnavigationhelper.ui.composable.SettingsHeader
 import com.smsoft.carnavigationhelper.ui.composable.VoiceSettingsTab
 import com.smsoft.carnavigationhelper.ui.ev.EvSettingsSection
@@ -103,6 +104,9 @@ fun SettingsScreen(
         mutableStateOf(SettingsLaunch.takeStart(initialTab).encode())
     }
     val nav = SettingsNavState.decode(encoded)
+    // The pairing screen of the Vehicle adapter tab takes over the whole pane (its own Back and title)
+    var pairingOpen by rememberSaveable { mutableStateOf(false) }
+    val pairingTakesOver = pairingOpen && nav.detail == null && nav.tab == SettingsTab.VEHICLE
     val focusManager = LocalFocusManager.current
     // A text field of the tab that is left gives up the focus, so the keyboard closes
     val show: (SettingsNavState) -> Unit = { focusManager.clearFocus(); encoded = it.encode() }
@@ -134,17 +138,18 @@ fun SettingsScreen(
                         Modifier.weight(1f).fillMaxHeight()
                             .windowInsetsPadding(bars.only(WindowInsetsSides.End + WindowInsetsSides.Vertical))
                     ) {
-                        PaneHeader(nav, showTabTitle = true, onBack = goBack)
-                        TabContent(nav, viewModel, show, onVehicleAction)
+                        if (!pairingTakesOver) PaneHeader(nav, showTabTitle = true, onBack = goBack)
+                        TabContent(nav, viewModel, show, onVehicleAction, pairingOpen) { pairingOpen = it }
                     }
                 }
             } else {
                 Column(Modifier.fillMaxSize().windowInsetsPadding(bars)) {
-                    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
+                    // A page inside a tab has its own title with Back: the screen title and the tabs would double it
+                    if (nav.detail == null && !pairingTakesOver) Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
                         BackButton(onBack)
                         Text(stringResource(R.string.settings), style = MaterialTheme.typography.titleLarge)
                     }
-                    ScrollableTabRow(
+                    if (nav.detail == null && !pairingTakesOver) ScrollableTabRow(
                         selectedTabIndex = nav.tab.ordinal,
                         edgePadding = 8.dp,
                         containerColor = MaterialTheme.colorScheme.background,
@@ -158,8 +163,8 @@ fun SettingsScreen(
                             )
                         }
                     }
-                    PaneHeader(nav, showTabTitle = false, onBack = goBack)
-                    TabContent(nav, viewModel, show, onVehicleAction)
+                    if (!pairingTakesOver) PaneHeader(nav, showTabTitle = false, onBack = goBack)
+                    TabContent(nav, viewModel, show, onVehicleAction, pairingOpen) { pairingOpen = it }
                 }
             }
         }
@@ -181,7 +186,6 @@ private fun TabRail(
             .background(MaterialTheme.colorScheme.surfaceContainerLowest)
             .windowInsetsPadding(insets)
             .width(widthDp.dp)
-            .verticalScroll(rememberScrollState())
             .padding(horizontal = 8.dp, vertical = 4.dp),
     ) {
         Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -193,6 +197,8 @@ private fun TabRail(
                 overflow = TextOverflow.Ellipsis,
             )
         }
+        // Back and the title stay put; only the tab list scrolls
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
         SettingsTab.entries.forEach { tab ->
             val isSelected = tab == selected
             val content = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
@@ -211,10 +217,11 @@ private fun TabRail(
                     modifier = Modifier.padding(start = 12.dp),
                     text = stringResource(tabTitle(tab)),
                     color = content,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+        }
         }
     }
 }
@@ -255,7 +262,7 @@ private fun PaneHeader(nav: SettingsNavState, showTabTitle: Boolean, onBack: () 
     val detail = nav.detail
     if (detail == null && !showTabTitle) return
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = if (detail == null) 24.dp else 8.dp, end = 24.dp),
+        Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = if (detail == null) SettingsDimens.PagePad else 8.dp, end = SettingsDimens.PagePad),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (detail != null) BackButton(onBack)
@@ -274,6 +281,8 @@ private fun TabContent(
     viewModel: SettingsViewModel,
     show: (SettingsNavState) -> Unit,
     onVehicleAction: () -> Unit,
+    pairingOpen: Boolean,
+    onPairingOpenChange: (Boolean) -> Unit,
 ) {
     Box(Modifier.fillMaxSize()) {
         when (nav.detail) {
@@ -286,7 +295,8 @@ private fun TabContent(
                 SettingsTab.VOICE -> ScrollPane { VoiceSettingsTab(viewModel) }
                 SettingsTab.MAP -> ScrollPane {
                     MapSettingsTab(viewModel)
-                    // The last row of the group "Map display"
+                    // Own group: these two are not part of the route settings above
+                    SettingsHeader(stringResource(R.string.settings_display_title))
                     InterfaceSizeSetting()
                     ColourModeSetting()
                 }
@@ -298,9 +308,13 @@ private fun TabContent(
                 SettingsTab.EV -> ScrollPane {
                     EvSettingsSection(onOpenOperators = { show(nav.open(SettingsDetail.OPERATORS)) })
                 }
-                SettingsTab.VEHICLE -> ScrollPane {
-                    VehicleSettingsSection(onOpenDashboard = onVehicleAction, onOpenFirmware = { show(nav.open(SettingsDetail.FIRMWARE)) })
-                }
+                SettingsTab.VEHICLE -> VehicleSettingsSection(
+                    onOpenDashboard = onVehicleAction,
+                    onOpenFirmware = { show(nav.open(SettingsDetail.FIRMWARE)) },
+                    pairingOpen = pairingOpen,
+                    onPairingOpenChange = onPairingOpenChange,
+                    pane = { content -> ScrollPane(content) },
+                )
                 SettingsTab.SYNC -> PlayerSettingsContent(
                     part = PlayerSettingsPart.SYNC,
                     onBlacklistAction = {},
@@ -313,7 +327,7 @@ private fun TabContent(
                 )
                 // Every player setting: library and sync rows
                 SettingsTab.MUSIC -> PlayerSettingsContent(
-                    part = PlayerSettingsPart.ALL,
+                    part = PlayerSettingsPart.LIBRARY,
                     onBlacklistAction = { show(nav.open(SettingsDetail.BLACKLIST)) },
                 )
                 SettingsTab.ABOUT -> AboutContent()
@@ -332,7 +346,7 @@ private fun ScrollPane(content: @Composable ColumnScope.() -> Unit) {
                 modifier = Modifier
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
-                    .padding(start = 24.dp, end = 24.dp, bottom = 24.dp),
+                    .padding(start = SettingsDimens.PagePad, end = SettingsDimens.PagePad, bottom = SettingsDimens.PagePad),
                 content = content,
             )
         }

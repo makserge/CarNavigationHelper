@@ -80,6 +80,14 @@ import com.smsoft.carnavigationhelper.data.usb.UsbPhase
 import com.smsoft.carnavigationhelper.data.usb.UsbProgress
 import com.smsoft.carnavigationhelper.data.usb.UsbRunProblem
 import com.smsoft.carnavigationhelper.data.usb.UsbVolume
+import com.smsoft.carnavigationhelper.ui.composable.SettingsBadge
+import com.smsoft.carnavigationhelper.ui.composable.SettingsBottomBar
+import com.smsoft.carnavigationhelper.ui.composable.SettingsButton
+import com.smsoft.carnavigationhelper.ui.composable.SettingsDescription
+import com.smsoft.carnavigationhelper.ui.composable.SettingsDimens
+import com.smsoft.carnavigationhelper.ui.composable.SettingsTone
+import com.smsoft.carnavigationhelper.ui.composable.StatusLine
+import com.smsoft.carnavigationhelper.ui.composable.ThickProgressBar
 
 private const val SEPARATOR = "  ·  "
 
@@ -102,7 +110,7 @@ fun UsbImportContent(modifier: Modifier = Modifier) {
                 .weight(1f)
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp),
+                .padding(horizontal = SettingsDimens.PagePad),
         ) {
             val scan = state.scan
             if (scan.packs.isEmpty()) {
@@ -122,20 +130,12 @@ fun UsbImportContent(modifier: Modifier = Modifier) {
                 }
             }
             Spacer(Modifier.height(12.dp))
-            Text(
-                stringResource(R.string.usb_intro),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            SettingsDescription(stringResource(R.string.usb_intro), maxLines = Int.MAX_VALUE)
             Spacer(Modifier.height(4.dp))
-            Text(
-                stringResource(R.string.usb_folder_hint, state.folderHint),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            SettingsDescription(stringResource(R.string.usb_folder_hint, state.folderHint), maxLines = Int.MAX_VALUE)
             Spacer(Modifier.height(16.dp))
         }
-        BottomBar {
+        SettingsBottomBar {
             when (import.phase) {
                 UsbPhase.IDLE -> IdleBar(single, state, onRescan = { viewModel.rescan() }, onImport = { single?.let { viewModel.importSelected(it) } })
                 UsbPhase.QUEUED -> QueuedBar(import, onCancel = { viewModel.cancel() })
@@ -156,75 +156,64 @@ fun UsbImportContent(modifier: Modifier = Modifier) {
     }
 }
 
-// The bar under the list: a line above it, the grey of the tab rail behind it
-@Composable
-private fun BottomBar(content: @Composable () -> Unit) {
-    Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerLow)) {
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        Box(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp)) { content() }
-    }
-}
-
 @Composable
 private fun IdleBar(pack: UsbPackView.Ready?, state: UsbScreenState, onRescan: () -> Unit, onImport: () -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (pack == null) {
-            Spacer(Modifier.weight(1f))
-            RescanButton(onRescan)
-            return@Row
-        }
-        val keys = state.selectedKeys(pack)
+    if (pack == null) {
+        Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) { RescanButton(onRescan) }
+        return
+    }
+    val keys = state.selectedKeys(pack)
+    // The line above, the two buttons under it share the width (a phone in portrait has no room for the three side by side:
+    // the import button lost its label there)
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
             text = if (keys.isEmpty()) {
                 stringResource(R.string.usb_nothing_selected)
             } else {
                 stringResource(R.string.usb_selected_line, keys.size, formatBytes(UsbUiRules.selectedBytes(pack.offers, keys)))
             },
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.fillMaxWidth(),
             style = MaterialTheme.typography.bodyLarge,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
-        RescanButton(onRescan)
-        ImportButton(keys.size, onImport)
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+            RescanButton(onRescan, Modifier.weight(1f))
+            ImportButton(keys.size, onImport, Modifier.weight(1.3f), fill = true)
+        }
     }
 }
 
 @Composable
-private fun ImportButton(count: Int, onImport: () -> Unit) {
-    Button(
+private fun ImportButton(count: Int, onImport: () -> Unit, modifier: Modifier = Modifier, fill: Boolean = false) {
+    // fill: inside the bar the button takes its share of the width; alone (under the list) it keeps its minimum
+    SettingsButton(
+        text = if (count > 0) stringResource(R.string.usb_import_count, count) else stringResource(R.string.usb_import),
         onClick = onImport,
+        primary = true,
+        icon = Icons.Default.Download,
         enabled = count > 0,
-        modifier = Modifier.height(UsbUiRules.BUTTON_DP.dp).widthIn(min = 200.dp),
-    ) {
-        Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(28.dp))
-        Spacer(Modifier.width(8.dp))
-        Text(
-            if (count > 0) stringResource(R.string.usb_import_count, count) else stringResource(R.string.usb_import),
-            style = MaterialTheme.typography.titleMedium,
-            maxLines = 1,
-        )
-    }
+        modifier = modifier.height(SettingsDimens.BarButton).let { if (fill) it else it.widthIn(min = 200.dp) },
+    )
 }
 
 @Composable
-private fun RescanButton(onRescan: () -> Unit) {
-    OutlinedButton(onClick = onRescan, modifier = Modifier.height(UsbUiRules.BUTTON_DP.dp), border = buttonOutline()) {
-        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(26.dp))
-        Spacer(Modifier.width(8.dp))
-        Text(stringResource(R.string.usb_check_again), maxLines = 1)
-    }
+private fun RescanButton(onRescan: () -> Unit, modifier: Modifier = Modifier) {
+    SettingsButton(
+        text = stringResource(R.string.usb_check_again),
+        onClick = onRescan,
+        icon = Icons.Default.Refresh,
+        modifier = modifier.height(SettingsDimens.BarButton),
+    )
 }
-
-// The edge of the outlined buttons of the bar: the stronger outline colour, so the button has a shape at night too
-@Composable
-private fun buttonOutline() = BorderStroke(2.dp, MaterialTheme.colorScheme.outline)
 
 @Composable
 private fun CancelButton(onCancel: () -> Unit) {
-    OutlinedButton(onClick = onCancel, modifier = Modifier.height(UsbUiRules.BUTTON_DP.dp).widthIn(min = 132.dp), border = buttonOutline()) {
-        Text(stringResource(R.string.usb_cancel), style = MaterialTheme.typography.titleMedium, maxLines = 1)
-    }
+    SettingsButton(
+        text = stringResource(R.string.usb_cancel),
+        onClick = onCancel,
+        modifier = Modifier.height(SettingsDimens.BarButton).widthIn(min = 132.dp),
+    )
 }
 
 @Composable
@@ -238,7 +227,7 @@ private fun QueuedBar(import: UsbImportUi, onCancel: () -> Unit) {
                 overflow = TextOverflow.Ellipsis,
             )
             Spacer(Modifier.height(8.dp))
-            ProgressBar(fraction = null)
+            UsbProgressBar(fraction = null)
         }
         CancelButton(onCancel)
     }
@@ -257,20 +246,16 @@ private fun RunningBar(progress: UsbProgress?, names: Map<String, String>, onCan
                     stringResource(R.string.usb_progress_item, progress.itemIndex + 1, progress.itemCount, itemTitle(progress.item, names))
                 },
                 style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.weight(1f)) { ProgressBar(fraction = if (progress == null) null else UsbUiRules.fraction(progress)) }
+                Box(Modifier.weight(1f)) { UsbProgressBar(fraction = if (progress == null) null else UsbUiRules.fraction(progress)) }
                 if (progress != null) {
                     Text(
                         stringResource(R.string.usb_percent, UsbUiRules.percent(progress)),
                         modifier = Modifier.widthIn(min = 92.dp).padding(start = 12.dp),
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontSize = 30.sp,
-                        lineHeight = 36.sp,
-                        fontWeight = FontWeight.Bold,
+                        style = MaterialTheme.typography.titleLarge,
                         textAlign = TextAlign.End,
                         maxLines = 1,
                         softWrap = false,
@@ -301,28 +286,12 @@ private fun RunningBar(progress: UsbProgress?, names: Map<String, String>, onCan
 // A bar that is thick enough to read from the driver's seat. Null: the amount is not known (a moving stripe is not
 // needed for that: the text above says what happens)
 @Composable
-private fun ProgressBar(fraction: Float?) {
-    val shape = RoundedCornerShape(percent = 50)
-    val colors = MaterialTheme.colorScheme
+private fun UsbProgressBar(fraction: Float?) {
     val cd = if (fraction == null) "" else stringResource(R.string.usb_percent, (fraction * 100).toInt())
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .height(14.dp)
-            .clip(shape)
-            .background(colors.surfaceContainerHighest)
-            .clearAndSetSemantics { if (cd.isNotEmpty()) contentDescription = cd },
-    ) {
-        if (fraction == null) {
-            androidx.compose.material3.LinearProgressIndicator(
-                modifier = Modifier.fillMaxSize(),
-                color = colors.primary,
-                trackColor = colors.surfaceContainerHighest,
-            )
-        } else {
-            Box(Modifier.fillMaxHeight().fillMaxWidth(fraction.coerceIn(0f, 1f)).background(colors.primary, shape))
-        }
-    }
+    ThickProgressBar(
+        fraction = fraction,
+        modifier = Modifier.clearAndSetSemantics { if (cd.isNotEmpty()) contentDescription = cd },
+    )
 }
 
 @Composable
@@ -347,13 +316,15 @@ private fun ResultBar(text: String, failed: Boolean, neutral: Boolean = false, o
             text,
             modifier = Modifier.weight(1f),
             style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold,
             maxLines = 3,
             overflow = TextOverflow.Ellipsis,
         )
-        Button(onClick = onDone, modifier = Modifier.height(UsbUiRules.BUTTON_DP.dp).widthIn(min = 150.dp)) {
-            Text(stringResource(R.string.usb_ok), style = MaterialTheme.typography.titleMedium)
-        }
+        SettingsButton(
+            text = stringResource(R.string.usb_ok),
+            onClick = onDone,
+            primary = true,
+            modifier = Modifier.height(SettingsDimens.BarButton).widthIn(min = 150.dp),
+        )
     }
 }
 
@@ -402,8 +373,9 @@ private fun PackHeader(volume: UsbVolume, summary: String) {
                 stringResource(if (volume.removable) R.string.usb_source_stick else R.string.usb_source_internal),
                 modifier = Modifier.semantics { heading() },
                 style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.primary,
             )
-            if (summary.isNotBlank()) Text(summary, style = MaterialTheme.typography.bodyMedium)
+            if (summary.isNotBlank()) SettingsDescription(summary)
         }
     }
 }
@@ -444,11 +416,9 @@ private fun PackSection(
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
     }
     if (pack.manifest.created.isNotBlank()) {
-        Text(
+        SettingsDescription(
             stringResource(R.string.usb_pack_created, formatCreated(pack.manifest.created)),
             modifier = Modifier.padding(top = 8.dp),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
     if (ownButton && !busy) {
@@ -500,73 +470,31 @@ private fun OfferRow(
         Column(Modifier.weight(1f).padding(end = 12.dp)) {
             Text(
                 name,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
+                style = MaterialTheme.typography.bodyLarge,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
             val installed = offer.installedVersion?.let { stringResource(R.string.usb_version_change, it, offer.item.version) }
                 ?: if (offer.item.version.isNotBlank()) stringResource(R.string.usb_version_new, offer.item.version) else ""
-            Text(
-                listOf(formatBytes(offer.item.bytes), installed).filter { it.isNotBlank() }.joinToString(SEPARATOR),
-                style = MaterialTheme.typography.bodyMedium,
-                color = colors.onSurfaceVariant,
-            )
+            SettingsDescription(listOf(formatBytes(offer.item.bytes), installed).filter { it.isNotBlank() }.joinToString(SEPARATOR))
             if (result is UsbItemResult.Failed) {
-                Text(errorText(result.error), style = MaterialTheme.typography.bodyMedium, color = colors.error)
+                StatusLine(errorText(result.error), SettingsTone.Error)
             }
         }
-        StatusChip(chip)
+        UsbStatusBadge(chip)
     }
 }
 
-// The state of a file: an icon and a word in the colour of the state. A result of the import is filled
+// The state of a file as a badge: a word in the colour of the state. A result of the import is filled
 @Composable
-private fun StatusChip(chip: UsbChip) {
-    val colors = MaterialTheme.colorScheme
+private fun UsbStatusBadge(chip: UsbChip) {
     val tone = when (UsbUiRules.tone(chip)) {
-        UsbTone.ACCENT -> colors.primary
-        UsbTone.NOTICE -> colors.tertiary
-        UsbTone.NEUTRAL -> colors.onSurfaceVariant
-        UsbTone.ERROR -> colors.error
+        UsbTone.ACCENT -> SettingsTone.Ok
+        UsbTone.NOTICE -> SettingsTone.Notice
+        UsbTone.NEUTRAL -> SettingsTone.Neutral
+        UsbTone.ERROR -> SettingsTone.Error
     }
-    val filled = UsbUiRules.filled(chip)
-    val content = when {
-        !filled -> tone
-        UsbUiRules.tone(chip) == UsbTone.ERROR -> colors.onError
-        else -> colors.onPrimary
-    }
-    val shape = RoundedCornerShape(10.dp)
-    Row(
-        Modifier
-            .then(if (filled) Modifier.background(tone, shape) else Modifier.border(2.dp, tone, shape))
-            .padding(horizontal = 10.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Icon(chipIcon(chip), contentDescription = null, tint = content, modifier = Modifier.size(24.dp))
-        Text(
-            stringResource(chipText(chip)),
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.SemiBold,
-            color = content,
-            maxLines = 1,
-            softWrap = false,
-        )
-    }
-}
-
-private fun chipIcon(chip: UsbChip): ImageVector = when (chip) {
-    UsbChip.NEW -> Icons.Default.Add
-    UsbChip.NEWER -> Icons.Default.ArrowUpward
-    UsbChip.DIFFERENT -> Icons.Default.Sync
-    UsbChip.OLDER -> Icons.Default.ArrowDownward
-    UsbChip.SAME -> Icons.Default.Check
-    UsbChip.MISSING, UsbChip.BAD_SIZE -> Icons.Default.Warning
-    UsbChip.WAITING -> Icons.Default.HourglassEmpty
-    UsbChip.COPYING -> Icons.Default.Download
-    UsbChip.INSTALLED -> Icons.Default.CheckCircle
-    UsbChip.FAILED -> Icons.Default.ErrorOutline
+    SettingsBadge(stringResource(chipText(chip)), tone, filled = UsbUiRules.filled(chip))
 }
 
 private fun chipText(chip: UsbChip): Int = when (chip) {

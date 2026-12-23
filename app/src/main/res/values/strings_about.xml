@@ -1,8 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="about_section_display">Display</string>
-    <string name="about_display_hint">The values of the screen this app runs on (for layout questions).</string>
-    <string name="about_intro">This app uses the following data and software.</string>
     <string name="about_section_map_data">Map and routing data</string>
     <string name="about_section_online">Online services</string>
     <string name="about_section_components">Components</string>

@@ -49,7 +49,9 @@ class MainScheduler : Scheduler {
 private fun Context.bluetoothAdapter(): BluetoothAdapter? =
     (getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
 
-class AndroidBleEnvironment(private val context: Context) : BleEnvironment {
+class AndroidBleEnvironment(
+    private val context: Context,
+) : BleEnvironment {
     override fun bluetoothEnabled(): Boolean = context.bluetoothAdapter()?.isEnabled == true
 
     override fun hasPermissions(): Boolean = BlePermissions.forConnect(Build.VERSION.SDK_INT).all {
@@ -67,21 +69,40 @@ class AndroidBleEnvironment(private val context: Context) : BleEnvironment {
 }
 
 @SuppressLint("MissingPermission")
-class AndroidScanTransport(private val context: Context, private val scheduler: Scheduler) : ScanTransport {
+class AndroidScanTransport(
+    private val context: Context,
+    private val scheduler: Scheduler,
+    /** Diagnostics: the first results of every scan run, accepted or not (why a device did not show up). */
+    private val diag: (String) -> Unit = {},
+) : ScanTransport {
     private var callback: ScanCallback? = null
 
     override fun start(serviceUuid: UUID, listener: ScanListener): Boolean {
         val scanner = context.bluetoothAdapter()?.bluetoothLeScanner ?: return false
-        val filter = ScanFilter.Builder().setServiceUuid(ParcelUuid(serviceUuid)).build()
+        // No ScanFilter: a 128-bit UUID filter is offloaded to the controller, and on the car box's controller that dropped
+        // the scan response, so the first result came without the name (or the adapter was not reported at all). The
+        // matching is done here instead, on every result: the service UUID or the adapter's name prefix
+        val wanted = ParcelUuid(serviceUuid)
         val settings = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build()
+        var seen = 0
         val cb = object : ScanCallback() {
             override fun onScanResult(callbackType: Int, result: ScanResult) {
-                val name = result.scanRecord?.deviceName ?: try {
+                val record = result.scanRecord
+                val name = record?.deviceName ?: try {
                     result.device.name
                 } catch (_: SecurityException) {
                     null
                 }
-                listener.onResult(ScannedDevice(result.device.address, name, result.rssi))
+                val hasService = record?.serviceUuids?.contains(wanted) == true
+                // The manufacturer data as Android parsed it first, then the raw record (padded layouts)
+                val adv = record?.getManufacturerSpecificData(AdapterWire.ADV_COMPANY_ID)?.let { AdvertisementParser.parsePayload(it) }
+                    ?: AdvertisementParser.parseScanRecord(record?.bytes)
+                val ok = ScanMatcher.accept(hasService, name, adv)
+                if (seen++ < DIAG_RESULTS) {
+                    diag("scan result ${result.device.address} name=$name uuid=$hasService adv=${adv?.let { "0x%02X gen %d".format(it.flags, it.gen) }} rssi=${result.rssi} ${if (ok) "accepted" else "ignored"}")
+                }
+                if (!ok) return // someone else's device
+                listener.onResult(ScannedDevice(result.device.address, name, result.rssi, adv))
             }
 
             override fun onScanFailed(errorCode: Int) {
@@ -89,7 +110,8 @@ class AndroidScanTransport(private val context: Context, private val scheduler: 
             }
         }
         return try {
-            scanner.startScan(listOf(filter), settings, cb)
+            diag("scan start (no filter)")
+            scanner.startScan(emptyList<ScanFilter>(), settings, cb)
             callback = cb
             true
         } catch (_: SecurityException) {
@@ -108,14 +130,26 @@ class AndroidScanTransport(private val context: Context, private val scheduler: 
         } catch (_: IllegalStateException) {
         }
     }
+
+    companion object {
+        // The adapter advertises its name with this prefix (e.g. CarNav-0001), also when its UUID was not seen
+        const val ADAPTER_NAME_PREFIX = ScanMatcher.NAME_PREFIX
+        private const val DIAG_RESULTS = 12
+    }
 }
 
 @SuppressLint("MissingPermission")
 class AndroidBondTransport(private val context: Context) : BondTransport {
     private var receiver: BroadcastReceiver? = null
+    private var stateListener: ((address: String, state: BondState) -> Unit)? = null
+    private var failure: Pair<String, Int>? = null
+
+    override fun lastLinkFailure(address: String): Int? = failure?.takeIf { it.first == address }?.second
 
     override fun start(listener: (address: String, state: BondState) -> Unit) {
         stop()
+        stateListener = listener
+        failure = null
         val r = object : BroadcastReceiver() {
             override fun onReceive(c: Context, intent: Intent) {
                 val device: BluetoothDevice? = if (Build.VERSION.SDK_INT >= 33) {
@@ -130,6 +164,8 @@ class AndroidBondTransport(private val context: Context) : BondTransport {
                     BluetoothDevice.BOND_BONDING -> BondState.BONDING
                     else -> BondState.NONE
                 }
+                // The helper connection of createBond is not needed once the bonding is over (either way)
+                if (state != BondState.BONDING) closeBondGatt()
                 listener(device.address, state)
             }
         }
@@ -140,12 +176,34 @@ class AndroidBondTransport(private val context: Context) : BondTransport {
     }
 
     override fun stop() {
+        closeBondGatt()
+        stateListener = null
         val r = receiver ?: return
         receiver = null
         try {
             context.unregisterReceiver(r)
         } catch (_: IllegalArgumentException) {
         }
+    }
+
+    // BluetoothDevice.removeBond() is hidden API: by reflection, false when it is not there or refuses
+    override fun removeBond(address: String): Boolean = try {
+        val d = context.bluetoothAdapter()?.getRemoteDevice(address)
+        when {
+            d == null -> false
+            d.bondState == BluetoothDevice.BOND_NONE -> true
+            else -> (d.javaClass.getMethod("removeBond").invoke(d) as? Boolean) == true
+        }
+    } catch (_: Exception) {
+        false
+    }
+
+    override fun bondedAdapters(): List<ScannedDevice> = try {
+        context.bluetoothAdapter()?.bondedDevices.orEmpty()
+            .filter { it.name?.startsWith("CarNav") == true }
+            .map { ScannedDevice(it.address, it.name, 0) }
+    } catch (_: Exception) {
+        emptyList()
     }
 
     override fun bondState(address: String): BondState = try {
@@ -160,8 +218,71 @@ class AndroidBondTransport(private val context: Context) : BondTransport {
         BondState.NONE
     }
 
+    // A bare createBond() makes Android open its own background connection (slow, default parameters); on the Qualcomm
+    // car box that link dropped 0.25 s after it came up (HCI 0x3E) while a phone's BLE app connected fine. So connect
+    // directly first (as a GATT client does), then bond over the live link. Falls back to a plain createBond when the
+    // direct connection does not come up
+    private var bondGatt: BluetoothGatt? = null
+    private val bondHandler = Handler(Looper.getMainLooper())
+
+    private var bondTimeout: Runnable? = null
+
+    private fun closeBondGatt() {
+        bondTimeout?.let { bondHandler.removeCallbacks(it) }
+        bondTimeout = null
+        val g = bondGatt ?: return
+        bondGatt = null
+        try {
+            g.close()
+        } catch (_: SecurityException) {
+        }
+    }
+
     override fun createBond(address: String): Boolean = try {
-        context.bluetoothAdapter()?.getRemoteDevice(address)?.createBond() == true
+        val device = context.bluetoothAdapter()?.getRemoteDevice(address)
+        if (device == null) {
+            false
+        } else if (device.bondState != BluetoothDevice.BOND_NONE) {
+            // Already bonded, or a bonding is running: a second createBond would break it (and the helper link of the first)
+            false
+        } else {
+            closeBondGatt()
+            failure = null
+            var bondStarted = false
+            fun bondNow() {
+                if (bondStarted) return
+                bondStarted = true
+                bondTimeout?.let { bondHandler.removeCallbacks(it) }
+                bondTimeout = null
+                val started = try {
+                    device.createBond()
+                } catch (_: SecurityException) {
+                    false
+                }
+                if (!started) {
+                    // Android refused to start bonding: the pairing logic hears it as a failed bond of this device
+                    failure = address to -1
+                    bondHandler.post { stateListener?.invoke(address, BondState.NONE) }
+                }
+            }
+            val callback = object : BluetoothGattCallback() {
+                override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
+                    bondHandler.post {
+                        // 62 (0x3E) = the link came up and the adapter never answered, 8 = it vanished: kept for the diagnosis
+                        if (status != BluetoothGatt.GATT_SUCCESS && failure?.second != -1) failure = address to status
+                        if (newState == BluetoothProfile.STATE_CONNECTED) bondNow()
+                        else if (!bondStarted) bondNow() // the direct connection failed: let the stack try itself
+                    }
+                }
+            }
+            bondGatt = device.connectGatt(context, false, callback, BluetoothDevice.TRANSPORT_LE)
+            if (bondGatt == null) bondNow()
+            // No callback at all within 12 s: bond anyway (cancelled as soon as the bonding starts or the helper is closed)
+            val timeout = Runnable { bondNow() }
+            bondTimeout = timeout
+            bondHandler.postDelayed(timeout, 12_000)
+            true
+        }
     } catch (_: SecurityException) {
         false
     } catch (_: IllegalArgumentException) {
@@ -210,6 +331,19 @@ private class AndroidGattConnection(
     override fun requestMtu(mtu: Int): Boolean = guard { gatt?.requestMtu(mtu) == true }
 
     override fun discoverServices(): Boolean = guard { gatt?.discoverServices() == true }
+
+    // The phone caches the GATT table per bond; after an adapter reflash that added a characteristic the cache is stale.
+    // BluetoothGatt.refresh() (hidden API) drops it so discovery asks the adapter again; ignored where it is unavailable.
+    // Only used when the table turns out to be incomplete: a refresh costs the full discovery on every connection
+    override fun refreshAndDiscover(): Boolean = guard {
+        try {
+            gatt?.let { it.javaClass.getMethod("refresh").invoke(it) }
+        } catch (_: Exception) {
+        }
+        gatt?.discoverServices() == true
+    }
+
+    override fun hasCharacteristic(uuid: UUID): Boolean = characteristic(uuid) != null
 
     override fun read(uuid: UUID): Boolean = guard {
         val ch = characteristic(uuid) ?: return@guard false

@@ -151,6 +151,23 @@ class ValhallaRouteParserTest {
     }
 
     @Test
+    fun theShortSpokenFormsAreParsedAndARouteWithoutThemStillParses() {
+        val shape = Polyline.encode(listOf(RoutePoint(49.0, 12.0), RoutePoint(49.1, 12.0)))
+        val json = """{"trip":{"units":"kilometers","legs":[{"shape":"$shape","maneuvers":[
+          {"type":15,"instruction":"Turn left onto A Street.","verbal_transition_alert_instruction":"Turn left.",
+           "verbal_succinct_transition_instruction":"Turn left.","verbal_pre_transition_instruction":"Turn left onto A Street, then turn right.",
+           "verbal_multi_cue":true,"length":1.0,"time":10.0,"begin_shape_index":0,"end_shape_index":1},
+          {"type":4,"instruction":"Arrive.","length":0.0,"time":0.0,"begin_shape_index":1,"end_shape_index":1}]}]}}"""
+        val m = (ValhallaRouteParser.parse(json) as RouteResult.Ok).route.maneuvers
+        assertEquals("Turn left.", m[0].verbalAlert)
+        assertEquals("Turn left.", m[0].verbalSuccinct)
+        assertTrue(m[0].verbalMultiCue)
+        assertEquals(null, m[1].verbalAlert)
+        assertEquals(null, m[1].verbalSuccinct)
+        assertTrue(!m[1].verbalMultiCue)
+    }
+
+    @Test
     fun twoLegsAreJoinedWithoutDuplicatingTheSharedPoint() {
         val leg1 = Polyline.encode(listOf(RoutePoint(49.0, 12.0), RoutePoint(49.1, 12.0), RoutePoint(49.2, 12.0)))
         val leg2 = Polyline.encode(listOf(RoutePoint(49.2, 12.0), RoutePoint(49.3, 12.0)))
@@ -183,5 +200,36 @@ class ValhallaRouteParserTest {
         assertEquals(2, locations.size)
         assertEquals(49.0134, locations[0].jsonObject["lat"]!!.jsonPrimitive.content.toDouble(), 1e-9)
         assertEquals(11.8628, locations[1].jsonObject["lon"]!!.jsonPrimitive.content.toDouble(), 1e-9)
+    }
+
+    @Test
+    fun routePreferenceBalancedByDefaultShorterOnRequest() {
+        val a = RoutePoint(49.0, 12.0)
+        val b = RoutePoint(49.4, 11.8)
+        val balanced = Json.parseToJsonElement(ValhallaRouteParser.requestJson(a, b, NavLanguage.GERMAN)).jsonObject
+        assertEquals("0.3", balanced["costing_options"]!!.jsonObject["auto"]!!.jsonObject["use_distance"]!!.jsonPrimitive.content)
+        val shorter = Json.parseToJsonElement(ValhallaRouteParser.requestJson(a, b, NavLanguage.GERMAN, null, RouteOptions(type = RouteType.SHORTEST))).jsonObject
+        assertEquals("true", shorter["costing_options"]!!.jsonObject["auto"]!!.jsonObject["shortest"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun headingIsOnTheStartLocationOnly() {
+        val req = Json.parseToJsonElement(ValhallaRouteParser.requestJson(regensburg, amberg, NavLanguage.GERMAN, fromHeading = 271.6f)).jsonObject
+        val locations = req["locations"]!!.jsonArray
+        assertEquals("272", locations[0].jsonObject["heading"]!!.jsonPrimitive.content)
+        assertEquals("45", locations[0].jsonObject["heading_tolerance"]!!.jsonPrimitive.content)
+        assertTrue(locations[1].jsonObject["heading"] == null)
+        assertTrue(locations[1].jsonObject["heading_tolerance"] == null)
+        val wrapped = Json.parseToJsonElement(ValhallaRouteParser.requestJson(regensburg, amberg, NavLanguage.GERMAN, fromHeading = -10f)).jsonObject
+        assertEquals("350", wrapped["locations"]!!.jsonArray[0].jsonObject["heading"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun noHeadingWithoutOne() {
+        val req = Json.parseToJsonElement(ValhallaRouteParser.requestJson(regensburg, amberg, NavLanguage.GERMAN)).jsonObject
+        for (loc in req["locations"]!!.jsonArray) {
+            assertTrue(loc.jsonObject["heading"] == null)
+            assertTrue(loc.jsonObject["heading_tolerance"] == null)
+        }
     }
 }

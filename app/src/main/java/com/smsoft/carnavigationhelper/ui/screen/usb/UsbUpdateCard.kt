@@ -25,6 +25,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -42,8 +43,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.smsoft.carnavigationhelper.R
 import com.smsoft.carnavigationhelper.data.usb.UsbImportHolder
+import com.smsoft.carnavigationhelper.data.usb.UsbImportUi
+import com.smsoft.carnavigationhelper.data.usb.UsbPhase
 import com.smsoft.carnavigationhelper.data.usb.UsbPlanner
 import com.smsoft.carnavigationhelper.data.usb.UsbWatcher
+import com.smsoft.carnavigationhelper.ui.composable.NavRow
 import com.smsoft.carnavigationhelper.ui.composable.screenColors
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.SharingStarted
@@ -73,6 +77,11 @@ class UsbPromptViewModel @Inject constructor(
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     // A pack with something to import is on a mounted volume (also after the card was dismissed)
+    // An import that runs or waits (also one the app resumed on its own at start): the card shows its progress instead
+    // of disappearing, so a running import is never invisible
+    val running: StateFlow<UsbImportUi?> = holder.state.map { if (it.active) it else null }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
     val available: StateFlow<Boolean> = watcher.scan.map { scan -> scan.readyPacks.any { UsbPlanner.hasUpdates(it.offers) } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
@@ -90,7 +99,54 @@ class UsbPromptViewModel @Inject constructor(
 fun UsbUpdateCard(onOpen: () -> Unit, modifier: Modifier = Modifier, scale: Float = 1f) {
     val viewModel: UsbPromptViewModel = hiltViewModel()
     val prompt by viewModel.prompt.collectAsStateWithLifecycle()
+    val running by viewModel.running.collectAsStateWithLifecycle()
+    var runningHidden by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
+    if (running == null) runningHidden = false
+    val run = running
+    if (run != null) {
+        if (runningHidden) return
+        val p = run.progress
+        val percent = if (p == null || p.totalBytes <= 0) null else (p.totalBytesDone * 100 / p.totalBytes).toInt().coerceIn(0, 100)
+        CardBody(
+            title = stringResource(R.string.usb_card_running_title),
+            subtitle = if (run.phase == UsbPhase.RUNNING && percent != null) stringResource(R.string.usb_card_running_percent, percent)
+            else stringResource(R.string.usb_card_running_waiting),
+            dismissLabel = stringResource(R.string.usb_card_hide),
+            onDismiss = { runningHidden = true },
+            openLabel = stringResource(R.string.usb_card_show),
+            onOpen = onOpen,
+            modifier = modifier,
+            scale = scale,
+        )
+        return
+    }
     val current = prompt ?: return
+    CardBody(
+        title = stringResource(R.string.usb_card_title),
+        subtitle = pluralStringResource(R.plurals.usb_card_files, current.items, current.items),
+        dismissLabel = stringResource(R.string.usb_card_dismiss),
+        onDismiss = { viewModel.dismiss(current.signature) },
+        openLabel = stringResource(R.string.usb_card_open),
+        onOpen = {
+            viewModel.dismiss(current.signature)
+            onOpen()
+        },
+        modifier = modifier,
+        scale = scale,
+    )
+}
+
+@Composable
+private fun CardBody(
+    title: String,
+    subtitle: String,
+    dismissLabel: String,
+    onDismiss: () -> Unit,
+    openLabel: String,
+    onOpen: () -> Unit,
+    modifier: Modifier,
+    scale: Float,
+) {
     val colors = screenColors()
     val s = scale.coerceIn(0.85f, 1.5f)
     val pill = RoundedCornerShape(percent = 50)
@@ -112,7 +168,7 @@ fun UsbUpdateCard(onOpen: () -> Unit, modifier: Modifier = Modifier, scale: Floa
                     }
                     Column(Modifier.weight(1f).padding(start = (14f * s).dp)) {
                         Text(
-                            stringResource(R.string.usb_card_title),
+                            title,
                             modifier = Modifier.semantics { heading() },
                             style = MaterialTheme.typography.titleLarge,
                             color = colors.text,
@@ -120,7 +176,7 @@ fun UsbUpdateCard(onOpen: () -> Unit, modifier: Modifier = Modifier, scale: Floa
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            pluralStringResource(R.plurals.usb_card_files, current.items, current.items),
+                            subtitle,
                             style = MaterialTheme.typography.bodyMedium,
                             color = colors.subText,
                             maxLines = 2,
@@ -130,21 +186,18 @@ fun UsbUpdateCard(onOpen: () -> Unit, modifier: Modifier = Modifier, scale: Floa
                 }
                 Row(Modifier.fillMaxWidth().padding(top = (12f * s).dp), horizontalArrangement = Arrangement.spacedBy((12f * s).dp)) {
                     Button(
-                        onClick = { viewModel.dismiss(current.signature) },
+                        onClick = onDismiss,
                         modifier = Modifier.weight(1f).height(buttonHeight),
                         shape = pill,
                         colors = ButtonDefaults.buttonColors(containerColor = colors.track, contentColor = colors.text),
                         border = colors.border,
-                    ) { Text(stringResource(R.string.usb_card_dismiss), style = MaterialTheme.typography.titleMedium, maxLines = 1) }
+                    ) { Text(dismissLabel, style = MaterialTheme.typography.titleMedium, maxLines = 1) }
                     Button(
-                        onClick = {
-                            viewModel.dismiss(current.signature)
-                            onOpen()
-                        },
+                        onClick = onOpen,
                         modifier = Modifier.weight(1.4f).height(buttonHeight),
                         shape = pill,
                         colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
-                    ) { Text(stringResource(R.string.usb_card_open), style = MaterialTheme.typography.titleMedium, maxLines = 1) }
+                    ) { Text(openLabel, style = MaterialTheme.typography.titleMedium, maxLines = 1) }
                 }
             }
         }
@@ -153,35 +206,18 @@ fun UsbUpdateCard(onOpen: () -> Unit, modifier: Modifier = Modifier, scale: Floa
 
 /**
  * The entry "Import from USB" at the top of the Offline data tab: one large row. With a pack waiting on a stick it says
- * so in words and in the accent colour.
+ * so in words and gets the filled (accent) look.
  */
 @Composable
 fun UsbImportRow(onClick: () -> Unit, modifier: Modifier = Modifier) {
     val viewModel: UsbPromptViewModel = hiltViewModel()
     val available by viewModel.available.collectAsStateWithLifecycle()
-    val colors = MaterialTheme.colorScheme
-    val shape = RoundedCornerShape(16.dp)
-    Row(
-        modifier
-            .fillMaxWidth()
-            .heightIn(min = 72.dp)
-            .clip(shape)
-            .background(if (available) colors.primaryContainer else colors.surfaceContainerHigh)
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        val content = if (available) colors.onPrimaryContainer else colors.onSurface
-        Icon(Icons.Default.Usb, contentDescription = null, tint = content, modifier = Modifier.size(36.dp))
-        Column(Modifier.weight(1f).padding(horizontal = 16.dp)) {
-            Text(stringResource(R.string.usb_row_title), style = MaterialTheme.typography.titleMedium, color = content)
-            Text(
-                stringResource(if (available) R.string.usb_row_found else R.string.usb_row_hint),
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = if (available) FontWeight.SemiBold else null,
-                color = if (available) content else colors.onSurfaceVariant,
-            )
-        }
-        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = content, modifier = Modifier.size(36.dp))
+    Box(modifier) {
+        NavRow(
+            title = stringResource(R.string.usb_row_title),
+            description = stringResource(if (available) R.string.usb_row_found else R.string.usb_row_hint),
+            onClick = onClick,
+            emphasized = available,
+        )
     }
 }

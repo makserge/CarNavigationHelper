@@ -1,5 +1,6 @@
 package com.smsoft.carnavigationhelper.ui.composable
 
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -52,7 +53,7 @@ class InterfaceSizeViewModel @Inject constructor(
 }
 
 /**
- * Setting "Map and interface colours" (tab "Map"): Automatic (by sunrise and sunset at the position), Day or Night.
+ * Setting "Colours" (tab "Map"): Automatic (by sunrise and sunset at the position), Day or Night.
  * It switches the map style, the cards over the map and the app theme together.
  */
 @Composable
@@ -60,35 +61,27 @@ fun ColourModeSetting() {
     val viewModel: InterfaceSizeViewModel = hiltViewModel()
     val tag by viewModel.colourMode.collectAsStateWithLifecycle(initialValue = ColourMode.AUTO.tag)
     val selected = ColourMode.fromTag(tag)
-    Text(modifier = Modifier.padding(top = 16.dp), text = stringResource(R.string.settings_colours_title))
     Text(
-        stringResource(R.string.settings_colours_description),
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(top = SettingsDimens.RowGap),
+        text = stringResource(R.string.settings_colours_title),
+        style = MaterialTheme.typography.bodyLarge,
     )
-    Row(Modifier.fillMaxWidth().selectableGroup(), verticalAlignment = Alignment.CenterVertically) {
-        for (mode in ColourMode.entries) {
-            Row(
-                Modifier
-                    .heightIn(min = 56.dp)
-                    .selectable(selected = mode == selected, role = Role.RadioButton, onClick = { viewModel.setColourMode(mode) })
-                    .padding(end = 24.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                RadioButton(selected = mode == selected, onClick = null)
-                Text(
-                    modifier = Modifier.padding(start = 8.dp),
-                    text = stringResource(
-                        when (mode) {
-                            ColourMode.AUTO -> R.string.settings_colours_auto
-                            ColourMode.DAY -> R.string.settings_colours_day
-                            ColourMode.NIGHT -> R.string.settings_colours_night
-                        }
-                    ),
-                )
+    val labels = ColourMode.entries.associateWith {
+        stringResource(
+            when (it) {
+                ColourMode.AUTO -> R.string.settings_colours_auto
+                ColourMode.DAY -> R.string.settings_colours_day
+                ColourMode.NIGHT -> R.string.settings_colours_night
             }
-        }
+        )
     }
+    ChoiceChips(
+        options = ColourMode.entries.toList(),
+        selected = selected,
+        label = { labels.getValue(it) },
+        onSelect = { viewModel.setColourMode(it) },
+    )
+    SettingsDescription(stringResource(R.string.settings_colours_description), Modifier.padding(top = 4.dp))
 }
 
 /**
@@ -103,30 +96,17 @@ fun InterfaceSizeSetting() {
     // While the finger is on the slider its own value is shown, after that the saved one
     var dragged by remember { mutableStateOf<Float?>(null) }
     val shown = NavLayout.interfacePercent((dragged ?: saved.toFloat()).roundToInt())
-    Row(
-        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(top = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(modifier = Modifier.weight(1f).padding(end = 16.dp), text = stringResource(R.string.settings_interface_size))
-        Text(
-            text = stringResource(R.string.settings_interface_size_value, shown),
-            style = MaterialTheme.typography.titleMedium,
-        )
-    }
-    Text(
-        stringResource(R.string.settings_interface_size_description),
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-    Slider(
-        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+    SliderRow(
+        title = stringResource(R.string.settings_interface_size),
+        valueText = stringResource(R.string.settings_interface_size_value, shown),
         value = dragged ?: saved.toFloat(),
+        range = NavLayout.INTERFACE_PERCENT_MIN.toFloat()..NavLayout.INTERFACE_PERCENT_MAX.toFloat(),
+        steps = (NavLayout.INTERFACE_PERCENT_MAX - NavLayout.INTERFACE_PERCENT_MIN) / NavLayout.INTERFACE_PERCENT_STEP - 1,
         onValueChange = { dragged = it },
         onValueChangeFinished = {
             dragged?.let { viewModel.set(NavLayout.interfacePercent(it.roundToInt())) }
             dragged = null
         },
-        valueRange = NavLayout.INTERFACE_PERCENT_MIN.toFloat()..NavLayout.INTERFACE_PERCENT_MAX.toFloat(),
-        steps = (NavLayout.INTERFACE_PERCENT_MAX - NavLayout.INTERFACE_PERCENT_MIN) / NavLayout.INTERFACE_PERCENT_STEP - 1,
+        description = stringResource(R.string.settings_interface_size_description),
     )
 }

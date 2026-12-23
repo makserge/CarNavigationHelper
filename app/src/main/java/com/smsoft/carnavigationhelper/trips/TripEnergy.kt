@@ -12,12 +12,20 @@ data class EnergySnapshot(
     val outsideTempC: Double? = null,
     /** Usable battery capacity, used to derive energy from the SOC difference when there is no counter. */
     val batteryKwh: Double? = null,
+    /** Null = every value is live. Else the SOC / odometer are the last known ones and this is the age of the oldest of them. */
+    val estimatedAgeMs: Long? = null,
 )
 
 /** Source of vehicle data for trips. The vehicle data feature plugs in here later. */
 interface TripEnergySource {
     /** The current values, or null when the car is not connected or there is no data. */
     fun snapshot(): EnergySnapshot?
+
+    /**
+     * The values for the END of a trip: live ones, and where they are missing (app unfocused: CAN silent, no live data) the last
+     * known SOC / odometer with their age ([EnergySnapshot.estimatedAgeMs] set). Default: live only.
+     */
+    fun endSnapshot(): EnergySnapshot? = snapshot()
 }
 
 /** Default: no vehicle data, trips are recorded with distance, time and shape only. */

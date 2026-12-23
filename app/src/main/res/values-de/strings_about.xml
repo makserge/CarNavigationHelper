@@ -1,8 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="about_section_display">Display</string>
-    <string name="about_display_hint">Die Werte des Bildschirms, auf dem die App läuft (für Fragen zum Layout).</string>
-    <string name="about_intro">Diese App nutzt die folgenden Daten und Software.</string>
     <string name="about_section_map_data">Karten- und Routingdaten</string>
     <string name="about_section_online">Online-Dienste</string>
     <string name="about_section_components">Komponenten</string>

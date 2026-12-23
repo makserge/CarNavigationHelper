@@ -50,4 +50,14 @@ class MutingSpeaker(
         if (isMuted()) return
         delegate.speak(text, language, priority)
     }
+
+    override fun playDing(priority: PromptPriority, key: String?) {
+        if (isMuted()) return
+        delegate.playDing(priority, key)
+    }
+
+    override fun speak(text: String, language: NavLanguage, priority: PromptPriority, key: String?, validForMs: Long?) {
+        if (isMuted()) return
+        delegate.speak(text, language, priority, key, validForMs)
+    }
 }

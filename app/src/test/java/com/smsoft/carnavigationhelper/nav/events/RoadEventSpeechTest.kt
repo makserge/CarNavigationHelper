@@ -38,6 +38,30 @@ class RoadEventSpeechTest {
     }
 
     @Test
+    fun theWarningOfAnEventThatComesIntoRangeSoonIsKnownAheadWordForWord() {
+        val a = RoadEventAnnouncer()
+        val events = listOf(routeEvent("e1", 10_000.0), routeEvent("e2", 30_000.0, RoadEventType.CLOSURE))
+        // 9 km ahead: too far to render yet
+        assertEquals(emptyList<String>(), a.upcomingTexts(events, 1_000.0, NavLanguage.ENGLISH))
+        // 7 km ahead (2 km outside the 5 km range): the text it will be announced with
+        val ahead = a.upcomingTexts(events, 3_000.0, NavLanguage.ENGLISH)
+        assertEquals(listOf("Roadworks in 5 kilometers"), ahead)
+        assertEquals(listOf("Baustelle in 5 Kilometern"), a.upcomingTexts(events, 3_000.0, NavLanguage.GERMAN))
+        // A second later it is in range: what is spoken is the prefetched text (the distance is rounded)
+        assertEquals(ahead.single(), a.next(events, 5_020.0, NavLanguage.ENGLISH))
+        // In range or spoken: nothing more to render ahead for it
+        assertEquals(emptyList<String>(), a.upcomingTexts(events, 5_020.0, NavLanguage.ENGLISH))
+        assertEquals(listOf("Road closure in 5 kilometers"), a.upcomingTexts(events, 23_000.0, NavLanguage.ENGLISH))
+    }
+
+    @Test
+    fun twoEventsOfTheSameKindAheadGiveOneTextToRender() {
+        val a = RoadEventAnnouncer()
+        val events = listOf(routeEvent("e1", 6_000.0), routeEvent("e2", 7_000.0), routeEvent("e3", 7_500.0, RoadEventType.WARNING))
+        assertEquals(listOf("Roadworks in 5 kilometers", "Traffic warning in 5 kilometers"), a.upcomingTexts(events, 0.0, NavLanguage.ENGLISH))
+    }
+
+    @Test
     fun oneTextPerCallNearestFirstAndNothingBehind() {
         val a = RoadEventAnnouncer()
         val events = listOf(routeEvent("e1", 500.0), routeEvent("e2", 2_000.0, RoadEventType.WARNING))

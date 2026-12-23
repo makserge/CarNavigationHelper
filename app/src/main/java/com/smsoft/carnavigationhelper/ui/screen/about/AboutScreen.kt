@@ -15,6 +15,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.smsoft.carnavigationhelper.R
+import com.smsoft.carnavigationhelper.ui.composable.SettingsDimens
+import com.smsoft.carnavigationhelper.ui.composable.SettingsHeader
 
 /** All data credits and licenses on one scrollable page, in sections. */
 @Composable
@@ -24,17 +26,17 @@ fun AboutContent(modifier: Modifier = Modifier) {
             modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+                .padding(horizontal = SettingsDimens.PagePad, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(SettingsDimens.RowGap),
         ) {
+            val context = androidx.compose.ui.platform.LocalContext.current
+            val version = androidx.compose.runtime.remember {
+                try { context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty() } catch (_: Exception) { "" }
+            }
+            Text(stringResource(R.string.about_version, version), style = MaterialTheme.typography.titleLarge)
             DisplayInfo()
-            Text(stringResource(R.string.about_intro), style = MaterialTheme.typography.bodyLarge)
             for (section in CreditSection.entries) {
-                Text(
-                    stringResource(sectionTitle(section)),
-                    style = MaterialTheme.typography.titleLarge,
-                    modifier = Modifier.padding(top = 8.dp),
-                )
+                SettingsHeader(stringResource(sectionTitle(section)))
                 AboutCredits.inSection(section).forEachIndexed { i, c ->
                     if (i > 0) HorizontalDivider()
                     CreditRow(c)
@@ -68,14 +70,10 @@ private fun DisplayInfo() {
         com.smsoft.carnavigationhelper.nav.NavLayout.displayLine(width, height, configuration.densityDpi, configuration.fontScale)
     }
     Column(Modifier.fillMaxWidth()) {
-        Text(stringResource(R.string.about_section_display), style = MaterialTheme.typography.titleLarge)
+        SettingsHeader(stringResource(R.string.about_section_display))
         androidx.compose.foundation.text.selection.SelectionContainer {
-            Text(
-                stringResource(R.string.about_section_display) + ": " + line,
-                style = MaterialTheme.typography.bodyLarge,
-            )
+            Text(line, style = MaterialTheme.typography.bodyLarge)
         }
-        Text(stringResource(R.string.about_display_hint), style = MaterialTheme.typography.bodyMedium)
     }
 }
 

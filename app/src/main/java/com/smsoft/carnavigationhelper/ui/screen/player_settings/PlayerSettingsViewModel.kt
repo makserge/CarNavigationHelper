@@ -189,7 +189,7 @@ class PlayerSettingsViewModel @Inject constructor(
         // The totals follow the playlist table, so they change during a sync as songs are added.
         // Tied to this ViewModel, so the collector ends when the screen is closed
         viewModelScope.launch(Dispatchers.IO) {
-            combine(playerRepository.getAll, playerRepository.getBlacklisted) { active, blacklisted ->
+            combine(playerRepository.playlist, playerRepository.getBlacklisted) { active, blacklisted ->
                 active + blacklisted
             }.collect { items -> applySummary(items) }
         }

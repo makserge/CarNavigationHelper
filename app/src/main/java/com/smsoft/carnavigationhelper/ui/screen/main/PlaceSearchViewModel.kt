@@ -29,6 +29,22 @@ class PlaceSearchViewModel @Inject constructor(
     val history: StateFlow<List<HistoryEntry>> = preferences.searchHistoryFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
+    /** The online search switch (off by default): the panel offers to turn it on when the offline search finds nothing. */
+    val onlineEnabled: StateFlow<Boolean> = preferences.onlineSearchEnabledFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
+
+    /** The one-tap action of the hint: turns the online search on (only on this tap) and searches the typed text again. */
+    fun turnOnOnlineSearch() {
+        viewModelScope.launch {
+            preferences.setOnlineSearchEnabled(true)
+            // The search reads the switch from its own collector of the same store: give it a moment to see the change
+            kotlinx.coroutines.delay(250)
+            model.refresh()
+            val q = model.state.value.query
+            if (q.isNotBlank()) model.setQuery(q)
+        }
+    }
+
     fun refresh() = model.refresh()
     fun setQuery(text: String) = model.setQuery(text)
     fun clear() = model.clear()
@@ -45,6 +61,9 @@ class PlaceSearchViewModel @Inject constructor(
         controller.start(entry.point)
         model.clear()
     }
+
+    /** An EV trip to [result] also goes into the recent destinations (the same list as Go) and moves to the top. */
+    fun rememberDestination(result: PlaceResult) = remember(HistoryEntry.from(result, System.currentTimeMillis()))
 
     fun deleteHistory(entry: HistoryEntry) {
         viewModelScope.launch { preferences.removeSearchHistory(entry) }

@@ -24,6 +24,8 @@ val Context.dataStore: DataStore<Preferences> by preferencesDataStore(
     name = DATASTORE_NAME,
     // A corrupted prefs file is replaced with the defaults instead of crashing on every start
     corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
+    // 2026-12-09g: a stored music preamp of 9 dB (the old default) becomes the new default, once
+    produceMigrations = { listOf(com.smsoft.carnavigationhelper.repository.MusicGainMigration()) },
 )
 
 @Module

@@ -27,7 +27,9 @@ class TripRecorderTest {
     }
 
     private class FakeEnergy(var now: EnergySnapshot?) : TripEnergySource {
+        var end: EnergySnapshot? = null
         override fun snapshot() = now
+        override fun endSnapshot() = end ?: now
     }
 
     private fun fix(sec: Int, meters: Double, accuracy: Float? = 5f, lon: Double = 10.0) =
@@ -233,5 +235,33 @@ class TripRecorderTest {
         assertNull(trip.energyKwh)
         assertNull(trip.avgConsumptionKwhPer100Km)
         assertNull(TripSerializer.validate(trip))
+    }
+
+    @Test
+    fun aTripEndedWithoutLiveDataTakesTheLastKnownEndValuesAndFlagsThemAsEstimated() {
+        val energy = FakeEnergy(EnergySnapshot(socPercent = 80.0, odometerKm = 1000.0, batteryKwh = 58.0))
+        val r = TripRecorder(energy = energy)
+        r.begin()
+        for (s in 0..200) r.onFix(fix(s, s * 25.0))
+        energy.now = null                                              // unfocused: nothing live
+        energy.end = EnergySnapshot(socPercent = 70.0, odometerKm = 1005.0, batteryKwh = 58.0, estimatedAgeMs = 7 * 60_000L)
+        val trip = r.finish()!!
+        assertEquals(70.0, trip.socEnd!!, 1e-9)
+        assertEquals(5000.0, trip.distanceM, 1e-6)                     // odometer difference
+        assertEquals(10.0 / 100.0 * 58.0, trip.energyKwh!!, 1e-9)
+        assertTrue(trip.endEstimated)
+        assertEquals(420L, trip.endEstimateAgeS)
+    }
+
+    @Test
+    fun aLiveEndIsNotFlagged() {
+        val energy = FakeEnergy(EnergySnapshot(socPercent = 80.0))
+        val r = TripRecorder(energy = energy)
+        r.begin()
+        for (s in 0..200) r.onFix(fix(s, s * 25.0))
+        energy.now = EnergySnapshot(socPercent = 75.0)
+        val trip = r.finish()!!
+        assertEquals(false, trip.endEstimated)
+        assertNull(trip.endEstimateAgeS)
     }
 }

@@ -2,10 +2,6 @@ package com.smsoft.carnavigationhelper.vehicle
 
 import com.smsoft.carnavigationhelper.vehicle.ble.Cancelable
 import com.smsoft.carnavigationhelper.vehicle.ble.Scheduler
-import com.smsoft.carnavigationhelper.vehicle.mock.Scenario
-import com.smsoft.carnavigationhelper.vehicle.mock.ScenarioCsv
-import com.smsoft.carnavigationhelper.vehicle.mock.ScenarioSource
-import java.io.File
 
 class FakeClock(var now: Long = 0L) : VehicleClock {
     override fun nowMs(): Long = now
@@ -46,16 +42,4 @@ class FakeScheduler : Scheduler {
         }
         now = target
     }
-}
-
-// The shipped scenario CSVs (src/main/assets/scenarios), read from the module directory
-object Scenarios {
-    private fun dir(): File = listOf("src/main/assets/scenarios", "app/src/main/assets/scenarios")
-        .map { File(it) }.first { it.isDirectory }
-
-    fun files(): List<File> = dir().listFiles { f -> f.name.endsWith(".csv") }!!.sortedBy { it.name }
-
-    val source = ScenarioSource { files().map { ScenarioCsv.parse(it.readText()) }.sortedBy { it.id } }
-
-    fun byName(name: String): Scenario = source.load().first { it.name == name }
 }

@@ -7,19 +7,19 @@
     <string name="nav_service_stop">Stop navigation</string>
 
     <!-- Settings: keep screen on -->
-    <string name="settings_keep_screen_on">Keep screen on while navigating</string>
+    <string name="settings_keep_screen_on">Keep screen on</string>
 
     <!-- Trips settings -->
-    <string name="trips_include_track">Include route track in uploads</string>
-    <string name="trips_include_track_hint">Off: only start, end, distance and time of each trip are sent. On: the driven route is sent too.</string>
-    <string name="trips_upload_what">Each trip sends its start and end position, distance, time and, if available, battery data.</string>
-    <string name="trips_http_warning">The sync address starts with http://. The token and the trips travel unencrypted on the network. Use https:// or only a trusted local network.</string>
+    <string name="trips_include_track">Include the driven route</string>
+    <string name="trips_include_track_hint">On: the driven route is sent with each trip. Off: only start, end, distance and time; the route of the last 200 trips is kept on the device and sent when you switch this on again.</string>
+    <string name="trips_upload_what">Sends start, end, distance, time and battery data.</string>
+    <string name="trips_http_warning">http:// address: token and trips travel unencrypted. Use https:// or a trusted local network.</string>
 
     <!-- EV settings: battery capacity -->
-    <string name="ev_custom_capacity">Net capacity of the battery</string>
+    <string name="ev_custom_capacity">Net capacity</string>
     <string name="ev_custom_capacity_unit">kWh</string>
-    <string name="ev_custom_capacity_hint">Digits only, 1 to 999</string>
-    <string name="ev_custom_capacity_error">Enter a whole number from 1 to 999 kWh</string>
+    <string name="ev_custom_capacity_hint">1 to 999</string>
+    <string name="ev_custom_capacity_error">Whole number, 1 to 999</string>
 
     <!-- Replace a running route by a long press -->
     <string name="long_press_replace_title">Replace the route?</string>
@@ -28,6 +28,4 @@
     <string name="long_press_replace_cancel">Keep route</string>
 
     <!-- Vehicle: stale bond after an adapter reset -->
-    <string name="vehicle_stale_bond_text">Android still has the old pairing with the adapter, but the adapter has forgotten it. Remove the adapter in Android Bluetooth settings (Forget device), then pair again here.</string>
-    <string name="vehicle_open_bluetooth_settings">Open Bluetooth settings</string>
 </resources>

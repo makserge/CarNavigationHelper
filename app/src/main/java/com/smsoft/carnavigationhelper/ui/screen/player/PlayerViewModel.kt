@@ -82,7 +82,7 @@ class PlayerViewModel @Inject constructor(
     // Shuffle as the player reports it; the button follows this, not its own taps
     var shuffleEnabled = mutableStateOf(false)
 
-    val playerPlaylist = playerRepository.getAll
+    val playerPlaylist = playerRepository.playlist
 
     // Codec and bitrate of the playing song, straight from the player (same process)
     val trackInfo: StateFlow<TrackInfo?> = bassPlayer.trackInfo
@@ -260,7 +260,7 @@ class PlayerViewModel @Inject constructor(
                 controller.prepare()
             }
             is SessionUpdate.Patch -> {
-                update.removeIndices.forEach { controller.removeMediaItem(it) }
+                SessionUpdate.ranges(update.removeIndices).forEach { (from, to) -> controller.removeMediaItems(from, to) }
                 val addIds = update.addIds.toSet()
                 val added = items.filter { it.mediaId in addIds }
                 if (added.isNotEmpty()) {
@@ -277,9 +277,10 @@ class PlayerViewModel @Inject constructor(
     private fun watchRescan(controller: Player) {
         viewModelScope.launch {
             playerPlaylist.collect { songs ->
-                val ids = songs.map { it.id.toString() }.toSet()
-                val sessionIds = (0 until controller.mediaItemCount).map { controller.getMediaItemAt(it).mediaId }
-                if (sessionIds.isNotEmpty() && sessionIds.none { it in ids }) {
+                val ids = songs.mapTo(HashSet()) { it.id.toString() }
+                // Stops at the first song of the queue that is in the table (usually the first one asked)
+                val count = controller.mediaItemCount
+                if (count > 0 && (0 until count).none { controller.getMediaItemAt(it).mediaId in ids }) {
                     syncPlaylist(controller, songs.map { toMediaItem(it) }, connected = false)
                 }
             }

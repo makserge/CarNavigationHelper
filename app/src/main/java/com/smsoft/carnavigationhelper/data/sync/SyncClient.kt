@@ -45,7 +45,7 @@ class SyncClient(
     private val fetcher = FileFetcher(http, config)
 
     init {
-        if (!base.startsWith("http://") && !base.startsWith("https://")) {
+        if (!base.startsWith("http://", ignoreCase = true) && !base.startsWith("https://", ignoreCase = true)) {
             throw SyncException(SyncFailure.BAD_ADDRESS, retryable = false)
         }
     }

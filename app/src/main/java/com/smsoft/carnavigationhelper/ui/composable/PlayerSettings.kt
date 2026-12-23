@@ -12,19 +12,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import android.Manifest
@@ -56,8 +50,8 @@ import com.smsoft.carnavigationhelper.data.sync.SyncState
 import com.smsoft.carnavigationhelper.data.transfer.TransferProgress
 import com.smsoft.carnavigationhelper.ui.sync.SyncKind
 import com.smsoft.carnavigationhelper.ui.sync.SyncProgressRules
-import androidx.compose.material3.OutlinedButton
 import com.smsoft.carnavigationhelper.repository.AccessKeyRules
+import com.smsoft.carnavigationhelper.repository.SyncAddressRules
 import com.smsoft.carnavigationhelper.repository.UserPreferencesRepository.Companion.DEFAULT_SERVER_ENABLED
 import com.smsoft.carnavigationhelper.repository.UserPreferencesRepository.Companion.DEFAULT_SERVER_KEY
 import com.smsoft.carnavigationhelper.repository.UserPreferencesRepository.Companion.DEFAULT_SERVER_PORT
@@ -139,21 +133,22 @@ fun PlayerSettings(
     val previewReason by com.smsoft.carnavigationhelper.ui.sync.SyncProgressPreviewState.reason.collectAsStateWithLifecycle()
 
     val scrollState = rememberScrollState()
-    Spacer(modifier = Modifier.height(16.dp))
     Column(
         modifier = modifier
             .fillMaxSize()
             .verticalScroll(scrollState)
-            .padding(start = 24.dp, end = 8.dp, bottom = 24.dp)
+            .padding(
+                start = SettingsDimens.PagePad,
+                end = SettingsDimens.PagePad,
+                bottom = SettingsDimens.PagePad,
+            )
     ) {
         if (part.library) {
         PlayerPlaylistPath(
-            modifier,
-            viewModel.getPathFromUri(playlistPath),
-            onPickFolder
+            path = viewModel.getPathFromUri(playlistPath),
+            onClick = onPickFolder,
         )
         UpdatePlayerContent(
-            modifier,
             audioFilesCount = viewModel.audioFilesCount.intValue.toString(),
             audioFilesDuration = viewModel.audioFilesDuration.longValue,
             audioFilesSize = viewModel.audioFilesSize.longValue,
@@ -243,23 +238,11 @@ private fun ShowNowPlaying(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 56.dp)
-            .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange)
-            .padding(end = 16.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(text = stringResource(R.string.settings_show_now_playing))
-            Text(
-                text = stringResource(R.string.settings_show_now_playing_hint),
-                style = MaterialTheme.typography.bodyMedium
-            )
-        }
-        Switch(checked = checked, onCheckedChange = null)
-    }
+    SwitchRow(
+        title = stringResource(R.string.settings_show_now_playing),
+        checked = checked,
+        onChange = onCheckedChange,
+    )
 }
 
 @Composable
@@ -267,30 +250,12 @@ private fun VolumeNormalization(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit
 ) {
-    // The whole row switches, not only the small switch (easier to hit in the car)
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange)
-            .padding(end = 16.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(
-            modifier = Modifier.weight(1f)
-        ) {
-            Text(
-                text = stringResource(R.string.volume_normalization)
-            )
-            Text(
-                text = stringResource(R.string.volume_normalization_hint),
-                style = MaterialTheme.typography.bodyMedium
-            )
-        }
-        Switch(
-            checked = checked,
-            onCheckedChange = null
-        )
-    }
+    SwitchRow(
+        title = stringResource(R.string.volume_normalization),
+        checked = checked,
+        onChange = onCheckedChange,
+        description = stringResource(R.string.volume_normalization_hint),
+    )
 }
 
 // Extra gain for all songs, saved to 0.1 dB when the slider is released. It moves while dragging
@@ -301,35 +266,18 @@ private fun PlayerGain(
 ) {
     // Follows the stored value, but keeps the dragged value until it is saved
     val sliderValue = remember(gainDb) { mutableFloatStateOf(gainDb.toFloat()) }
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(end = 16.dp)
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                modifier = Modifier.weight(1f),
-                text = stringResource(R.string.player_gain)
-            )
-            Text(
-                text = stringResource(R.string.gain_value, sliderValue.floatValue)
-            )
-        }
-        Text(
-            text = stringResource(R.string.player_gain_hint),
-            style = MaterialTheme.typography.bodyMedium
-        )
-        Slider(
-            value = sliderValue.floatValue,
-            onValueChange = { sliderValue.floatValue = it },
-            onValueChangeFinished = {
-                onGainChange((sliderValue.floatValue * 10).roundToInt() / 10.0)
-            },
-            valueRange = PLAYER_GAIN_DB_RANGE.start.toFloat()..PLAYER_GAIN_DB_RANGE.endInclusive.toFloat()
-        )
-    }
+    SliderRow(
+        title = stringResource(R.string.player_gain),
+        valueText = stringResource(R.string.gain_value, sliderValue.floatValue),
+        value = sliderValue.floatValue,
+        range = PLAYER_GAIN_DB_RANGE.start.toFloat()..PLAYER_GAIN_DB_RANGE.endInclusive.toFloat(),
+        steps = 0,
+        onValueChange = { sliderValue.floatValue = it },
+        onValueChangeFinished = {
+            onGainChange((sliderValue.floatValue * 10).roundToInt() / 10.0)
+        },
+        description = stringResource(R.string.player_gain_hint),
+    )
 }
 
 // Blacklisted by Next or the dislike button, the list itself is on its own screen. A rescan keeps it for files that are still there
@@ -338,23 +286,7 @@ private fun Blacklist(
     count: Int,
     onClick: () -> Unit
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .heightIn(min = 56.dp)
-            .padding(top = 16.dp, bottom = 16.dp, end = 16.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            modifier = Modifier.weight(1f),
-            text = stringResource(R.string.blacklist, count),
-        )
-        Icon(
-            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-            contentDescription = null
-        )
-    }
+    NavRow(title = stringResource(R.string.blacklist, count), onClick = onClick)
 }
 
 // One way sync from the add-on: new files are copied into the music folder and added to the playlist one by one.
@@ -393,7 +325,10 @@ private fun ContentSync(
     var tokenText by remember(token) { mutableStateOf(token) }
     // Only a value the user typed is saved, so a screen opened before the stored values load cannot blank them
     var edited by remember { mutableStateOf(false) }
-    val saveIfEdited = { if (edited) onSave(urlText, tokenText) }
+    // An address that is no address is not saved (the stored one stays); a missing "http://" is added
+    val addressNormalized = SyncAddressRules.normalize(urlText)
+    val addressOk = addressNormalized != null
+    val saveIfEdited = { if (edited) onSave(addressNormalized ?: url, tokenText) }
     // Leaving the screen saves even if a field still has focus; the latest values are read at that moment
     val latestSaveIfEdited by rememberUpdatedState(saveIfEdited)
     DisposableEffect(Unit) {
@@ -402,61 +337,28 @@ private fun ContentSync(
     var showToken by remember { mutableStateOf(false) }
     // The token travels in an HTTP header, so only printable ASCII works; an invalid one is not saved
     val tokenOk = AccessKeyRules.isValidSyncToken(tokenText)
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 16.dp, end = 16.dp)
-    ) {
-        Text(
-            text = stringResource(R.string.sync_title),
-            style = MaterialTheme.typography.titleMedium
-        )
-        // The running sync (or how the last one ended) right under the title, so it is seen without scrolling: how
-        // far, how long, how fast. Stop sits in the block; the Sync now / Stop button further down stays as it was
-        val blockShown = progress != null && SyncProgressRules.showBlock(progress)
-        if (progress != null && blockShown) {
-            SyncProgressBlock(
-                progress = progress,
-                kind = SyncKind.MUSIC,
-                modifier = Modifier.padding(top = 8.dp, bottom = 8.dp),
-                caption = if (automaticRun) stringResource(R.string.sync_progress_automatic) else null,
-                reason = endReason,
-                action = if (syncing) {
-                    {
-                        OutlinedButton(onClick = onStop, modifier = Modifier.heightIn(min = 56.dp)) {
-                            Text(stringResource(R.string.sync_progress_stop))
-                        }
-                    }
-                } else {
-                    null
-                },
-            )
-        }
-        Text(
-            text = stringResource(R.string.sync_hint),
-            style = MaterialTheme.typography.bodyMedium
-        )
-        OutlinedTextField(
+    val syncShare = remember(maxPercent) { mutableFloatStateOf(maxPercent.toFloat()) }
+    val blockShown = progress != null && SyncProgressRules.showBlock(progress)
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
+    Column(modifier = Modifier.fillMaxWidth()) {
+        SettingsHeader(stringResource(R.string.sync_connection_title))
+        SettingsTextField(
             value = urlText,
             onValueChange = { urlText = it; edited = true },
-            label = { Text(stringResource(R.string.sync_server)) },
-            singleLine = true,
+            label = stringResource(R.string.sync_server),
+            isError = !addressOk,
+            supportingText = if (addressOk) null else stringResource(R.string.sync_bad_address),
+            placeholder = "http://192.168.1.10:8100",
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
-            keyboardActions = KeyboardActions(onDone = { saveIfEdited() }),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 8.dp)
-                .onFocusChanged { if (!it.isFocused) saveIfEdited() }
+            keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
+            modifier = Modifier.onFocusChanged { if (!it.isFocused) saveIfEdited() },
         )
-        OutlinedTextField(
+        SettingsTextField(
             value = tokenText,
             onValueChange = { tokenText = it; edited = true },
-            label = { Text(stringResource(R.string.sync_token)) },
-            singleLine = true,
+            label = stringResource(R.string.sync_token),
             isError = !tokenOk,
-            supportingText = if (tokenOk) null else {
-                { Text(stringResource(R.string.sync_token_invalid)) }
-            },
+            supportingText = if (tokenOk) null else stringResource(R.string.sync_token_invalid),
             visualTransformation = if (showToken) VisualTransformation.None else PasswordVisualTransformation(),
             trailingIcon = {
                 IconButton(onClick = { showToken = !showToken }) {
@@ -469,101 +371,90 @@ private fun ContentSync(
                 }
             },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
-            keyboardActions = KeyboardActions(onDone = { saveIfEdited() }),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 8.dp)
-                .onFocusChanged { if (!it.isFocused) saveIfEdited() }
+            keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
+            modifier = Modifier.onFocusChanged { if (!it.isFocused) saveIfEdited() },
         )
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .toggleable(
-                    value = automatic,
-                    role = Role.Switch,
-                    onValueChange = { on ->
-                        // Refused: the switch stays off, as it is only drawn from the stored value
-                        if (on) {
-                            automaticAccess.withPermission { notifications.withPermission { onAutomaticChange(true) } }
-                        } else {
-                            onAutomaticChange(false)
-                        }
+
+        SettingsHeader(stringResource(R.string.sync_title))
+        // The running sync (or how the last one ended) right under the heading, so it is seen without scrolling: how
+        // far, how long, how fast. Stop sits in the block; the Sync now / Stop button further down stays as it was
+        if (progress != null && blockShown) {
+            SyncProgressBlock(
+                progress = progress,
+                kind = SyncKind.MUSIC,
+                modifier = Modifier.padding(top = 8.dp, bottom = 8.dp),
+                caption = if (automaticRun) stringResource(R.string.sync_progress_automatic) else null,
+                reason = endReason,
+                action = if (syncing) {
+                    {
+                        SettingsButton(text = stringResource(R.string.sync_progress_stop), onClick = onStop)
                     }
-                )
-                .padding(top = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(
-                modifier = Modifier.weight(1f)
-            ) {
-                Text(text = stringResource(R.string.sync_auto))
-                Text(
-                    text = stringResource(R.string.sync_auto_hint),
-                    style = MaterialTheme.typography.bodyMedium
-                )
-            }
-            Switch(
-                checked = automatic,
-                onCheckedChange = null
+                } else {
+                    null
+                },
             )
         }
+        SettingsDescription(stringResource(R.string.sync_hint))
+        SwitchRow(
+            title = stringResource(R.string.sync_auto),
+            checked = automatic,
+            description = stringResource(R.string.sync_auto_hint),
+            onChange = { on ->
+                // Refused: the switch stays off, as it is only drawn from the stored value
+                if (on) {
+                    automaticAccess.withPermission { notifications.withPermission { onAutomaticChange(true) } }
+                } else {
+                    onAutomaticChange(false)
+                }
+            },
+        )
         LocalNetworkNote(automaticAccess)
         if (notifications.tapAgain) {
-            Text(
-                modifier = Modifier.padding(top = 4.dp),
-                text = stringResource(R.string.permission_answered),
-                style = MaterialTheme.typography.bodyMedium
-            )
+            StatusLine(stringResource(R.string.permission_answered))
         }
         if (automatic && notifications.off) {
-            Text(
-                modifier = Modifier.padding(top = 4.dp),
-                text = stringResource(R.string.notifications_off_note),
-                style = MaterialTheme.typography.bodyMedium
-            )
+            StatusLine(stringResource(R.string.notifications_off_note), SettingsTone.Notice)
         }
         WifiChoice(wifi = wifi, automatic = automatic, onWifiChange = onWifiChange, scanNetworks = scanNetworks)
         // The automatic sync sends the token on every Wi-Fi the phone joins; over http anyone there can read it
         if (automatic && WifiRules.tokenSentInClear(urlText, wifi)) {
-            Text(
-                modifier = Modifier.padding(top = 4.dp),
-                text = stringResource(R.string.sync_cleartext_warning),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.error
-            )
+            StatusLine(stringResource(R.string.sync_cleartext_warning), SettingsTone.Error)
         }
-        MaxSyncedShare(
-            percent = maxPercent,
-            onPercentChange = onMaxPercentChange
+        // Share of the storage that synced music may use, saved when the slider is released. The oldest synced
+        // files make room for new ones (FIFO). Only files the sync added are ever removed
+        SliderRow(
+            title = stringResource(R.string.sync_quota_title),
+            valueText = stringResource(R.string.sync_quota_value, syncShare.floatValue.roundToInt()),
+            value = syncShare.floatValue,
+            range = SYNC_MAX_PERCENT_RANGE.first.toFloat()..SYNC_MAX_PERCENT_RANGE.last.toFloat(),
+            steps = 0,
+            onValueChange = { syncShare.floatValue = it },
+            onValueChangeFinished = { onMaxPercentChange(syncShare.floatValue.roundToInt()) },
+            description = stringResource(R.string.sync_quota_hint),
         )
-        Row(
-            modifier = Modifier.padding(top = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Button(
+        ActionButtons {
+            SettingsButton(
+                text = stringResource(if (syncing) R.string.sync_stop else R.string.sync_now),
                 onClick = {
-                    if (syncing) onStop() else syncNowAccess.withPermission { onSyncNow(urlText, tokenText) }
+                    if (syncing) onStop() else syncNowAccess.withPermission { onSyncNow(addressNormalized ?: url, tokenText) }
                 },
-                enabled = syncing || tokenOk
-            ) {
-                Text(stringResource(if (syncing) R.string.sync_stop else R.string.sync_now))
+                primary = true,
+                enabled = syncing || (tokenOk && addressOk),
+            )
+            // The status says the permission is missing; the button leads to where it is allowed
+            if (localNetworkMissing) {
+                SettingsButton(
+                    text = stringResource(R.string.sync_wifi_open_settings),
+                    onClick = { openAppSettings(context) },
+                )
             }
-            // While the block above shows the running copy, the one-line "Copying 3 of 20" would only repeat it
-            if (status.isNotEmpty() && !(syncing && blockShown)) {
-                Column(modifier = Modifier.padding(start = 12.dp)) {
-                    Text(text = status)
-                    // The status says the permission is missing; the button leads to where it is allowed
-                    if (localNetworkMissing) {
-                        TextButton(onClick = { openAppSettings(context) }) {
-                            Text(stringResource(R.string.sync_wifi_open_settings))
-                        }
-                    }
-                }
-            }
+        }
+        // While the block above shows the running copy, the one-line "Copying 3 of 20" would only repeat it
+        if (status.isNotEmpty() && !(syncing && blockShown)) {
+            StatusLine(status, if (localNetworkMissing) SettingsTone.Error else SettingsTone.Neutral)
         }
         LocalNetworkNote(syncNowAccess)
         TransferLogViewer(lines = transferLog, onLoad = onLoadTransferLog, modifier = Modifier.padding(top = 8.dp))
-        Spacer(modifier = Modifier.height(16.dp))
     }
 }
 
@@ -643,44 +534,6 @@ private fun lastSyncText(state: SyncState): String {
     return shown
 }
 
-// Share of the storage that synced music may use. Saved when the slider is released.
-// The oldest synced files make room for new ones (FIFO). Only files the sync added are ever removed
-@Composable
-private fun MaxSyncedShare(
-    percent: Int,
-    onPercentChange: (Int) -> Unit,
-) {
-    val sliderValue = remember(percent) { mutableFloatStateOf(percent.toFloat()) }
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 8.dp, end = 16.dp)
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                modifier = Modifier.weight(1f),
-                text = stringResource(R.string.sync_quota_title)
-            )
-            Text(
-                text = stringResource(R.string.sync_quota_value, sliderValue.floatValue.roundToInt())
-            )
-        }
-        Text(
-            text = stringResource(R.string.sync_quota_hint),
-            style = MaterialTheme.typography.bodyMedium
-        )
-        Slider(
-            value = sliderValue.floatValue,
-            onValueChange = { sliderValue.floatValue = it },
-            onValueChangeFinished = {
-                onPercentChange(sliderValue.floatValue.roundToInt())
-            },
-            valueRange = SYNC_MAX_PERCENT_RANGE.first.toFloat()..SYNC_MAX_PERCENT_RANGE.last.toFloat()
-        )
-    }
-}
 
 // Why the app can not read Wi-Fi names yet, shown under the Wi-Fi choice
 private enum class LocationProblem { DENIED, APPROXIMATE_ONLY }
@@ -761,26 +614,13 @@ private fun WifiChoice(
         }
     }
 
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 8.dp, end = 16.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(text = stringResource(R.string.sync_wifi_title))
-            Text(
-                text = if (wifi.isBlank()) stringResource(R.string.sync_wifi_any) else wifi,
-                style = MaterialTheme.typography.bodyMedium
-            )
-            Text(
-                text = stringResource(R.string.sync_wifi_hint),
-                style = MaterialTheme.typography.bodyMedium
-            )
-        }
-        Button(onClick = { pick() }) {
-            Text(stringResource(R.string.sync_wifi_choose))
-        }
+    Column(modifier = Modifier.fillMaxWidth()) {
+        NavRow(
+            title = stringResource(R.string.sync_wifi_title),
+            description = if (wifi.isBlank()) stringResource(R.string.sync_wifi_any) else wifi,
+            onClick = { pick() },
+        )
+        SettingsDescription(stringResource(R.string.sync_wifi_hint))
     }
     locationProblem?.let { problem ->
         ProblemNote(
@@ -790,18 +630,18 @@ private fun WifiChoice(
                     LocationProblem.DENIED -> R.string.sync_wifi_location_denied
                 }
             ),
-            button = stringResource(R.string.sync_wifi_open_settings),
-            onClick = { openAppSettings(context) },
+            actionLabel = stringResource(R.string.sync_wifi_open_settings),
+            onAction = { openAppSettings(context) },
         )
     }
     // Only matters while the automatic sync is on
     if (automatic && wifi.isNotBlank() && !backgroundGranted) {
         ProblemNote(
             text = stringResource(R.string.sync_wifi_background),
-            button = stringResource(
+            actionLabel = stringResource(
                 if (backgroundToSettings) R.string.sync_wifi_open_settings else R.string.sync_wifi_background_allow
             ),
-            onClick = { allowInBackground() },
+            onAction = { allowInBackground() },
         )
     }
 
@@ -832,16 +672,18 @@ private fun WifiChoice(
                 } else {
                     LazyColumn {
                         items(networks) { name ->
-                            Text(
-                                text = name,
+                            Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable {
+                                    .heightIn(min = 56.dp)
+                                    .clickable(role = Role.Button) {
                                         onWifiChange(name)
                                         showList = false
-                                    }
-                                    .padding(vertical = 12.dp)
-                            )
+                                    },
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(text = name, style = MaterialTheme.typography.bodyLarge)
+                            }
                         }
                     }
                 }
@@ -860,26 +702,6 @@ private fun WifiChoice(
                 }
             },
         )
-    }
-}
-
-// A problem in the error colour with the button that fixes it: a refused permission (location under the Wi-Fi choice,
-// Local network under what needs it), or a switched-on server that does not run
-@Composable
-private fun ProblemNote(text: String, button: String, onClick: () -> Unit) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 4.dp, end = 16.dp)
-    ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.error
-        )
-        TextButton(onClick = onClick) {
-            Text(button)
-        }
     }
 }
 
@@ -997,18 +819,14 @@ private fun rememberNotificationAccess(): NotificationAccess {
 @Composable
 private fun LocalNetworkNote(access: LocalNetworkAccess) {
     if (access.tapAgain) {
-        Text(
-            modifier = Modifier.padding(top = 4.dp),
-            text = stringResource(R.string.permission_granted_tap_again),
-            style = MaterialTheme.typography.bodyMedium
-        )
+        StatusLine(stringResource(R.string.permission_granted_tap_again))
     }
     if (!access.denied) return
     val context = LocalContext.current
     ProblemNote(
         text = stringResource(R.string.local_network_denied),
-        button = stringResource(R.string.sync_wifi_open_settings),
-        onClick = { openAppSettings(context) },
+        actionLabel = stringResource(R.string.sync_wifi_open_settings),
+        onAction = { openAppSettings(context) },
     )
 }
 
@@ -1032,6 +850,10 @@ private fun ContentServerSection(
     val portValue = portText.toIntOrNull()
     val portOk = portValue != null && portValue in 1024..65535
     val keyOk = AccessKeyRules.isValidServerKey(keyText)
+    // An empty field is not an error yet: the red state starts once something was typed or the field was left
+    var keyTouched by remember { mutableStateOf(false) }
+    var keyHadFocus by remember { mutableStateOf(false) }
+    val keyError = !keyOk && (keyTouched || keyText.isNotEmpty())
     val notifications = rememberNotificationAccess()
     // Starting the server needs the Local network permission first (Android 17+: cyp's connections would time out
     // without it), then the notification permission, then the action. Used by the switch, Apply and Start now
@@ -1049,83 +871,51 @@ private fun ContentServerSection(
         }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 16.dp, end = 16.dp)
-    ) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        SettingsHeader(stringResource(R.string.server_title))
         // The whole row is the switch, so TalkBack reads the title with it. Turning on needs a valid port and key
         // (they are saved with it); off always works
         val toggleAllowed = enabled || (portOk && keyOk)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .toggleable(
-                    value = enabled,
-                    enabled = toggleAllowed,
-                    role = Role.Switch,
-                    onValueChange = { on ->
-                        if (on) {
-                            // Refused: nothing is saved or started, so the switch stays off
-                            withServerPermissions { onEnable(portValue ?: DEFAULT_SERVER_PORT, keyText.trim()) }
-                        } else {
-                            onDisable()
-                        }
-                    }
-                ),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(text = stringResource(R.string.server_title), style = MaterialTheme.typography.titleMedium)
-                Text(
-                    text = stringResource(R.string.server_hint),
-                    style = MaterialTheme.typography.bodyMedium
-                )
-            }
-            Switch(
-                checked = enabled,
-                enabled = toggleAllowed,
-                onCheckedChange = null
-            )
-        }
+        SwitchRow(
+            title = stringResource(R.string.server_switch),
+            checked = enabled,
+            description = stringResource(R.string.server_hint),
+            enabled = toggleAllowed,
+            onChange = { on ->
+                if (on) {
+                    // Refused: nothing is saved or started, so the switch stays off
+                    withServerPermissions { onEnable(portValue ?: DEFAULT_SERVER_PORT, keyText.trim()) }
+                } else {
+                    onDisable()
+                }
+            },
+        )
         LocalNetworkNote(localNetwork)
         if (notifications.tapAgain) {
-            Text(
-                modifier = Modifier.padding(top = 4.dp),
-                text = stringResource(R.string.permission_answered),
-                style = MaterialTheme.typography.bodyMedium
-            )
+            StatusLine(stringResource(R.string.permission_answered))
         }
         if (ServerStateRules.showNotRunningHint(enabled, state, graceOver)) {
             ProblemNote(
                 text = stringResource(R.string.server_not_running),
-                button = stringResource(R.string.server_start_now),
-                onClick = { withServerPermissions { onStartNow() } },
+                actionLabel = stringResource(R.string.server_start_now),
+                onAction = { withServerPermissions { onStartNow() } },
             )
         } else if (enabled && state == ServerState.RUNNING) {
-            Text(
-                modifier = Modifier.padding(top = 4.dp),
-                text = stringResource(R.string.server_running, port),
-                style = MaterialTheme.typography.bodyMedium
-            )
+            StatusLine(stringResource(R.string.server_running, port), SettingsTone.Ok)
         }
-        OutlinedTextField(
+        SettingsTextField(
             value = portText,
             onValueChange = { portText = it.filter { c -> c.isDigit() }.take(5) },
-            label = { Text(stringResource(R.string.server_port_label)) },
-            singleLine = true,
+            label = stringResource(R.string.server_port_label),
             isError = !portOk,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 8.dp)
         )
-        OutlinedTextField(
+        SettingsTextField(
             value = keyText,
-            onValueChange = { keyText = it },
-            label = { Text(stringResource(R.string.server_key_label)) },
-            singleLine = true,
-            isError = !keyOk,
+            onValueChange = { keyText = it; keyTouched = true },
+            label = stringResource(R.string.server_key_label),
+            isError = keyError,
+            supportingText = if (keyOk) null else stringResource(R.string.server_key_hint),
             visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
             trailingIcon = {
                 IconButton(onClick = { showKey = !showKey }) {
@@ -1138,32 +928,27 @@ private fun ContentServerSection(
                 }
             },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 8.dp)
-        )
-        if (!keyOk) {
-            Text(
-                text = stringResource(R.string.server_key_hint),
-                style = MaterialTheme.typography.bodyMedium
-            )
-        }
-        Button(
-            onClick = {
-                val applyChange = { onApply(portValue ?: DEFAULT_SERVER_PORT, keyText.trim()) }
-                // Server off: Apply only saves, so it must not ask for permissions or be lost by a refusal
-                if (ServerStateRules.applyNeedsLocalNetwork(enabled)) {
-                    withServerPermissions(applyChange)
-                } else {
-                    // The note of an earlier refusal would contradict this save
-                    localNetwork.forget()
-                    applyChange()
-                }
+            modifier = Modifier.onFocusChanged {
+                if (it.isFocused) keyHadFocus = true else if (keyHadFocus) keyTouched = true
             },
-            enabled = portOk && keyOk,
-            modifier = Modifier.padding(top = 8.dp, bottom = 16.dp)
-        ) {
-            Text(stringResource(R.string.server_apply))
+        )
+        ActionButtons {
+            SettingsButton(
+                text = stringResource(R.string.server_apply),
+                onClick = {
+                    val applyChange = { onApply(portValue ?: DEFAULT_SERVER_PORT, keyText.trim()) }
+                    // Server off: Apply only saves, so it must not ask for permissions or be lost by a refusal
+                    if (ServerStateRules.applyNeedsLocalNetwork(enabled)) {
+                        withServerPermissions(applyChange)
+                    } else {
+                        // The note of an earlier refusal would contradict this save
+                        localNetwork.forget()
+                        applyChange()
+                    }
+                },
+                primary = true,
+                enabled = portOk && keyOk,
+            )
         }
     }
 }

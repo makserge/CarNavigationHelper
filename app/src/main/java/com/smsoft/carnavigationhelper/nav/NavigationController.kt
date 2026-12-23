@@ -10,11 +10,19 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.launch
@@ -22,6 +30,22 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 private const val LIMITS_RETRIES = 1
 private const val LIMITS_RETRY_MS = 5_000L
+private const val REROUTE_PROMPT_VALID_MS = 6_000L
+/** Below this speed (m/s) the fix bearing is not trusted as the direction of travel for a route request. */
+private const val HEADING_MIN_SPEED_MPS = 3f
+/** Positions and clock ticks come once a second each: a pause this long between two of them is written to the diagnostics log. */
+private const val LOOP_GAP_NOTE_MS = 2_500L
+
+/** A position fix or a clock tick ([fix] null) with the time it was received (ms of the [NavigationController.now] clock). */
+private class TripEvent(val fix: LocationFix?, val atMs: Long)
+
+/** The clock ticks of the production controller: once a second, the time of [now]. */
+fun navTicks(periodMs: Long = 1_000L, now: () -> Long = System::currentTimeMillis): Flow<Long> = kotlinx.coroutines.flow.flow {
+    while (true) {
+        kotlinx.coroutines.delay(periodMs)
+        emit(now())
+    }
+}
 
 /** A position fix of the car. */
 data class LocationFix(
@@ -92,10 +116,22 @@ class NavigationController(
     /** A last known position older than this (or less exact than [FixFreshness.MAX_ACCURACY_M]) is not a route origin. */
     private val maxFixAgeMs: Long = FixFreshness.MAX_AGE_MS,
     private val now: () -> Long = System::currentTimeMillis,
+    /** Clock ticks (ms, same clock as [now]) that move the car along the route while no fix arrives (tunnel). None in tests that need none. */
+    private val ticks: Flow<Long> = emptyFlow(),
+    private val tunnelConfig: TunnelGuard.Config = TunnelGuard.Config(),
     /** Posted speed limits along a route, loaded once per route without delaying the start. */
     private val speedLimits: SpeedLimitProvider = NoSpeedLimits,
+    /** Whether "Avoid toll roads" is set (read for each route); with a toll route it gives a notice. */
+    private val avoidTolls: suspend () -> Boolean = { false },
+    /** Records each re-route (where the planned route was left) for a later analysis of the daily trips; null = not recorded. */
+    private val routeMemory: RerouteRecorder? = null,
     /** "Announce earlier" in seconds, read at every position update so a changed setting counts at once. */
 ) {
+    private val mutableTollNotices = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+
+    /** Emits when a route has toll roads although "Avoid toll roads" is set; the route is kept. */
+    val tollNotices: SharedFlow<Unit> = mutableTollNotices.asSharedFlow()
+
     private val mutableState = MutableStateFlow<NavigationState>(NavigationState.Idle)
     val state: StateFlow<NavigationState> = mutableState.asStateFlow()
 
@@ -113,6 +149,36 @@ class NavigationController(
 
     /** The last position fix while navigating (for the follow camera), null otherwise. */
     val lastFix: StateFlow<LocationFix?> = mutableFix.asStateFlow()
+
+    private val mutableIdleFix = MutableStateFlow<LocationFix?>(null)
+
+    /**
+     * The own position while no trip runs and the app is in front (see [setIdlePositionWanted]): the map centers on it at the
+     * start and the position marker follows it. Without it the idle map had no position at all ([lastFix] only exists while navigating).
+     */
+    val idleFix: StateFlow<LocationFix?> = mutableIdleFix.asStateFlow()
+    private var idleJob: Job? = null
+
+    /**
+     * Wanted while the app is in front and no trip runs. Starts the position updates for the idle map (the last known position
+     * first, so the map is centered at once, then the fresh fixes); false stops them, a trip has its own. No permission or no
+     * provider: the map stays where it is, nothing is thrown.
+     */
+    fun setIdlePositionWanted(wanted: Boolean) {
+        if (wanted == (idleJob?.isActive == true)) return
+        idleJob?.cancel()
+        idleJob = null
+        if (!wanted) return
+        idleJob = scope.launch {
+            try {
+                locations.lastLocation()?.let { if (mutableIdleFix.value == null) mutableIdleFix.value = it }
+                locations.updates().collect { mutableIdleFix.value = it }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+            }
+        }
+    }
 
     private val mutableLimit = MutableStateFlow<Int?>(null)
 
@@ -190,6 +256,7 @@ class NavigationController(
         mutableLimit.value = null
         speaker.stop()
         speaker.setTripActive(AudioPathPolicy.SOURCE_NAV, false)
+        PromptWindow.clear()
         roadEvents?.stop()
         mutablePicking.value = false
         mutableSpeed.value = null
@@ -206,68 +273,173 @@ class NavigationController(
             mutableState.value = NavigationState.Error(NavError.NO_LOCATION)
             return
         }
-        var route = when (val r = engine.route(first.point, destination, lang)) {
+        val origin = first.point
+        var route = when (val r = engine.route(first.point, destination, lang, headingFor(first))) {
             is RouteResult.Ok -> r.route
             RouteResult.NoRoute -> return fail(NavError.NO_ROUTE)
             RouteResult.NoTiles -> return fail(NavError.NO_TILES)
             is RouteResult.Failed -> return fail(NavError.FAILED, r.message)
         }
+        noticeForTolls(route)
         val session = NavigationSession(route)
-        val prompter = VoicePrompter(route, lang)
-        // The first maneuvers are rendered at once, before the car gets near the first prompt
-        if (route.maneuvers.isNotEmpty()) {
-            speaker.prepare(prompter.prefetchTexts(VoiceInput(0, VoicePrompter.FAR_AWAY_METERS, null, false, false)), lang)
-        }
+        val prompter = VoicePrompter(route, lang, speaker::extraStartDelaySeconds, speaker::predictedRenderSeconds, speaker::note, speaker::knownSpeechSeconds)
+        // The first maneuvers are rendered at once, before the car gets near the first prompt; the arrival sentence
+        // with them (it is known now, and a prompt that is not rendered when it is due has to wait for its render)
+        speaker.prepare(
+            prompter.prefetchTexts(VoiceInput(0, VoicePrompter.FAR_AWAY_METERS, null, false, false)) + VoicePrompter.arrivalText(lang) + VoicePrompter.reroutingText(lang),
+            lang,
+        )
         var nextRerouteMs = Long.MIN_VALUE
         // Full closures already dealt with (one re-route attempt each)
         val closuresHandled = HashSet<String>()
         // The maneuver whose prompts were last rendered ahead (-1: none yet; a new route starts again)
         var preparedIndex = -1
         var preparedRoute = route
+        var preparedTexts = emptyList<String>()
+        // The road event warnings that were last rendered ahead
+        var preparedEventTexts = emptyList<String>()
         mutableState.value = NavigationState.Navigating(idleState(route), route.maneuvers.firstOrNull(), route)
         estimator = EtaEstimator(route.distanceMeters, route.durationSeconds)
         roadEvents?.begin(route)
         trips?.begin()
         loadLimits(route)
 
-        locations.updates().conflate().takeWhile { fix ->
-            trips?.onFix(fix)
-            mutableSpeed.value = fix.speedMps
-            mutableFix.value = fix
-            var nav = session.update(fix.point, fix.speedMps, fix.timeMs)
-            if (nav.needsReroute && fix.timeMs >= nextRerouteMs) {
-                when (val r = engine.route(fix.point, destination, lang)) {
+        val guard = TunnelGuard(tunnelConfig)
+        var rerouteJob: kotlinx.coroutines.Deferred<RouteResult>? = null
+        var geometry = RouteGeometry(route.shape)
+        // The "rerouting" ding and sentence were played for this off-route episode (a failed attempt is retried silently)
+        var rerouteAnnounced = false
+        // 17a: the way around a full closure is calculated beside the loop as well (it used to hold back every position and
+        // every prompt for the seconds the calculation takes): the closure asked for, the route it was asked on, the answer
+        var closureJob: kotlinx.coroutines.Deferred<RouteResult>? = null
+        var closureAsked: RouteEvent? = null
+        var closureRoute: Route? = null
+        var lastEventAtMs = 0L
+        // Fixes and clock ticks: each source keeps only its newest value while a reroute is calculated. The ticks make the
+        // tunnel work: no fix arrives then, so only the clock moves the car along the route
+        merge(
+            locations.updates().conflate().map { TripEvent(it, now()) },
+            ticks.conflate().map { TripEvent(null, it) },
+        ).takeWhile { event ->
+            // Diagnostics: the loop stood still (the main thread was busy, or no position and no tick came)
+            val seenAt = now()
+            if (lastEventAtMs != 0L && seenAt - lastEventAtMs >= LOOP_GAP_NOTE_MS) {
+                speaker.note("nav: no position or tick handled for ${seenAt - lastEventAtMs}ms")
+            }
+            lastEventAtMs = seenAt
+            val raw = event.fix
+            raw?.let { trips?.onFix(it) }
+            val reliable = raw?.takeIf { guard.isReliable(it) }
+            var tunnel = false
+            val fix: LocationFix
+            var nav: NavState
+            if (reliable != null) {
+                // After a tunnel the matching starts again from the last place that was really seen: the estimate may be ahead
+                guard.resumeProgress(event.atMs)?.let { session.rewindTo(it) }
+                val longOutage = guard.outageOverCap(event.atMs)
+                mutableSpeed.value = reliable.speedMps
+                nav = session.update(reliable.point, reliable.speedMps, reliable.timeMs)
+                guard.onReliableFix(reliable, event.atMs, nav)
+                // The safety net: after the hard cap a fix that is far from the route reroutes at once, no debounce
+                if (longOutage && nav.offRoute && !nav.arrived) nav = nav.copy(needsReroute = true)
+                fix = reliable
+            } else {
+                // No usable fix: in a tunnel the car is moved along the route by its last speed, otherwise nothing is known
+                val estimate = guard.deadReckon(event.atMs, geometry.totalMeters) ?: return@takeWhile true
+                tunnel = true
+                nav = session.assume(estimate.progressMeters)
+                val on = geometry.pointAt(nav.progressMeters) ?: return@takeWhile true
+                fix = LocationFix(on, estimate.speedMps.toFloat(), estimate.timeMs, null, geometry.bearingAt(nav.progressMeters)?.toFloat())
+            }
+            if (!nav.offRoute) rerouteAnnounced = false
+            // The reroute is calculated beside the loop (it can take seconds): positions keep flowing meanwhile and the
+            // answer is applied by the first position after it is ready
+            suspend fun applyReroute() {
+            val pendingReroute = rerouteJob
+            if (pendingReroute != null && pendingReroute.isCompleted) {
+                rerouteJob = null
+                val answer = pendingReroute.getCompleted()
+                if (!nav.offRoute && !nav.needsReroute) {
+                    // back on the old route meanwhile: the answer is dropped
+                } else when (val r = answer) {
                     is RouteResult.Ok -> {
                         route = r.route
+                        noticeForTolls(route)
                         session.replaceRoute(route)
+                        geometry = RouteGeometry(route.shape)
                         prompter.replaceRoute(route)
                         roadEvents?.rerouted(route)
                         estimator = EtaEstimator(route.distanceMeters, route.durationSeconds)
                         loadLimits(route)
                         nav = session.update(fix.point, fix.speedMps, fix.timeMs)
+                        guard.onReliableFix(fix, event.atMs, nav)
+                        rerouteAnnounced = false
                     }
                     // Keep the old route and try again later
                     else -> nextRerouteMs = fix.timeMs + rerouteRetryMs
                 }
             }
+            }
+            applyReroute()
+            if (rerouteJob == null && !tunnel && nav.needsReroute && fix.timeMs >= nextRerouteMs) {
+                // Ding and "rerouting" first, then the new route is asked for
+                val firstAttempt = !rerouteAnnounced
+                if (!rerouteAnnounced) {
+                    rerouteAnnounced = true
+                    speaker.playDing(PromptPriority.URGENT, "reroute-ding")
+                    speaker.speak(VoicePrompter.reroutingText(lang), lang, PromptPriority.URGENT, "reroute", REROUTE_PROMPT_VALID_MS)
+                }
+                val from = fix.point
+                val heading = headingFor(fix)
+                noteReroute(route, geometry, nav, from, origin, destination, fix.timeMs, heading, record = firstAttempt)
+                rerouteJob = scope.async(SingleRequestRoute, start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { engine.route(from, destination, lang, heading) }
+                // an answer that is ready at once (cached, fast) is applied by this position already
+                applyReroute()
+            }
+            mutableFix.value = RouteArrow.display(geometry, nav, fix)
             val events = roadEvents?.events?.value.orEmpty()
             // A full closure ahead on the route: re-route around it once, or say that no way around was found
-            if (roadEvents != null && !nav.offRoute && !nav.arrived) {
+            if (roadEvents != null && !tunnel && !nav.offRoute && !nav.arrived) {
                 val closure = ClosureAvoidance.nextFull(events, nav.progressMeters, fix.timeMs)
                 val id = closure?.event?.identifier
-                if (closure != null && id != null && id !in closuresHandled) {
+                if (closureJob == null && closure != null && id != null && id !in closuresHandled) {
                     closuresHandled += id
                     if (!ClosureAvoidance.canAvoid(closure, nav.progressMeters)) {
                         roadEvents.setClosureStatus(id, ClosureStatus.WARNING_ONLY)
                     } else {
                         val avoid = ClosureAvoidance.avoidFor(route.shape, closure)
-                        val answer = if (avoid.isEmpty) null else engine.route(fix.point, destination, lang, avoid)
-                        val newRoute = (answer as? RouteResult.Ok)?.route
+                        if (avoid.isEmpty) {
+                            roadEvents.setClosureStatus(id, ClosureStatus.NO_ALTERNATIVE)
+                        } else {
+                            val from = fix.point
+                            closureAsked = closure
+                            closureRoute = route
+                            closureJob = scope.async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { engine.route(from, destination, lang, avoid) }
+                        }
+                    }
+                }
+            }
+            // The answer for a closure: applied by the first position after it is ready (at once when the engine answered at once)
+            val closureAnswer = closureJob
+            if (roadEvents != null && closureAnswer != null && closureAnswer.isCompleted && !tunnel) {
+                closureJob = null
+                val closure = closureAsked
+                val askedOn = closureRoute
+                closureAsked = null
+                closureRoute = null
+                val id = closure?.event?.identifier
+                if (closure != null && id != null) {
+                    if (askedOn !== route) {
+                        // The route was replaced meanwhile (a reroute): the answer does not fit it, the closure is looked at again
+                        closuresHandled -= id
+                    } else {
+                        val newRoute = (closureAnswer.getCompleted() as? RouteResult.Ok)?.route
                         // The new route must really leave the closed stretch
                         val clear = newRoute != null && EventFilter.project(listOf(closure.event), newRoute.shape, nowMs = fix.timeMs).isEmpty()
-                        if (newRoute != null && clear) {
+                        if (newRoute != null && clear && !nav.arrived) {
                             route = newRoute
                             session.replaceRoute(route)
+                            geometry = RouteGeometry(route.shape)
                             prompter.replaceRoute(route)
                             roadEvents.rerouted(route)
                             roadEvents.setClosureStatus(id, ClosureStatus.REROUTED)
@@ -283,7 +455,7 @@ class NavigationController(
             val limits = limitsWithWorks(loadedLimits.ifEmpty { route.speedLimits }, events, fix.timeMs)
             estimator.segments = loadedLimits.ifEmpty { route.speedLimits }
             estimator.observedSegments = limits
-            if (!nav.offRoute && !nav.arrived) {
+            if (!tunnel && !nav.offRoute && !nav.arrived) {
                 estimator.onFix(fix.timeMs, nav.progressMeters, fix.speedMps?.toDouble())
                 val est = estimator.estimate(nav.progressMeters, nav.timeRemainingSeconds, events, fix.timeMs)
                 nav = nav.copy(timeRemainingSeconds = est.seconds, etaEstimated = est.estimated)
@@ -301,25 +473,46 @@ class NavigationController(
             } else {
                 NavigationState.Navigating(nav, route.maneuvers.getOrNull(index), route)
             }
-            val voiceInput = VoiceInput(index, nav.distanceToManeuverMeters, fix.speedMps, nav.offRoute, nav.arrived)
-            // The prompts of a new next maneuver are rendered ahead, so they start without delay
-            if (index != preparedIndex || route !== preparedRoute) {
+            val voiceInput = VoiceInput(
+                index, nav.distanceToManeuverMeters, fix.speedMps, nav.offRoute, nav.arrived,
+                fixAgeSeconds = PositionPrediction.ageSeconds(fix.timeMs, now()),
+            )
+            // The prompts of a new next maneuver are rendered ahead, so they start without delay; again when the texts change with the speed
+            val wanted = prompter.prefetchTexts(voiceInput)
+            if (index != preparedIndex || route !== preparedRoute || wanted != preparedTexts) {
                 preparedIndex = index
                 preparedRoute = route
-                speaker.prepare(prompter.prefetchTexts(voiceInput), lang)
+                preparedTexts = wanted
+                speaker.prepare(wanted, lang)
             }
             val prompt = prompter.nextPrompt(voiceInput)
             val text = prompt?.text
-            if (prompt != null) speaker.speak(prompt.text, lang, prompt.priority)
-            // A road event warning never interrupts or follows directly after a driving instruction
+            if (prompt != null) speaker.speak(prompt.text, lang, prompt.priority, prompt.key, prompt.validForMs)
+            // The time to the next turn prompt for the other speakers (the EV trip uses the same gate)
+            PromptWindow.publish(if (nav.arrived || nav.offRoute) VoicePrompter.NO_PROMPT_SECONDS else prompter.secondsUntilNextPrompt(voiceInput), System.currentTimeMillis())
+            // The warning of a road event that comes into range soon is rendered ahead too (its text is known before it is due)
+            if (roadEvents != null && !nav.arrived && !nav.offRoute) {
+                val upcoming = roadEvents.upcomingWarningTexts(nav.progressMeters, lang)
+                if (upcoming.isNotEmpty() && upcoming != preparedEventTexts) speaker.prepare(upcoming, lang)
+                preparedEventTexts = upcoming
+            }
+            // A road event warning is INFO: it is spoken only into a free window ([InfoGate]): nothing plays or waits, the
+            // last prompt ended a moment ago and no turn prompt is due while it is spoken. Otherwise it is offered again
+            // on the next tick; one closer than [InfoGate.COMMIT_SILENT_METERS] that found no window is marked as spoken silently
             val eventText = roadEvents?.onProgress(nav.progressMeters, lang, fix.speedMps)
-            // Only a warning that was really spoken counts as announced; a dropped one is offered again on the next tick
-            if (text == null && eventText != null && !nav.arrived && !nav.offRoute) {
-                speaker.speak(eventText, lang)
-                roadEvents?.warningSpoken()
+            if (eventText != null && !nav.arrived && !nav.offRoute) {
+                val open = text == null && InfoGate.open(
+                    speaker.isBusy(), speaker.msSinceSpeechEnd(), prompter.totalSeconds(eventText), prompter.secondsUntilNextPrompt(voiceInput),
+                )
+                if (open) {
+                    speaker.speak(eventText, lang, PromptPriority.INFO, "event", null)
+                    roadEvents?.warningSpoken()
+                } else if (InfoGate.commitSilently(roadEvents?.pendingDistanceMeters() ?: Double.MAX_VALUE)) {
+                    roadEvents?.warningSpoken()
+                }
             }
             !nav.arrived
-        }.collect { }
+        }.onCompletion { rerouteJob?.cancel(); closureJob?.cancel() }.collect { }
         trips?.finish()
         roadEvents?.stop()
     }
@@ -368,8 +561,45 @@ class NavigationController(
         return overlaid
     }
 
+    private suspend fun noticeForTolls(route: Route) {
+        if (RouteRequestLog.tollNotice(avoidTolls(), route)) mutableTollNotices.tryEmit(Unit)
+    }
+
     private fun fail(error: NavError, message: String? = null) {
         mutableState.value = NavigationState.Error(error, message)
+    }
+
+    /** The direction of travel for a route request: the fix bearing, only while the car really moves (else null). */
+    private fun headingFor(fix: LocationFix): Float? {
+        val bearing = fix.bearingDeg ?: return null
+        val speed = fix.speedMps ?: return null
+        return if (speed > HEADING_MIN_SPEED_MPS && bearing.isFinite()) bearing else null
+    }
+
+    /**
+     * A re-route: a line in the diagnostics log for every attempt, and on the first attempt of an off-route episode
+     * ([record]) the abandoned planned route in the route memory, for a later analysis of the daily trips.
+     */
+    private fun noteReroute(
+        route: Route, geometry: RouteGeometry, nav: NavState, at: RoutePoint, origin: RoutePoint, destination: RoutePoint,
+        timeMs: Long, heading: Float?, record: Boolean,
+    ) {
+        val street = route.maneuvers.getOrNull(nav.maneuverIndex)?.streetNames.orEmpty().joinToString("/")
+        speaker.note(
+            "reroute: %.5f,%.5f progress=%d street=%s heading=%s".format(
+                java.util.Locale.ROOT, at.lat, at.lon, nav.progressMeters.toLong(), street.ifEmpty { "-" }, heading?.toInt()?.toString() ?: "-",
+            ),
+        )
+        val memory = routeMemory ?: return
+        if (!record) return
+        val rec = try {
+            RerouteRecord(timeMs, origin, destination, at, nav.progressMeters, street, RouteMemory.abandonedAhead(geometry, nav.progressMeters))
+        } catch (e: Exception) {
+            return
+        }
+        scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            try { memory.record(rec) } catch (_: Exception) { }
+        }
     }
 
     private fun idleState(route: Route) = NavState(

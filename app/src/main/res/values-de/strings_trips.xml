@@ -1,7 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="trips_upload_switch">Fahrten zu Home Assistant hochladen</string>
-    <string name="trips_upload_hint">Zuerst Sync-Serveradresse und Token festlegen.</string>
-    <string name="trips_status">Wartende Fahrten: %1$d. Letzter Upload: %2$s</string>
+    <string name="trips_upload_switch">Fahrten hochladen</string>
+    <string name="trips_upload_hint">Zuerst Adresse und Token eintragen.</string>
+    <string name="trips_status">Wartend: %1$d · letzter Upload: %2$s</string>
     <string name="trips_never">nie</string>
+    <string name="vehicle_export_switch">Fahrzeugwerte an Home Assistant senden</string>
+    <string name="vehicle_export_what">Batterie, Leistung, Geschwindigkeit und Temperaturen, aufgezeichnet solange die Fahrzeugdaten live sind und im Heim-WLAN hochgeladen. Benötigt Add-on 0.0.11 oder neuer.</string>
+    <string name="vehicle_export_status">Wartende Zeilen: %1$d · letzter Upload: %2$s</string>
+    <string name="vehicle_export_unauthorized">Das Add-on hat den Token abgelehnt.</string>
+    <string name="vehicle_export_not_supported">Das Add-on hat noch keine Fahrzeug-API: bitte aktualisieren.</string>
+    <string name="vehicle_export_retry">Der letzte Upload ist fehlgeschlagen, es wird erneut versucht.</string>
 </resources>

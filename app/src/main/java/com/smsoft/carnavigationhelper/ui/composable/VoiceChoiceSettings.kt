@@ -7,13 +7,7 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.speech.tts.TextToSpeech
 import android.widget.Toast
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
@@ -21,8 +15,6 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -32,15 +24,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -52,20 +41,16 @@ import com.smsoft.carnavigationhelper.nav.TtsCatalogData
 import com.smsoft.carnavigationhelper.nav.VoiceLabels
 import com.smsoft.carnavigationhelper.nav.VoiceRanking
 import com.smsoft.carnavigationhelper.nav.VoiceSelection
-import com.smsoft.carnavigationhelper.ui.screen.settings.SettingsTabs
+import com.smsoft.carnavigationhelper.nav.showEngineChoice
 import com.smsoft.carnavigationhelper.ui.screen.settings.SettingsViewModel
 import kotlinx.coroutines.launch
 import java.util.Locale
 
-// Text of this section: at least 18 sp, readable on the car screen
-@Composable
-private fun rowText(): TextStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 18.sp, lineHeight = 24.sp)
-
 /**
- * "Voice": the speech engine, the voice of the prompt language (automatic or a chosen one, each with a play button
- * that speaks a sample through the same path as the prompts), buttons to install voices and to open the engine's
- * settings. The list is read again when the screen comes back (a voice may have been
- * installed meanwhile).
+ * Body of the "Voice prompts" section (the heading is in the tab): the speech engine, the voice of the prompt language
+ * (automatic or a chosen one, each with a play button that speaks a sample through the same path as the prompts),
+ * buttons to install voices and to open the engine's settings. The list is read again when the screen comes back (a
+ * voice may have been installed meanwhile).
  */
 @Composable
 internal fun VoiceChoiceSection(viewModel: SettingsViewModel) {
@@ -86,93 +71,112 @@ internal fun VoiceChoiceSection(viewModel: SettingsViewModel) {
         val reader = TtsCatalog(context, selection.engine) { catalog = it }
         onDispose { reader.release() }
     }
-    val style = rowText()
 
-    SettingsHeader(stringResource(R.string.voice_choice_title))
-
-    // Engine: the system default always (so it is visible which one speaks); the single engines only when there is a
-    // real choice (more than one installed, or one chosen earlier)
+    // Engine selector only when more than one engine is installed; with 0 or 1 the system default (or the single
+    // engine) is used silently. A stored choice still applies if a second engine appears.
     val data = catalog
     val engines = data?.engines.orEmpty()
-    if (engines.isNotEmpty()) {
-        Text(stringResource(R.string.voice_engine_title), style = style, modifier = Modifier.padding(top = 8.dp))
+    if (showEngineChoice(engines)) {
+        Text(
+            stringResource(R.string.voice_engine_title),
+            style = MaterialTheme.typography.bodyLarge,
+            modifier = Modifier.padding(top = SettingsDimens.RowGap),
+        )
         val defaultLabel = engines.firstOrNull { it.name == data?.defaultEngine }?.label ?: data?.defaultEngine.orEmpty()
-        ChoiceRow(
-            text = stringResource(R.string.voice_engine_default, defaultLabel),
-            selected = selection.engine == null,
-            style = style,
-        ) { scope.launch { viewModel.setVoiceEngine(null) } }
-        if (engines.size > 1 || selection.engine != null) engines.forEach { e ->
-            ChoiceRow(text = e.label, selected = selection.engine == e.name, style = style) {
-                scope.launch { viewModel.setVoiceEngine(e.name) }
+        RadioGroup {
+            RadioRow(
+                text = stringResource(R.string.voice_engine_default, defaultLabel),
+                selected = selection.engine == null,
+                onClick = { scope.launch { viewModel.setVoiceEngine(null) } },
+            )
+            engines.forEach { e ->
+                RadioRow(text = e.label, selected = selection.engine == e.name, onClick = {
+                    scope.launch { viewModel.setVoiceEngine(e.name) }
+                })
             }
         }
     }
 
-    val languageName = stringResource(if (language == NavLanguage.GERMAN) R.string.voice_language_german else R.string.voice_language_english)
     Text(
-        stringResource(R.string.voice_list_description, languageName),
-        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 18.sp),
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(top = 8.dp),
+        stringResource(R.string.voice_choice_title),
+        style = MaterialTheme.typography.bodyLarge,
+        modifier = Modifier.padding(top = SettingsDimens.RowGap),
     )
     if (data == null) {
-        Text(stringResource(R.string.voice_loading), style = style, modifier = Modifier.padding(vertical = 16.dp))
+        Text(
+            stringResource(R.string.voice_loading),
+            style = MaterialTheme.typography.bodyLarge,
+            modifier = Modifier.padding(vertical = 16.dp),
+        )
     } else {
         val display = context.resources.configuration.locales[0] ?: Locale.getDefault()
-        val rows = VoiceLabels.rows(data.voices, language)
+        val all = VoiceLabels.rows(data.voices, language)
+        // Only the best woman and the best man; a voice chosen earlier stays in the list so it can be seen and changed
+        val shortNames = VoiceLabels.shortlist(data.voices, language).map { it.name }
+        val chosen = selection.voiceFor(language)
+        val rows = all.filter { it.voice.name in shortNames || it.voice.name == chosen }
+        val mainTag = rows.groupingBy { it.localeTag }.eachCount().maxByOrNull { it.value }?.key
         val stored = selection.voiceFor(language)
         val storedExists = stored != null && rows.any { it.voice.name == stored }
         val best = VoiceRanking.best(data.voices, language, networkUp(context), data.engineDefaultVoice)
-        val bestRow = rows.firstOrNull { it.voice.name == best?.name }
-        VoiceRow(
-            title = stringResource(R.string.voice_auto),
-            subtitle = bestRow?.let { stringResource(R.string.voice_auto_now, label(it, display)) }
-                ?: stringResource(R.string.voice_auto_none),
-            selected = !storedExists,
-            style = style,
-            playCd = stringResource(R.string.voice_play_cd, stringResource(R.string.voice_auto)),
-            onSelect = { scope.launch { viewModel.setVoiceName(language, null) } },
-            onPlay = { scope.launch { viewModel.previewVoice(language, "") } },
-        )
-        rows.forEach { row ->
-            val title = label(row, display)
+        val bestRow = all.firstOrNull { it.voice.name == best?.name }
+        RadioGroup {
             VoiceRow(
-                title = title,
-                subtitle = row.voice.name,
-                selected = storedExists && row.voice.name == stored,
-                style = style,
-                playCd = stringResource(R.string.voice_play_cd, title),
-                onSelect = { scope.launch { viewModel.setVoiceName(language, row.voice.name) } },
-                onPlay = { scope.launch { viewModel.previewVoice(language, row.voice.name) } },
+                title = stringResource(R.string.voice_auto),
+                subtitle = bestRow?.let { stringResource(R.string.voice_auto_now, title(it, display, it.localeTag != mainTag)) }
+                    ?: stringResource(R.string.voice_auto_none),
+                selected = !storedExists,
+                playCd = stringResource(R.string.voice_play_cd, stringResource(R.string.voice_auto)),
+                onSelect = { scope.launch { viewModel.setVoiceName(language, null) } },
+                onPlay = { scope.launch { viewModel.previewVoice(language, "") } },
             )
+            rows.forEach { row ->
+                val title = title(row, display, row.localeTag != mainTag)
+                VoiceRow(
+                    title = title,
+                    subtitle = detail(row),
+                    selected = storedExists && row.voice.name == stored,
+                    playCd = stringResource(R.string.voice_play_cd, title),
+                    onSelect = { scope.launch { viewModel.setVoiceName(language, row.voice.name) } },
+                    onPlay = { scope.launch { viewModel.previewVoice(language, row.voice.name) } },
+                )
+            }
         }
     }
 
-    FlowRow(
-        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        OutlinedButton(
-            modifier = Modifier.heightIn(min = 56.dp),
+    ActionButtons {
+        SettingsButton(
+            text = stringResource(R.string.voice_install_more),
             onClick = {
                 open(context, Intent(TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA).apply {
                     selection.engine?.let { setPackage(it) }
                 }, R.string.voice_install_failed)
             },
-        ) { Text(stringResource(R.string.voice_install_more), style = style) }
-        OutlinedButton(
-            modifier = Modifier.heightIn(min = 56.dp),
+        )
+        SettingsButton(
+            text = stringResource(R.string.voice_engine_settings),
             onClick = { open(context, Intent("com.android.settings.TTS_SETTINGS"), R.string.voice_engine_settings_failed) },
-        ) { Text(stringResource(R.string.voice_engine_settings), style = style) }
+        )
     }
-
 }
 
-// "German (Germany) – Voice 3 · high quality · offline"
+// "German (Germany) – Voice 3"
 @Composable
-private fun label(row: VoiceLabels.Row, display: Locale): String {
+private fun title(row: VoiceLabels.Row, display: Locale, withLocale: Boolean): String =
+    when (VoiceLabels.genderOf(row.voice)) {
+        VoiceLabels.Gender.FEMALE -> stringResource(R.string.voice_woman)
+        VoiceLabels.Gender.MALE -> stringResource(R.string.voice_man)
+        VoiceLabels.Gender.UNKNOWN -> titleByNumber(row, display, withLocale)
+    }
+
+@Composable
+private fun titleByNumber(row: VoiceLabels.Row, display: Locale, withLocale: Boolean): String =
+    if (withLocale) stringResource(R.string.voice_item, VoiceLabels.localeName(row.localeTag, display), row.number)
+    else stringResource(R.string.voice_number, row.number)
+
+// "high quality · offline"
+@Composable
+private fun detail(row: VoiceLabels.Row): String {
     val quality = stringResource(
         when (row.quality) {
             VoiceLabels.Quality.VERY_HIGH -> R.string.voice_quality_very_high
@@ -182,46 +186,33 @@ private fun label(row: VoiceLabels.Row, display: Locale): String {
         }
     )
     val where = stringResource(if (row.voice.requiresNetwork) R.string.voice_network else R.string.voice_offline)
-    return stringResource(R.string.voice_item, VoiceLabels.localeName(row.localeTag, display), row.number) + " · " + quality + " · " + where
+    return quality + " · " + where
 }
 
-@Composable
-private fun ChoiceRow(text: String, selected: Boolean, style: TextStyle, onClick: () -> Unit) {
-    Row(
-        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(onClick = onClick),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        RadioButton(selected = selected, onClick = null)
-        Text(modifier = Modifier.padding(start = 8.dp), text = text, style = style)
-    }
-}
-
+// One voice: radio row with the technical name as second line and a 56 dp play button for a sample
 @Composable
 private fun VoiceRow(
     title: String,
     subtitle: String,
     selected: Boolean,
-    style: TextStyle,
     playCd: String,
     onSelect: () -> Unit,
     onPlay: () -> Unit,
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth().heightIn(min = SettingsTabs.MIN_ROW_DP.dp).clickable(onClick = onSelect),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        RadioButton(selected = selected, onClick = null)
-        Column(Modifier.weight(1f).padding(start = 8.dp, top = 4.dp, bottom = 4.dp)) {
-            Text(title, style = style)
-            Text(subtitle, style = style, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        IconButton(
-            modifier = Modifier.size(56.dp).semantics { contentDescription = playCd },
-            onClick = onPlay,
-        ) {
-            Icon(Icons.Default.PlayArrow, contentDescription = null)
-        }
-    }
+    RadioRow(
+        text = title,
+        selected = selected,
+        onClick = onSelect,
+        secondary = subtitle,
+        trailing = {
+            IconButton(
+                modifier = Modifier.size(SettingsDimens.RowMin).semantics { contentDescription = playCd },
+                onClick = onPlay,
+            ) {
+                Icon(Icons.Default.PlayArrow, contentDescription = null)
+            }
+        },
+    )
 }
 
 private fun open(context: Context, intent: Intent, failed: Int) {

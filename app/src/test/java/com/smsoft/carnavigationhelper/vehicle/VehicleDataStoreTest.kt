@@ -35,31 +35,46 @@ class VehicleDataStoreTest {
         store.signals.value.getValue(id).freshness(clock.now, profile)
 
     @Test
-    fun freshValueTurnsStaleAfterThreeIntervals() {
-        feed(record(SignalIds.SPEED, 50.0)) // interval 500 ms: stale after 1500 ms
-        clock.now = 1500
-        assertEquals(Freshness.FRESH, freshness(SignalIds.SPEED))
+    fun freshValueTurnsStaleAfterThreeIntervalsButNotBeforeTwoBatchPeriods() {
+        // SPEED has a 10 s interval (the slowest real read cadence): stale after 3 x 10 s = 30 s
+        feed(record(SignalIds.SPEED, 50.0))
         clock.now = 1501
+        assertEquals(Freshness.FRESH, freshness(SignalIds.SPEED))
+        clock.now = 30_000
+        assertEquals(Freshness.FRESH, freshness(SignalIds.SPEED))
+        clock.now = 30_001
         assertEquals(Freshness.STALE, freshness(SignalIds.SPEED))
         // the value itself is still known, it is only no longer live
         assertEquals(50.0, store.signals.value.getValue(SignalIds.SPEED).physical!!, 1e-9)
     }
 
     @Test
+    fun aShortIntervalStillWaitsForTheBatchFloor() {
+        // V12_ADAPTER has a 1 s interval, 3 x = 3 s, but the adapter is asked for a batch every 2 s: the floor BATCH_STALE_FLOOR_MS (12 s) applies
+        feed(record(SignalIds.V12_ADAPTER, 12.4))
+        clock.now = 3_001
+        assertEquals(Freshness.FRESH, freshness(SignalIds.V12_ADAPTER))
+        clock.now = BATCH_STALE_FLOOR_MS
+        assertEquals(Freshness.FRESH, freshness(SignalIds.V12_ADAPTER))
+        clock.now = BATCH_STALE_FLOOR_MS + 1
+        assertEquals(Freshness.STALE, freshness(SignalIds.V12_ADAPTER))
+    }
+
+    @Test
     fun ageOnTheWirePlusTimeSinceReceiveCounts() {
-        // SOC interval 5 s -> limit 15 s. 12 s old when it arrived: fresh for 3 more seconds only
+        // SOC interval 10 s -> limit 30 s. 12 s old when it arrived: fresh for 18 more seconds only
         feed(record(SignalIds.SOC_DISPLAY, 80.0, ageMs = 12_000))
         assertEquals(Freshness.FRESH, freshness(SignalIds.SOC_DISPLAY))
-        clock.now = 3_000
+        clock.now = 18_000
         assertEquals(Freshness.FRESH, freshness(SignalIds.SOC_DISPLAY))
-        clock.now = 3_001
+        clock.now = 18_001
         assertEquals(Freshness.STALE, freshness(SignalIds.SOC_DISPLAY))
-        assertEquals(15_001L, store.signals.value.getValue(SignalIds.SOC_DISPLAY).ageMs(clock.now))
+        assertEquals(30_001L, store.signals.value.getValue(SignalIds.SOC_DISPLAY).ageMs(clock.now))
     }
 
     @Test
     fun valueAlreadyTooOldOnArrivalIsStaleAtOnce() {
-        feed(record(SignalIds.SPEED, 50.0, ageMs = 2_000))
+        feed(record(SignalIds.SPEED, 50.0, ageMs = 30_200))   // 3 x the 10 s interval = 30 s; the wire age is in 100 ms units
         assertEquals(Freshness.STALE, freshness(SignalIds.SPEED))
     }
 
@@ -84,7 +99,7 @@ class VehicleDataStoreTest {
             SignalRecord(SignalIds.SOC_DISPLAY, Quality(QualityState.INVALID, QualitySource.UDS), 0, 1234),
             record(SignalIds.SPEED, null),
         )
-        assertEquals(Freshness.INVALID, freshness(SignalIds.SOC_DISPLAY))
+        assertEquals(Freshness.NO_READING, freshness(SignalIds.SOC_DISPLAY))
         assertEquals(Freshness.UNAVAILABLE, freshness(SignalIds.SPEED))
         val shown = VehicleUiModel.displays(store.signals.value, null, clock.now)
         assertNull(shown.getValue(SignalIds.SOC_DISPLAY).text)
@@ -98,7 +113,41 @@ class VehicleDataStoreTest {
     fun invalidAfterValidReplacesTheNumber() {
         feed(record(SignalIds.SOC_DISPLAY, 80.0))
         feed(SignalRecord(SignalIds.SOC_DISPLAY, Quality(QualityState.INVALID, QualitySource.UDS), 0, 0xFFF))
-        assertNull(VehicleUiModel.displays(store.signals.value, null, clock.now).getValue(SignalIds.SOC_DISPLAY).text)
+        // the last known value stays, as stale, and its age keeps growing
+        val d = VehicleUiModel.displays(store.signals.value, null, clock.now).getValue(SignalIds.SOC_DISPLAY)
+        assertEquals(Freshness.STALE, d.freshness)
+        assertEquals(80.0, d.value!!, 0.0)
+    }
+
+    @Test
+    fun invalidWithoutEarlierValueIsNoReading() {
+        feed(SignalRecord(SignalIds.SOC_DISPLAY, Quality(QualityState.INVALID, QualitySource.UDS), 0, 0xFFF))
+        val d = VehicleUiModel.displays(store.signals.value, null, clock.now).getValue(SignalIds.SOC_DISPLAY)
+        assertEquals(Freshness.NO_READING, d.freshness)
+        assertNull(d.text)
+    }
+
+    @Test
+    fun noUserVisibleStateOrStringSaysInvalid() {
+        val bad = Regex("invalid|ungültig|ungueltig|unplausibel|implausible", RegexOption.IGNORE_CASE)
+        for (q in QualityState.values()) for (first in listOf(true, false)) {
+            val st = VehicleDataStore(clock)
+            if (first) st.onVehicleData(VehicleFrameCodec.build(VehicleFrame(FrameHeader(1, 0, 0, 1000), listOf(record(SignalIds.SOC_DISPLAY, 80.0)))))
+            st.onVehicleData(VehicleFrameCodec.build(VehicleFrame(FrameHeader(1, 0, 1, 1000), listOf(SignalRecord(SignalIds.SOC_DISPLAY, Quality(q, QualitySource.UDS), 0, 0xFFF)))))
+            for (d in VehicleUiModel.displays(st.signals.value, null, clock.now).values) {
+                assertFalse(d.toString(), d.text?.contains(bad) == true)
+                assertFalse(d.freshness.name, bad.containsMatchIn(d.freshness.name.replace("_", " ")))
+            }
+        }
+        val root = java.io.File("src/main")
+        val files = root.walkTopDown().filter { it.isFile && (it.invariantSeparatorsPath.contains("/res/values") && it.extension == "xml") }
+        val xmlString = Regex("<string name=\"[^\"]*\"[^>]*>([^<]*)</string>")
+        for (f in files) for (m in xmlString.findAll(f.readText())) assertFalse(f.name + ": " + m.groupValues[1], bad.containsMatchIn(m.groupValues[1]))
+        for (ftb in 0..0xFF) for (de in listOf(true, false)) {
+            val d = DtcDescriber.describe(1, "C07300".dropLast(2) + "%02X".format(ftb), de)
+            val t = "${d.failureType} ${d.known}"
+            assertFalse(t, bad.containsMatchIn(t))
+        }
     }
 
     @Test
@@ -116,11 +165,14 @@ class VehicleDataStoreTest {
     }
 
     @Test
-    fun chargingProfileUsesTheBracketedIntervals() {
-        feed(record(SignalIds.SOC_DISPLAY, 50.0)) // 5 s normal (limit 15 s), 10 s charging (limit 30 s)
+    fun everyProfileUsesTheSameLimit() {
+        feed(record(SignalIds.SOC_DISPLAY, 50.0)) // one interval for all profiles (10 s -> limit 30 s); there is no charging variant any more
         clock.now = 20_000
-        assertEquals(Freshness.STALE, freshness(SignalIds.SOC_DISPLAY, PollProfile.DRIVING))
+        assertEquals(Freshness.FRESH, freshness(SignalIds.SOC_DISPLAY, PollProfile.DRIVING))
         assertEquals(Freshness.FRESH, freshness(SignalIds.SOC_DISPLAY, PollProfile.CHARGING))
+        clock.now = 30_001
+        assertEquals(Freshness.STALE, freshness(SignalIds.SOC_DISPLAY, PollProfile.DRIVING))
+        assertEquals(Freshness.STALE, freshness(SignalIds.SOC_DISPLAY, PollProfile.CHARGING))
     }
 
     @Test
@@ -153,11 +205,11 @@ class VehicleDataStoreTest {
     @Test
     fun staleDisplayKeepsTheNumberButIsMarkedStaleWithAge() {
         feed(record(SignalIds.SPEED, 50.0))
-        clock.now = 10_000
+        clock.now = 40_000
         val shown = VehicleUiModel.displays(store.signals.value, null, clock.now).getValue(SignalIds.SPEED)
         assertEquals(Freshness.STALE, shown.freshness)
         assertEquals("50.00", shown.text)
-        assertEquals(AgeText.Seconds(10), shown.age)
+        assertEquals(AgeText.Seconds(40), shown.age)
     }
 
     // ---- sequence, rejected frames, mock marking ----
@@ -200,7 +252,7 @@ class VehicleDataStoreTest {
         store.onStatus(hexToBytes("01 01 01 10 00 00 00 00 00 00 00 00 00 00 00 00"))
         assertTrue(store.mockSeen.value)
         store.reset()
-        store.onDeviceInfo(hexToBytes("01 00 00  00 01 02  07 00  01 02 03 04 05 06  02  01  0F 00 00 00"))
+        store.onDeviceInfo(hexToBytes("01 01 01  00 01 02  07 00  01 02 03 04 05 06  02  01  0F 00 00 00"))
         assertTrue(store.mockSeen.value)
         assertTrue(store.signals.value.isEmpty())
     }
@@ -221,11 +273,84 @@ class VehicleDataStoreTest {
         assertEquals(96, ready.block.cellMv.size)
     }
 
+
     @Test
-    fun adapterChoiceFromStoredDefaultsToMock() {
-        assertEquals(AdapterChoice.MOCK, AdapterChoice.fromStored(null))
-        assertEquals(AdapterChoice.MOCK, AdapterChoice.fromStored("garbage"))
+    fun partialChunkThenCompleteBlockReachTheState() {
+        val cells = List(108) { 3800 + it }
+        val part = cells.mapIndexed { i, v -> if (i < 20) v else null }
+        store.beginCellRequest()
+        CellBlockCodec.buildPages(part, 100, attempted = 20, passComplete = false).forEach { store.onCellBlock(it) }
+        val first = (store.cellBlock.value as CellBlockState.Ready).block
+        assertEquals(108, first.cellMv.size)
+        assertEquals(88, first.cellMv.count { it == null })
+        assertEquals(20, first.attempted)
+        assertEquals(false, first.complete)
+        store.beginCellRequest()
+        CellBlockCodec.buildPages(cells, 100, attempted = 108, passComplete = true).forEach { store.onCellBlock(it) }
+        val done = (store.cellBlock.value as CellBlockState.Ready).block
+        assertEquals(108, done.attempted)
+        assertEquals(true, done.complete)
+        assertEquals(cells, done.cellMv)
+    }
+
+    @Test
+    fun oldFirmwareBlockWithoutTrailerIsCompleteAndNewIdsAreSkippedByLength() {
+        store.beginCellRequest()
+        CellBlockCodec.buildPages(List(96) { 3700 }, 5).forEach { store.onCellBlock(it) }
+        val b = (store.cellBlock.value as CellBlockState.Ready).block
+        assertEquals(null, b.attempted)
+        assertEquals(true, b.complete)
+        assertEquals(null, store.signals.value[SignalIds.ENERGY_NOW])
+    }
+    @Test
+    fun adapterChoiceIsAlwaysTheRealAdapter() {
+        assertEquals(AdapterChoice.REAL, AdapterChoice.fromStored(null))
+        assertEquals(AdapterChoice.REAL, AdapterChoice.fromStored("garbage"))
         assertEquals(AdapterChoice.REAL, AdapterChoice.fromStored("real"))
-        assertEquals(AdapterChoice.MOCK, AdapterChoice.fromStored(AdapterChoice.MOCK.stored))
+        assertEquals(AdapterChoice.REAL, AdapterChoice.fromStored(AdapterChoice.MOCK.stored))
+    }
+}
+
+// 2026-12-10m: a cell request the user stopped is no failure and keeps what was read
+class VehicleDataStoreAbortTest {
+    private val store = VehicleDataStore(FakeClock())
+
+    private fun feed(attempted: Int, complete: Boolean) {
+        val cells = List(108) { if (it < attempted) 3850 else null }
+        for (p in CellBlockCodec.buildPages(cells, 3, attempted = attempted, passComplete = complete)) store.onCellBlock(p)
+    }
+
+    @Test
+    fun abortWhileLoadingFallsBackToTheLastBlockReceived() {
+        feed(20, false)
+        store.beginCellRequest()
+        assertTrue(store.cellBlock.value is CellBlockState.Loading)
+        store.abortCellRequest()
+        val s = store.cellBlock.value
+        assertTrue(s is CellBlockState.Ready)
+        assertEquals(20, (s as CellBlockState.Ready).block.cellMv.count { it != null })
+    }
+
+    @Test
+    fun abortWithNothingReadIsIdleAndNeverFailed() {
+        store.beginCellRequest()
+        store.abortCellRequest()
+        assertEquals(CellBlockState.Idle, store.cellBlock.value)
+    }
+
+    @Test
+    fun abortDropsAHalfReceivedBlockAndIsNoOpOtherwise() {
+        feed(20, false)
+        store.beginCellRequest()
+        val pages = CellBlockCodec.buildPages(List(108) { 3900 }, 4, attempted = 108, passComplete = true)
+        store.onCellBlock(pages[0])
+        store.abortCellRequest()
+        assertEquals(20, (store.cellBlock.value as CellBlockState.Ready).block.cellMv.count { it != null })
+        val before = store.cellBlock.value
+        store.abortCellRequest()
+        assertTrue(before === store.cellBlock.value)
+        store.failCellRequest()
+        store.abortCellRequest()
+        assertEquals(CellBlockState.Failed, store.cellBlock.value)
     }
 }

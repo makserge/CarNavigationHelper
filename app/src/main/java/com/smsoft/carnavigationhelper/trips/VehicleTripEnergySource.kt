@@ -6,6 +6,8 @@ import com.smsoft.carnavigationhelper.vehicle.SignalIds
 import com.smsoft.carnavigationhelper.vehicle.SignalState
 import com.smsoft.carnavigationhelper.vehicle.VehicleClock
 import com.smsoft.carnavigationhelper.vehicle.VehicleLink
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 
 /**
  * Trip energy from the vehicle link. Only live values count: a signal that is stale, invalid, missing, lost with the
@@ -15,23 +17,66 @@ import com.smsoft.carnavigationhelper.vehicle.VehicleLink
  * The spec gives no reason to prefer SOC_BMS, so the displayed SOC is used (SOC_BMS "may exceed display SOC").
  * The energy counter is net: ENERGY_OUT_TOTAL minus ENERGY_IN_TOTAL, taken only when both are live, so that the two
  * ends of a trip are always built the same way.
+ *
+ * End of a trip ([endSnapshot]): while the app is unfocused CAN is silent and nothing is live. The last fresh SOC and odometer
+ * are kept (with the time they were read: from the signals collected in [scope] and from every [snapshot]) and fill what is
+ * missing at the end, flagged through [EnergySnapshot.estimatedAgeMs]. Mock data is never kept. The START of a trip never uses
+ * them ([snapshot] is live only).
  */
 class VehicleTripEnergySource(
     private val link: VehicleLink,
     private val clock: VehicleClock,
+    /** When given, every fresh SOC / odometer is kept as it arrives (not only when a snapshot is taken). */
+    scope: CoroutineScope? = null,
     private val batteryKwh: () -> Double = { DEFAULT_BATTERY_KWH },
 ) : TripEnergySource {
+    private class Kept(val value: Double, val atMs: Long)
+
+    @Volatile private var keptSoc: Kept? = null
+    @Volatile private var keptOdo: Kept? = null
+
+    init {
+        scope?.launch { link.signals.collect { remember(it) } }
+    }
+
+    private fun isMockLink(): Boolean = link.dataIsMock.value || link.source.value == AdapterChoice.MOCK
+
+    private fun liveOf(signals: Map<Int, SignalState>, now: Long, id: Int): Double? {
+        val s: SignalState = signals[id] ?: return null
+        if (s.isMock) return null
+        if (s.freshness(now, null) != Freshness.FRESH) return null
+        return s.physical?.takeIf { it.isFinite() }
+    }
+
+    private fun remember(signals: Map<Int, SignalState>) {
+        if (isMockLink()) return
+        val now = clock.nowMs()
+        liveOf(signals, now, SignalIds.SOC_DISPLAY)?.takeIf { it in 0.0..100.0 }?.let { keptSoc = Kept(it, now) }
+        liveOf(signals, now, SignalIds.ODOMETER)?.takeIf { it in 0.0..5_000_000.0 }?.let { keptOdo = Kept(it, now) }
+    }
+
+    override fun endSnapshot(): EnergySnapshot? {
+        val live = snapshot()
+        if (isMockLink()) return null
+        val now = clock.nowMs()
+        val soc = keptSoc?.takeIf { live?.socPercent == null && now - it.atMs in 0..MAX_ESTIMATE_AGE_MS }
+        val odo = keptOdo?.takeIf { live?.odometerKm == null && now - it.atMs in 0..MAX_ESTIMATE_AGE_MS }
+        if (soc == null && odo == null) return live
+        val age = maxOf(soc?.let { now - it.atMs } ?: 0L, odo?.let { now - it.atMs } ?: 0L)
+        val base = live ?: EnergySnapshot(batteryKwh = batteryKwh().takeIf { it in 10.0..200.0 })
+        return base.copy(
+            socPercent = soc?.value ?: base.socPercent,
+            odometerKm = odo?.value ?: base.odometerKm,
+            estimatedAgeMs = age,
+        )
+    }
 
     override fun snapshot(): EnergySnapshot? {
-        if (link.dataIsMock.value || link.source.value == AdapterChoice.MOCK) return null
+        if (isMockLink()) return null
         val signals = link.signals.value
         val now = clock.nowMs()
-        fun live(id: Int): Double? {
-            val s: SignalState = signals[id] ?: return null
-            if (s.isMock) return null
-            if (s.freshness(now, null) != Freshness.FRESH) return null
-            return s.physical?.takeIf { it.isFinite() }
-        }
+        remember(signals)
+        fun live(id: Int): Double? = liveOf(signals, now, id)
         val soc = live(SignalIds.SOC_DISPLAY)?.takeIf { it in 0.0..100.0 }
         val odo = live(SignalIds.ODOMETER)?.takeIf { it in 0.0..5_000_000.0 }
         val temp = live(SignalIds.OUTSIDE_TEMP)?.takeIf { it in -90.0..70.0 }
@@ -52,5 +97,8 @@ class VehicleTripEnergySource(
     companion object {
         /** ID.3 Pure usable capacity, used when no setting is given. The app passes the battery setting (EvPreferencesRepository.batteryKwh). */
         const val DEFAULT_BATTERY_KWH = 58.0
+
+        /** A kept SOC / odometer older than this is not used for the end of a trip. */
+        const val MAX_ESTIMATE_AGE_MS = 12 * 3_600_000L
     }
 }

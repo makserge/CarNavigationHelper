@@ -25,15 +25,17 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
 
 /** Small settings of the trip feature (own file, so the shared preferences stay untouched). */
 class TripSettings(context: Context) {
+    private val appContext: Context = context.applicationContext ?: context
     private val prefs: SharedPreferences = context.getSharedPreferences("trips", Context.MODE_PRIVATE)
     private val mutableEnabled = MutableStateFlow(prefs.getBoolean(KEY_ENABLED, true))
     private val mutableLastUpload = MutableStateFlow(prefs.getLong(KEY_LAST_UPLOAD, 0L))
-    private val mutableIncludeTrack = MutableStateFlow(prefs.getBoolean(KEY_INCLUDE_TRACK, false))
+    private val mutableIncludeTrack = MutableStateFlow(prefs.getBoolean(KEY_INCLUDE_TRACK, true))
 
     /** The user's switch. Default on; it only has an effect while the sync address and token are set. */
     val uploadEnabled: StateFlow<Boolean> = mutableEnabled.asStateFlow()
@@ -46,12 +48,16 @@ class TripSettings(context: Context) {
         mutableEnabled.value = enabled
     }
 
-    /** Send the driven route (the track) with each trip. Default off: without it only start, end and totals are sent. */
+    /** Send the driven route (the track) with each trip. Default ON (the route is part of the trip; a trip uploaded without it can never
+     * get it later, because the queue entry is deleted once the add-on confirmed it). Off only by the user's explicit choice. */
     val includeTrack: StateFlow<Boolean> = mutableIncludeTrack.asStateFlow()
 
     fun setIncludeTrack(include: Boolean) {
         prefs.edit().putBoolean(KEY_INCLUDE_TRACK, include).apply()
+        val was = mutableIncludeTrack.value
         mutableIncludeTrack.value = include
+        // Switched on: the tracks of the trips sent without them (kept in the queue) go at the next chance
+        if (include && !was) runCatching { TripUploadScheduler.uploadSoon(appContext) }
     }
 
     fun setLastUpload(ms: Long) {
@@ -78,12 +84,17 @@ class TripUploadService(
     /** True when the add-on address and token are set. */
     suspend fun configured(): Boolean = urlFlow.first().isNotBlank() && tokenFlow.first().isNotBlank()
 
-    suspend fun upload(): UploadReport = withContext(Dispatchers.IO) {
-        if (!settings.uploadEnabled.value || !configured()) return@withContext UploadReport(UploadOutcome.NOTHING_TO_DO)
-        val api = apiFactory(urlFlow.first(), tokenFlow.first())
-        val report = TripUploader(store, api, log = { Log.w(TAG, it) }, includeTrack = settings.includeTrack.value).run()
-        if (report.uploaded > 0) settings.setLastUpload(now())
-        report
+    // One run at a time: the periodic run, the run after a trip and the run on joining the home Wi-Fi may overlap
+    private val mutex = kotlinx.coroutines.sync.Mutex()
+
+    suspend fun upload(): UploadReport = mutex.withLock {
+        withContext(Dispatchers.IO) {
+            if (!settings.uploadEnabled.value || !configured()) return@withContext UploadReport(UploadOutcome.NOTHING_TO_DO)
+            val api = apiFactory(urlFlow.first(), tokenFlow.first())
+            val report = TripUploader(store, api, log = { Log.w(TAG, it) }, includeTrack = settings.includeTrack.value).run()
+            if (report.uploaded > 0) settings.setLastUpload(now())
+            report
+        }
     }
 
     private companion object {
@@ -120,7 +131,9 @@ class TripUploadWorker(context: Context, params: WorkerParameters) : CoroutineWo
     }
 
     private companion object {
-        const val MAX_ATTEMPTS = 6
+        // WorkManager's exponential backoff stops growing at 5 hours: 20 attempts (5, 10, 20 ... min, then 5 h apart) cover several days.
+        // After that the 6-hourly run and the join of the home Wi-Fi still try again
+        const val MAX_ATTEMPTS = 20
     }
 }
 
@@ -139,6 +152,17 @@ object TripUploadScheduler {
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, BACKOFF_MINUTES, TimeUnit.MINUTES)
             .build()
         WorkManager.getInstance(context).enqueueUniqueWork(NOW_WORK, ExistingWorkPolicy.APPEND_OR_REPLACE, request)
+    }
+
+    private const val WIFI_WORK = "trip_upload_wifi"
+
+    /** The phone joined the home Wi-Fi: a fresh attempt at once (replaces an earlier one of this kind, so a long backoff does not delay it). */
+    fun uploadOnWifi(context: Context) {
+        val request = OneTimeWorkRequestBuilder<TripUploadWorker>()
+            .setConstraints(constraints())
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, BACKOFF_MINUTES, TimeUnit.MINUTES)
+            .build()
+        WorkManager.getInstance(context).enqueueUniqueWork(WIFI_WORK, ExistingWorkPolicy.REPLACE, request)
     }
 
     /** Every 6 hours. Safe to call at every app start. */

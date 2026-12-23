@@ -71,10 +71,10 @@
     <string name="sync_progress_card_open">Open the sync settings</string>
     <!-- Transfer log (debug) -->
     <string name="sync_log_title">Transfer log (debug)</string>
-    <string name="sync_log_hint">Timing lines of the last transfers: streams, measured speed, files.</string>
+    <string name="sync_log_hint">Streams, speed, files of the last transfers</string>
     <string name="sync_log_show">Show the transfer log</string>
     <string name="sync_log_hide">Hide the transfer log</string>
-    <string name="sync_log_empty">The log is empty. It fills during a sync or a map download.</string>
+    <string name="sync_log_empty">Empty. Fills during a sync or download.</string>
     <string name="sync_log_refresh">Refresh</string>
     <string name="sync_log_copy">Copy</string>
     <string name="sync_log_share">Share</string>

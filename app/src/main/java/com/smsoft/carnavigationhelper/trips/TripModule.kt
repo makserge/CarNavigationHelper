@@ -25,7 +25,10 @@ object TripModule {
         evPreferences: com.smsoft.carnavigationhelper.nav.ev.data.EvPreferencesRepository,
     ): TripEnergySource =
         // The same battery setting as the EV planner
-        VehicleTripEnergySource(link, clock) { evPreferences.batteryKwh.value }
+        VehicleTripEnergySource(
+            link, clock,
+            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default),
+        ) { evPreferences.batteryKwh.value }
 
     // No disk access here (this runs on the main thread during injection): the file is read at the first use
     @Provides

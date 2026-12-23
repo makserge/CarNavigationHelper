@@ -212,6 +212,14 @@ object AutoZoom {
     /** Road visible ahead at the turn itself: the junction is shown close. */
     const val JUNCTION_AHEAD_M = 120.0
 
+    /**
+     * 17a: the framing of a maneuver never shows less road ahead than the car drives in this many seconds. At 130 km/h the
+     * 120 m of the junction view were 3 s of road at zoom 18: the map tiles of that zoom (over-zoomed, each one a full
+     * layout of its parent tile) could not be made as fast as the car crossed them, the map stood still or went blank at
+     * exactly the motorway interchanges, and the load delayed everything else. In town (below about 54 km/h) nothing changes.
+     */
+    const val JUNCTION_MIN_SECONDS = 8.0
+
     /** Time constant of the low-pass filter of the speed, in seconds. */
     const val SPEED_FILTER_SECONDS = 2.0
 
@@ -219,6 +227,13 @@ object AutoZoom {
     const val DEADBAND = 0.03
     const val SMOOTH_SHARE = 0.5
     const val MAX_STEP = 0.5
+
+    /**
+     * 18a: the camera zoom crosses a whole zoom level (where the map swaps its tiles for those of the next level and lays
+     * out every street name again, and where label layers with a minzoom switch on or off) only when the wanted zoom is
+     * this far beyond it. See [holdTileLevel].
+     */
+    const val TILE_LEVEL_HYSTERESIS = 0.2
 
     // ----------------------------------------------------------------------------------------------------------
 
@@ -260,7 +275,8 @@ object AutoZoom {
         val bySpeed = lookAheadM(kmh)
         val d = maneuverDistanceM
         if (d == null || d.isNaN() || d < 0.0) return bySpeed
-        return minOf(bySpeed, maxOf(JUNCTION_AHEAD_M, d * FRAME_FACTOR))
+        val bySeconds = (kmh?.toDouble() ?: 0.0).coerceAtLeast(0.0) / 3.6 * JUNCTION_MIN_SECONDS
+        return minOf(bySpeed, maxOf(JUNCTION_AHEAD_M, bySeconds, d * FRAME_FACTOR))
     }
 
     /**
@@ -300,10 +316,43 @@ object AutoZoom {
      * The zoom to apply now: [applied] stays when [target] is within the dead band, else it moves [SMOOTH_SHARE] of
      * the way and at most [MAX_STEP] (one update per second: a glide, no steps, no pumping with a jittering speed).
      */
-    fun smooth(applied: Double?, target: Double): Double {
+    fun smooth(applied: Double?, target: Double): Double = smooth(applied, target, 1.0)
+
+    /**
+     * 17a: the same glide by the clock. [dtSeconds] is the time since the last update: [SMOOTH_SHARE] of the way and at most
+     * [MAX_STEP] PER SECOND, however often the camera is moved. The dead reckoning moves the camera five times a second;
+     * with a step per call the zoom ran five times as fast (up to 2.5 levels a second) in and out at every maneuver.
+     */
+    fun smooth(applied: Double?, target: Double, dtSeconds: Double): Double {
         if (applied == null) return target
         val diff = target - applied
         if (kotlin.math.abs(diff) < DEADBAND) return applied
-        return applied + (diff * SMOOTH_SHARE).coerceIn(-MAX_STEP, MAX_STEP)
+        val dt = if (dtSeconds.isNaN()) 1.0 else dtSeconds.coerceIn(0.0, 2.0)
+        val share = 1.0 - Math.pow(1.0 - SMOOTH_SHARE, dt)
+        val cap = MAX_STEP * dt
+        return applied + (diff * share).coerceIn(-cap, cap)
     }
+
+    /**
+     * 18a: the zoom to give the camera, [wanted] kept on the side of the last whole zoom level the camera was on ([previous],
+     * the last value this function returned) until it is [TILE_LEVEL_HYSTERESIS] beyond the level. The automatic zoom glides
+     * with the speed; a speed that holds the zoom near a whole level (16.0 and a little more or less) made the map swap
+     * between the tiles of two levels again and again, and with every swap the street names along the roads went away and
+     * came back at other places ("street names are flashing"). A real change of the zoom still crosses the level, once.
+     */
+    fun holdTileLevel(previous: Double?, wanted: Double): Double {
+        if (previous == null || !previous.isFinite() || !wanted.isFinite()) return wanted
+        val from = kotlin.math.floor(previous)
+        val to = kotlin.math.floor(wanted)
+        if (from == to) return wanted
+        return if (to > from) {
+            // zooming in over the level [to]: stay just below it until the wanted zoom is clearly above
+            if (wanted - to < TILE_LEVEL_HYSTERESIS) to - TILE_LEVEL_EPSILON else wanted
+        } else {
+            // zooming out below the level [to] + 1: stay on it until the wanted zoom is clearly below
+            if (to + 1.0 - wanted < TILE_LEVEL_HYSTERESIS) to + 1.0 else wanted
+        }
+    }
+
+    private const val TILE_LEVEL_EPSILON = 0.001
 }

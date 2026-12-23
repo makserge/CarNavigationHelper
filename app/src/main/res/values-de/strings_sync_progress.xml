@@ -71,10 +71,10 @@
     <string name="sync_progress_card_open">Sync-Einstellungen öffnen</string>
     <!-- Transfer log (debug) -->
     <string name="sync_log_title">Übertragungsprotokoll (Debug)</string>
-    <string name="sync_log_hint">Zeitangaben der letzten Übertragungen: Verbindungen, gemessene Geschwindigkeit, Dateien.</string>
+    <string name="sync_log_hint">Verbindungen, Tempo, Dateien der letzten Übertragungen</string>
     <string name="sync_log_show">Übertragungsprotokoll anzeigen</string>
     <string name="sync_log_hide">Übertragungsprotokoll ausblenden</string>
-    <string name="sync_log_empty">Das Protokoll ist leer. Es füllt sich bei einem Sync oder einem Karten-Download.</string>
+    <string name="sync_log_empty">Leer. Füllt sich bei Sync oder Download.</string>
     <string name="sync_log_refresh">Aktualisieren</string>
     <string name="sync_log_copy">Kopieren</string>
     <string name="sync_log_share">Teilen</string>

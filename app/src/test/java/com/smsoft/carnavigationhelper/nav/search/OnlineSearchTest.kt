@@ -121,7 +121,7 @@ class CompositePlaceSearchTest {
 
     @Test fun offlineHitsSkipOnline() = runBlocking {
         val on = FakeOnline(OnlineOutcome(listOf(place("x"))))
-        val five = (1..5).map { PlaceResult(it.toLong(), "off$it", "", "address", RoutePoint(1.0, 2.0)) }
+        val five = (1..5).map { PlaceResult(it.toLong(), "Hauptstrasse $it", "", "address", RoutePoint(1.0, 2.0)) }
         val c = CompositePlaceSearch(FakeOffline(true, five), on) { true }
         val out = c.searchWithStatus("hauptstrasse", null)
         assertEquals(five.map { it.title }, out.results.map { it.title })
@@ -185,5 +185,67 @@ class CompositePlaceSearchTest {
         val out = c.searchWithStatus("hauptstrasse", null)
         assertTrue(out.results.isEmpty())
         assertTrue(out.onlineError)
+    }
+
+    @Test fun streetPrefixHitsOnlyAreWeakForTownQuery() = runBlocking {
+        val streets = (1..6).map { PlaceResult(it.toLong(), "Hamburger Strasse $it", "", "address", RoutePoint(1.0, 2.0)) }
+        val hamburg = PlaceResult(99, "Hamburg", "", "place", RoutePoint(53.55, 10.0), online = true)
+        val on = FakeOnline(OnlineOutcome(listOf(hamburg)))
+        val c = CompositePlaceSearch(FakeOffline(true, streets), on) { true }
+        val out = c.searchWithStatus("Hamburg", null)
+        assertEquals(1, on.calls)
+        assertEquals("Hamburg", out.results.first().title)
+        assertEquals(7, out.results.size)
+    }
+
+    @Test fun weakOfflineWithOnlineSettingOffStaysOffline() = runBlocking {
+        val streets = (1..6).map { PlaceResult(it.toLong(), "Hamburger Strasse $it", "", "address", RoutePoint(1.0, 2.0)) }
+        val on = FakeOnline(OnlineOutcome(listOf(place("x"))))
+        val c = CompositePlaceSearch(FakeOffline(true, streets), on) { false }
+        assertEquals(6, c.searchWithStatus("hamburg", null).results.size)
+        assertEquals(0, on.calls)
+    }
+
+    @Test fun needsOnlineDecision() {
+        fun r(t: String, k: String = "address") = PlaceResult(1, t, "", k, RoutePoint(1.0, 2.0))
+        val streets = (1..6).map { r("Hamburger Strasse $it") }
+        assertTrue(CompositePlaceSearch.needsOnline(streets, "hamburg"))
+        assertTrue(CompositePlaceSearch.needsOnline(streets.take(2), "hamburger strasse 1"))
+        assertFalse(CompositePlaceSearch.needsOnline(streets, "hamburger strasse 1"))
+        assertFalse(CompositePlaceSearch.needsOnline(streets + r("Hamburg", "place"), "hamburg"))
+        assertFalse(CompositePlaceSearch.needsOnline((1..6).map { r("Hauptstrasse $it") }, "hauptstrasse"))
+    }
+
+    @Test fun exactTownIsLiftedAboveOfflineStreets() {
+        fun r(t: String, k: String) = PlaceResult(1, t, "", k, RoutePoint(1.0, 2.0))
+        val merged = listOf(r("Hamburger Weg", "street"), r("Hamburg", "place"), r("Hamburg Hafen", "poi"))
+        assertEquals(listOf("Hamburg", "Hamburger Weg", "Hamburg Hafen"), CompositePlaceSearch.liftExactNames(merged, "hamburg").map { it.title })
+    }
+}
+
+class PoiCategoryTest {
+    @Test fun pureCategoryWords() {
+        assertEquals("amenity:fuel", PoiCategory.parse("Tankstelle")!!.tag)
+        assertEquals("", PoiCategory.parse("Tankstelle")!!.rest)
+        assertEquals("amenity:charging_station", PoiCategory.parse("charging station")!!.tag)
+        assertEquals("amenity:charging_station", PoiCategory.parse("Ladestation")!!.tag)
+    }
+
+    @Test fun categoryWithName() {
+        val m = PoiCategory.parse("aral tankstelle")!!
+        assertEquals("amenity:fuel", m.tag)
+        assertEquals("aral", m.rest)
+    }
+
+    @Test fun ordinaryQueriesAreNoCategory() {
+        assertNull(PoiCategory.parse("Hamburg"))
+        assertNull(PoiCategory.parse("hauptstrasse 5 tankstelle"))
+        assertNull(PoiCategory.parse(""))
+    }
+
+    @Test fun photonUrlGetsOsmTagOnlyWhenGiven() {
+        val url = PhotonParser.requestUrl("https://p.example", "fuel", "en", null, "amenity:fuel")
+        assertEquals("https://p.example/api/?q=fuel&osm_tag=amenity%3Afuel&limit=10&lang=en", url)
+        assertFalse(PhotonParser.requestUrl("https://p.example", "x", "en", null).contains("osm_tag"))
     }
 }

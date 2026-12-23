@@ -191,6 +191,10 @@ class RoadEventTracker(
         return pending?.text
     }
 
+    /** The warning texts that will most likely be spoken soon ([RoadEventAnnouncer.upcomingTexts]): rendered ahead by the caller. */
+    fun upcomingWarningTexts(progressMeters: Double, language: NavLanguage): List<String> =
+        announcer.upcomingTexts(mutableEvents.value, progressMeters, language)
+
     /** The sources owning the next unspoken events that are within [EARLY_REFRESH_METERS] with data older than a minute. */
     private fun earlyRefreshSources(now: Long): List<RoadDataSource> {
         if (now - lastEarlyAttemptMs < EARLY_REFRESH_AGE_MS) return emptyList()
@@ -201,6 +205,9 @@ class RoadEventTracker(
         }.map { it.event.sourceId }.toSet()
         return selected.filter { it.earlyRefresh && it.id in ids }
     }
+
+    /** Distance in meters to the event of the warning returned by the last [onProgress], null when there is none. */
+    fun pendingDistanceMeters(): Double? = pending?.distanceMeters
 
     /** The warning returned by the last [onProgress] was spoken: it is not announced again. */
     fun warningSpoken() {

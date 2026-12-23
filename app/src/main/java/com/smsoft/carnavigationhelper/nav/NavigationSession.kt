@@ -6,6 +6,13 @@ import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 
+/**
+ * The car counts as off the route (and a reroute may start) only when it is farther than this from the route line.
+ * Owner request: wait until the car is more than 100 m from the route, then ding, say "rerouting" and reroute.
+ * The car arrow is put on the route separately and for a smaller distance ([RouteArrow.SNAP_MAX_DISTANCE_M]).
+ */
+const val REROUTE_DISTANCE_M = 100.0
+
 /** What the driver needs to know after one position update. */
 data class NavState(
     /** Distance driven along the route line in meters. */
@@ -31,7 +38,7 @@ class NavigationSession(route: Route, private val config: Config = Config()) {
 
     data class Config(
         /** Farther than this from the route line means off route. */
-        val offRouteDistanceMeters: Double = 40.0,
+        val offRouteDistanceMeters: Double = REROUTE_DISTANCE_M,
         /** needsReroute needs this many off-route updates in a row ... */
         val rerouteMinUpdates: Int = 3,
         /** ... and the off-route state lasting at least this long. Both must hold. */
@@ -55,6 +62,16 @@ class NavigationSession(route: Route, private val config: Config = Config()) {
         val stoppedSpeedMps: Float = 0.5f,
         /** A stopped car does not change progress when the new match differs by less than this. */
         val stoppedHoldMeters: Double = 30.0,
+        /**
+         * 17a: while the car is still near the route where it was (within [offRouteDistanceMeters] of the near window), a match
+         * farther ahead is taken only when the car can have driven there since the last match: its speed (at least
+         * [jumpMinSpeedMps]) times [jumpSpeedFactor] times the time, beyond the near window. At a motorway interchange a later
+         * stretch of the route (the loop ramp, the carriageway that crosses over) passes within a few dozen meters; one poor
+         * fix let it win, the progress jumped hundreds of meters ahead for good (it never goes back), the arrow with it, and
+         * the maneuvers in between counted as passed without their prompts.
+         */
+        val jumpSpeedFactor: Double = 1.5,
+        val jumpMinSpeedMps: Double = 15.0,
     )
 
     private var route: Route = route
@@ -69,6 +86,12 @@ class NavigationSession(route: Route, private val config: Config = Config()) {
     private var offCount = 0
     private var offSinceMs = 0L
     private var arrivedState: NavState? = null
+    // Time of the fix of the last match on the route (the clock of the fixes), for the reach of the next one
+    private var lastMatchMs = Long.MIN_VALUE
+
+    /** Matches further ahead that were refused because the car could not have driven there (for the diagnostics and the tests). */
+    var refusedJumps = 0
+        private set
 
     // result of the last segment search
     private var bestDist = Double.MAX_VALUE
@@ -108,6 +131,7 @@ class NavigationSession(route: Route, private val config: Config = Config()) {
         offCount = 0
         offSinceMs = 0L
         arrivedState = null
+        lastMatchMs = Long.MIN_VALUE
     }
 
     fun update(position: RoutePoint, speedMps: Float?, timeMs: Long): NavState {
@@ -122,10 +146,11 @@ class NavigationSession(route: Route, private val config: Config = Config()) {
             distFromRoute = position.distanceTo(shape[0])
             close = distFromRoute <= config.offRouteDistanceMeters
         } else {
-            match(position)
+            match(position, speedMps, timeMs)
             distFromRoute = bestDist
             close = bestDist <= config.offRouteDistanceMeters
             if (close) {
+                lastMatchMs = timeMs
                 val stopped = speedMps != null && speedMps < config.stoppedSpeedMps
                 lastProgress = if (stopped && hasMatch && abs(bestAlong - lastProgress) < config.stoppedHoldMeters) {
                     lastProgress
@@ -168,6 +193,10 @@ class NavigationSession(route: Route, private val config: Config = Config()) {
             return s
         }
 
+        return stateAt(progress, distFromRoute, off, needsReroute)
+    }
+
+    private fun stateAt(progress: Double, distFromRoute: Double, off: Boolean, needsReroute: Boolean): NavState {
         val maneuverCount = route.maneuvers.size
         // First maneuver that is not yet reached (start > progress)
         val reached = upperBound(maneuverStart, progress)
@@ -187,6 +216,30 @@ class NavigationSession(route: Route, private val config: Config = Config()) {
         )
     }
 
+    /**
+     * No position fix (tunnel): the car is assumed [progressMeters] along the route. Never off route, never a reroute;
+     * the progress only grows, and the arrival is left to a real fix.
+     */
+    fun assume(progressMeters: Double): NavState {
+        arrivedState?.let { return it }
+        if (shape.isEmpty()) {
+            return NavState(0.0, 0.0, 0.0, -1, 0.0, 0.0, offRoute = false, needsReroute = false, arrived = false)
+        }
+        lastProgress = max(lastProgress, min(progressMeters, max(0.0, total - config.arrivalDistanceMeters - 1.0)))
+        hasMatch = true
+        offCount = 0
+        return stateAt(min(lastProgress, total), 0.0, off = false, needsReroute = false)
+    }
+
+    /** The fix is back after a tunnel: matching restarts from the last place that was really seen. */
+    fun rewindTo(progressMeters: Double) {
+        lastProgress = progressMeters.coerceIn(0.0, total)
+        hasMatch = true
+        offCount = 0
+        // The car drove on unseen (tunnel): how far is not known, any match ahead is possible
+        lastMatchMs = Long.MIN_VALUE
+    }
+
     private fun timeRemaining(progress: Double, reached: Int): Double {
         val m = route.maneuvers.size
         if (m == 0) return if (total > 0) route.durationSeconds * (total - progress) / total else 0.0
@@ -199,8 +252,10 @@ class NavigationSession(route: Route, private val config: Config = Config()) {
     }
 
     /** Finds the closest segment to [pos] near the last progress, widening the window while nothing is close. */
-    private fun match(pos: RoutePoint) {
+    private fun match(pos: RoutePoint, speedMps: Float?, timeMs: Long) {
         val n = shape.size - 1 // segment count
+        var nearDist = Double.MAX_VALUE
+        var nearAlong = 0.0
         if (hasMatch) {
             searchSegments(
                 pos,
@@ -208,15 +263,31 @@ class NavigationSession(route: Route, private val config: Config = Config()) {
                 segmentAt(lastProgress + config.nearForwardMeters, n),
             )
             if (bestDist <= config.nearAcceptMeters) return
+            nearDist = bestDist
+            nearAlong = bestAlong
         }
         var forward = config.searchForwardMeters
         while (true) {
             val lo = segmentAt(lastProgress - config.backwardToleranceMeters, n)
             val hi = segmentAt(lastProgress + forward, n)
             searchSegments(pos, lo, hi)
-            if (bestDist <= config.offRouteDistanceMeters || hi == n - 1) return
+            if (bestDist <= config.offRouteDistanceMeters || hi == n - 1) break
             forward *= config.searchWidenFactor.coerceAtLeast(2.0)
         }
+        // The car is still on the route near where it was: a stretch farther ahead that it cannot have reached does not win
+        if (nearDist <= config.offRouteDistanceMeters && bestAlong - lastProgress > reachMeters(speedMps, timeMs)) {
+            refusedJumps++
+            bestDist = nearDist
+            bestAlong = nearAlong
+        }
+    }
+
+    /** How far ahead of the last progress the car can be at the fix of [timeMs]: the near window plus what it drove since the last match. */
+    private fun reachMeters(speedMps: Float?, timeMs: Long): Double {
+        if (lastMatchMs == Long.MIN_VALUE) return Double.MAX_VALUE
+        val seconds = ((timeMs - lastMatchMs) / 1000.0).let { if (it.isNaN() || it < 1.0) 1.0 else it }
+        val v = max(speedMps?.toDouble()?.takeIf { it.isFinite() } ?: 0.0, config.jumpMinSpeedMps)
+        return config.nearForwardMeters + v * config.jumpSpeedFactor * seconds
     }
 
     /** Index of the segment that contains the cumulative distance [d], clamped to 0 until n-1. */

@@ -259,4 +259,30 @@ class VoiceChainTest {
         assertTrue("net gain $diff dB", diff > 5.0)
         assertTrue(VoiceChain.peak(out) <= VoiceChain.CEILING + 1e-6)
     }
+
+    // ---- 2026-12-10: one loud click must not fool the normalisation ----
+
+    @Test
+    fun aFullScaleClickDoesNotMakeTheSpeechQuiet() {
+        val click = FloatArray(rate * 20 / 1000) { if (it % 2 == 0) 0.95f else -0.95f }
+        val raw = Pcm(join(silence(100), click, silence(300), speechLike(1200, 0.01), silence(200)), rate)
+        val out = VoiceChain.processDetailed(raw)
+        val target = VoiceChainParams().targetActiveRmsDb
+        assertEquals(target, out.outputDb, 3.0)
+        // The speech itself (after the click) is within 3 dB of the target
+        val speech = out.pcm.samples.copyOfRange(out.pcm.samples.size / 3, out.pcm.samples.size)
+        assertEquals(target, VoiceChain.activeRmsDb(speech, rate), 3.0)
+        assertTrue(!out.levelLow())
+    }
+
+    @Test
+    fun aResultMoreThanThreeDbUnderTheTargetIsNotCached() {
+        val p = VoiceChainParams()
+        val low = VoiceChain.Processed(Pcm(FloatArray(10), rate), -40.0, 10.0, p.targetActiveRmsDb - 3.5)
+        val ok = VoiceChain.Processed(Pcm(FloatArray(10), rate), -40.0, 20.0, p.targetActiveRmsDb - 2.5)
+        assertTrue(low.levelLow(p))
+        assertTrue(!ok.levelLow(p))
+        // Silence has no level: nothing to flag
+        assertTrue(!VoiceChain.Processed(Pcm(FloatArray(0), rate), Double.NaN, 0.0, Double.NaN).levelLow(p))
+    }
 }

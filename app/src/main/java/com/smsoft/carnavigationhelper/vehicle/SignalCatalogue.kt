@@ -1,5 +1,8 @@
 package com.smsoft.carnavigationhelper.vehicle
 
+/** No value is stale before this age: the adapter is asked for a batch every 2 s at most (see SwitchingVehicleLink.BATCH_INTERVAL_ALL_MS). */
+internal const val BATCH_STALE_FLOOR_MS = 12_000L
+
 // Wire types of a signal value, with the reserved "not available" raw value of each (section 1.2)
 enum class SignalType(val size: Int, val notAvailable: Long, val signed: Boolean) {
     U8(1, 0xFF, false),
@@ -25,8 +28,8 @@ enum class SignalType(val size: Int, val notAvailable: Long, val signed: Boolean
 
 // One row of the signal catalogue (section 2). The physical value is raw / divisor (the spec's scale is 1 / divisor;
 // dividing avoids 814 * 0.1 = 81.40000000000001).
-// intervalMs is the expected update interval in the DASHBOARD/DRIVING profile, chargingIntervalMs the bracketed one of
-// the CHARGING profile. A VALID value is shown as live only while its age stays within 3 x the interval (INV-12).
+// intervalMs is the slowest real read cadence of the signal over all profiles (2026-12-08, the same numbers as the adapter's catalogue).
+// A VALID value is shown as live only while its age stays within max(3 x the interval, 12 s) (INV-12).
 data class SignalDef(
     val id: Int,
     val name: String,
@@ -34,7 +37,6 @@ data class SignalDef(
     val type: SignalType,
     val divisor: Int,
     val intervalMs: Long,
-    val chargingIntervalMs: Long = intervalMs,
     val isEnum: Boolean = false,
 ) {
     val scale: Double get() = 1.0 / divisor
@@ -46,8 +48,10 @@ data class SignalDef(
         return if (type.signed) r.coerceIn(-0x8000L, 0x7FFEL) else r.coerceIn(0L, type.notAvailable - 1)
     }
 
-    fun staleAfterMs(profile: PollProfile?): Long =
-        3 * (if (profile == PollProfile.CHARGING) chargingIntervalMs else intervalMs)
+    // The adapter reads each value once per REQUESTED batch and the app asks every 2 s (every set): between two batches
+    // no new value arrives, so a value is stale only after more than two request periods (a speed with a 0.5 s interval was stale 1.5 s
+    // after every batch). The floor is two periods of the slowest request plus the time of one batch
+    fun staleAfterMs(): Long = maxOf(3 * intervalMs, BATCH_STALE_FLOOR_MS)
 
     // Number of decimals worth showing for the scale
     val decimals: Int
@@ -85,6 +89,21 @@ object SignalIds {
     const val ENERGY_OUT_TOTAL = 0x17
     const val DRIVE_STATE = 0x18
     const val CELL_COUNT = 0x19
+
+    // 2026-12-08 (change spec B.1); an adapter with firmware 2026-12-08a never sends these
+    const val ENERGY_NOW = 0x1A
+    const val CHG_LIMIT_A = 0x1B
+    const val V12_CURRENT = 0x1C
+    const val CELL_SOC_MAX = 0x1D
+    const val CELL_SOC_MIN = 0x1E
+    const val ENERGY_MAX = 0x1F
+    const val V12_TEMP = 0x20
+    const val CELL_V_MIN_NO = 0x21
+    const val CELL_V_MAX_NO = 0x22
+    const val SOCKET_TEMP = 0x23
+    const val CABLE_PROX = 0x24
+    const val OBC_DC_CURRENT = 0x25
+    const val OBC_OUT_VOLTAGE = 0x26
 }
 
 // The catalogue as one table. Ids are never reused. CAN ids / DIDs are "TBM" in the spec and do not appear here.
@@ -93,31 +112,44 @@ object SignalCatalogue {
     private const val DEG_C = "°C"
 
     val all: List<SignalDef> = listOf(
-        SignalDef(SignalIds.SOC_DISPLAY, "SOC_DISPLAY", "%", SignalType.U16, 10, 5_000, 10_000),
-        SignalDef(SignalIds.SOC_BMS, "SOC_BMS", "%", SignalType.U16, 10, 5_000, 10_000),
-        SignalDef(SignalIds.HV_VOLTAGE, "HV_VOLTAGE", "V", SignalType.U16, 10, 1_000, 5_000),
-        SignalDef(SignalIds.HV_CURRENT, "HV_CURRENT", "A", SignalType.S16, 10, 1_000, 5_000),
-        SignalDef(SignalIds.HV_POWER, "HV_POWER", "kW", SignalType.S16, 100, 1_000, 5_000),
-        SignalDef(SignalIds.HV_TEMP_MIN, "HV_TEMP_MIN", DEG_C, SignalType.S16, 10, 10_000),
-        SignalDef(SignalIds.HV_TEMP_MAX, "HV_TEMP_MAX", DEG_C, SignalType.S16, 10, 10_000),
-        SignalDef(SignalIds.CELL_V_MIN, "CELL_V_MIN", "mV", SignalType.U16, 1, 10_000, 30_000),
-        SignalDef(SignalIds.CELL_V_MAX, "CELL_V_MAX", "mV", SignalType.U16, 1, 10_000, 30_000),
-        SignalDef(SignalIds.CELL_V_DELTA, "CELL_V_DELTA", "mV", SignalType.U16, 1, 10_000, 30_000),
+        SignalDef(SignalIds.SOC_DISPLAY, "SOC_DISPLAY", "%", SignalType.U16, 10, 10_000),
+        SignalDef(SignalIds.SOC_BMS, "SOC_BMS", "%", SignalType.U16, 10, 10_000),
+        SignalDef(SignalIds.HV_VOLTAGE, "HV_VOLTAGE", "V", SignalType.U16, 10, 5_000),
+        SignalDef(SignalIds.HV_CURRENT, "HV_CURRENT", "A", SignalType.S16, 10, 5_000),
+        SignalDef(SignalIds.HV_POWER, "HV_POWER", "kW", SignalType.S16, 100, 5_000),
+        SignalDef(SignalIds.HV_TEMP_MIN, "HV_TEMP_MIN", DEG_C, SignalType.S16, 10, 60_000),
+        SignalDef(SignalIds.HV_TEMP_MAX, "HV_TEMP_MAX", DEG_C, SignalType.S16, 10, 60_000),
+        SignalDef(SignalIds.CELL_V_MIN, "CELL_V_MIN", "mV", SignalType.U16, 1, 10_000),
+        SignalDef(SignalIds.CELL_V_MAX, "CELL_V_MAX", "mV", SignalType.U16, 1, 10_000),
+        SignalDef(SignalIds.CELL_V_DELTA, "CELL_V_DELTA", "mV", SignalType.U16, 1, 10_000),
         SignalDef(SignalIds.CELL_T_MIN, "CELL_T_MIN", DEG_C, SignalType.S16, 10, 30_000),
         SignalDef(SignalIds.CELL_T_MAX, "CELL_T_MAX", DEG_C, SignalType.S16, 10, 30_000),
-        SignalDef(SignalIds.V12_CAR, "V12_CAR", "V", SignalType.U16, 1000, 10_000),
-        SignalDef(SignalIds.V12_SOC_EST, "V12_SOC_EST", "%", SignalType.U8, 1, 60_000),
+        SignalDef(SignalIds.V12_CAR, "V12_CAR", "V", SignalType.U16, 1000, 30_000),
+        SignalDef(SignalIds.V12_SOC_EST, "V12_SOC_EST", "%", SignalType.U8, 1, 30_000),
         SignalDef(SignalIds.V12_ADAPTER, "V12_ADAPTER", "V", SignalType.U16, 1000, 1_000),
         SignalDef(SignalIds.ODOMETER, "ODOMETER", "km", SignalType.U32, 10, 60_000),
-        SignalDef(SignalIds.SPEED, "SPEED", "km/h", SignalType.U16, 100, 500),
-        SignalDef(SignalIds.OUTSIDE_TEMP, "OUTSIDE_TEMP", DEG_C, SignalType.S16, 10, 30_000),
+        SignalDef(SignalIds.SPEED, "SPEED", "km/h", SignalType.U16, 100, 10_000),
+        SignalDef(SignalIds.OUTSIDE_TEMP, "OUTSIDE_TEMP", DEG_C, SignalType.S16, 10, 60_000),
         SignalDef(SignalIds.CHARGE_STATE, "CHARGE_STATE", "", SignalType.U8, 1, 5_000, isEnum = true),
-        SignalDef(SignalIds.CHARGE_POWER, "CHARGE_POWER", "kW", SignalType.S16, 100, 2_000, 2_000),
+        SignalDef(SignalIds.CHARGE_POWER, "CHARGE_POWER", "kW", SignalType.S16, 100, 5_000),
         SignalDef(SignalIds.RANGE_REMAINING, "RANGE_REMAINING", "km", SignalType.U16, 1, 30_000),
         SignalDef(SignalIds.ENERGY_IN_TOTAL, "ENERGY_IN_TOTAL", "Wh", SignalType.U32, 1, 60_000),
         SignalDef(SignalIds.ENERGY_OUT_TOTAL, "ENERGY_OUT_TOTAL", "Wh", SignalType.U32, 1, 60_000),
         SignalDef(SignalIds.DRIVE_STATE, "DRIVE_STATE", "", SignalType.U8, 1, 1_000, isEnum = true),
         SignalDef(SignalIds.CELL_COUNT, "CELL_COUNT", "", SignalType.U8, 1, 600_000),
+        SignalDef(SignalIds.ENERGY_NOW, "ENERGY_NOW", "kWh", SignalType.U16, 100, 10_000),
+        SignalDef(SignalIds.CHG_LIMIT_A, "CHG_LIMIT_A", "A", SignalType.U16, 10, 10_000),
+        SignalDef(SignalIds.V12_CURRENT, "V12_CURRENT", "A", SignalType.S16, 100, 30_000),
+        SignalDef(SignalIds.CELL_SOC_MAX, "CELL_SOC_MAX", "%", SignalType.U16, 100, 600_000),
+        SignalDef(SignalIds.CELL_SOC_MIN, "CELL_SOC_MIN", "%", SignalType.U16, 100, 600_000),
+        SignalDef(SignalIds.ENERGY_MAX, "ENERGY_MAX", "kWh", SignalType.U16, 100, 600_000),
+        SignalDef(SignalIds.V12_TEMP, "V12_TEMP", DEG_C, SignalType.S16, 10, 30_000),
+        SignalDef(SignalIds.CELL_V_MIN_NO, "CELL_V_MIN_NO", "", SignalType.U8, 1, 10_000),
+        SignalDef(SignalIds.CELL_V_MAX_NO, "CELL_V_MAX_NO", "", SignalType.U8, 1, 10_000),
+        SignalDef(SignalIds.SOCKET_TEMP, "SOCKET_TEMP", DEG_C, SignalType.S16, 10, 30_000),
+        SignalDef(SignalIds.CABLE_PROX, "CABLE_PROX", "mV", SignalType.U16, 1, 30_000),
+        SignalDef(SignalIds.OBC_DC_CURRENT, "OBC_DC_CURRENT", "A", SignalType.U16, 10, 30_000),
+        SignalDef(SignalIds.OBC_OUT_VOLTAGE, "OBC_OUT_VOLTAGE", "V", SignalType.U16, 10, 30_000),
     )
 
     private val byId: Map<Int, SignalDef> = all.associateBy { it.id }

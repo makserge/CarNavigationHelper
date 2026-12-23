@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.smsoft.carnavigationhelper.nav.NavigationController
@@ -34,12 +35,16 @@ import com.smsoft.carnavigationhelper.vehicle.VehicleLink
 import dagger.hilt.android.qualifiers.ApplicationContext
 import com.smsoft.carnavigationhelper.nav.ev.BatteryCapacity
 import com.smsoft.carnavigationhelper.nav.ev.BatterySetting
+import com.smsoft.carnavigationhelper.nav.ev.MaxCharge
 import com.smsoft.carnavigationhelper.evsync.EvLocalSettings
 import com.smsoft.carnavigationhelper.evsync.EvSettingsDoc
 import com.smsoft.carnavigationhelper.evsync.EvStamping
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.withTimeoutOrNull
+import com.smsoft.carnavigationhelper.vehicle.VehiclePollingGuard
 import kotlinx.serialization.json.JsonObject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -255,7 +260,25 @@ class EvPreferencesRepository @Inject constructor(private val dataStore: DataSto
         dataStore.edit { it[ENABLED] = on }
     }
 
+    /** The maximum charge target of the planner as a fraction (0.7..1.0); not synced. */
+    val maxChargeFrac: Flow<Double> = dataStore.data.safe().map { MaxCharge.fraction(it[MAX_CHARGE_PCT]) }
+
+    suspend fun setMaxChargePercent(percent: Int) {
+        dataStore.edit { it[MAX_CHARGE_PCT] = MaxCharge.normalize(percent) }
+    }
+
+    /** The home electricity price (EUR/kWh) for the total trip cost; null = not set (the default tariff AC price applies). Not synced. */
+    val homePriceEurPerKwh: Flow<Double?> = dataStore.data.safe().map { com.smsoft.carnavigationhelper.nav.ev.HomePrice.normalize(it[HOME_PRICE]) }
+
+    /** Null or an invalid value removes the home price. */
+    suspend fun setHomePriceEurPerKwh(eurPerKwh: Double?) {
+        val v = com.smsoft.carnavigationhelper.nav.ev.HomePrice.normalize(eurPerKwh)
+        dataStore.edit { if (v != null) it[HOME_PRICE] = v else it.remove(HOME_PRICE) }
+    }
+
     private companion object {
+        val MAX_CHARGE_PCT = intPreferencesKey("ev_max_charge_pct")
+        val HOME_PRICE = doublePreferencesKey("ev_home_price_eur_kwh")
         val OPERATOR_PREFS = stringPreferencesKey("ev_operator_prefs")
         val VEHICLE = stringPreferencesKey("ev_vehicle")
         const val DEFAULT_ENABLED = true
@@ -280,10 +303,52 @@ class NavigationControllerEvAdapter(private val controller: NavigationController
 class VehicleLinkLiveSource(
     private val link: VehicleLink,
     private val clock: VehicleClock,
+    private val store: com.smsoft.carnavigationhelper.nav.ev.LastSocStore? = null,
+    private val wallMs: () -> Long = { System.currentTimeMillis() },
 ) : LiveVehicleSource {
+    @Volatile private var remembered: com.smsoft.carnavigationhelper.nav.ev.LastKnownSoc? = null
+    private var loaded = false
+
+    // Every fresh non-mock SOC is kept (and persisted when it changed or the stored one is a minute old)
+    private fun remember(socFrac: Double) {
+        val now = wallMs()
+        val before = lastKnown()
+        val v = com.smsoft.carnavigationhelper.nav.ev.LastKnownSoc(socFrac, now)
+        remembered = v
+        val st = store
+        if (st != null && (before == null || kotlin.math.abs(before.socFrac - socFrac) >= 0.001 || now - before.atWallMs >= 60_000L)) {
+            runCatching { st.save(v) }
+        }
+    }
+
+    override fun lastKnown(): com.smsoft.carnavigationhelper.nav.ev.LastKnownSoc? {
+        remembered?.let { return it }
+        if (!loaded) {
+            loaded = true
+            remembered = runCatching { store?.load() }.getOrNull()
+        }
+        return remembered
+    }
+
     companion object {
         const val LIVE_TEMP_MIN_C = -50.0
         const val LIVE_TEMP_MAX_C = 60.0
+    }
+
+    /**
+     * The planning read: asks for one short batch (the "ev-plan" wish, the EV set) and waits for a fresh SOC for [timeoutMs] at
+     * most. The wish is withdrawn when the SOC arrives, after the timeout or when the caller is cancelled: it never keeps polling.
+     */
+    override suspend fun awaitCurrent(timeoutMs: Long): LiveVehicle? {
+        current()?.let { return it }
+        link.wantPolling(VehiclePollingGuard.OWNER_EV_PLAN, VehiclePollingGuard.EV_PROFILE)
+        try {
+            return withTimeoutOrNull(timeoutMs) {
+                combine(link.signals, link.status) { _, _ -> current() }.first { it != null }
+            }
+        } finally {
+            link.wantPolling(VehiclePollingGuard.OWNER_EV_PLAN, null)
+        }
     }
 
     override fun current(): LiveVehicle? {
@@ -297,6 +362,24 @@ class VehicleLinkLiveSource(
         // A raw S16 of 0x8000 (-3276.8 C) or any implausible value must not reach the energy model
         val t = signals[SignalIds.OUTSIDE_TEMP]?.takeIf { it.freshness(now, profile) == Freshness.FRESH }?.physical
             ?.takeIf { it.isFinite() && it in LIVE_TEMP_MIN_C..LIVE_TEMP_MAX_C }
-        return LiveVehicle(pct / 100.0, link.dataIsMock.value || soc.isMock, t)
+        val mock = link.dataIsMock.value || soc.isMock
+        if (!mock) remember(pct / 100.0)
+        return LiveVehicle(pct / 100.0, mock, t, ageMs = soc.ageMs(now) ?: 0L)
+    }
+}
+
+/** The last known SOC in SharedPreferences (two numbers; written seldom). */
+class PrefsLastSocStore(context: android.content.Context) : com.smsoft.carnavigationhelper.nav.ev.LastSocStore {
+    private val prefs = context.applicationContext.getSharedPreferences("ev_last_soc", android.content.Context.MODE_PRIVATE)
+
+    override fun load(): com.smsoft.carnavigationhelper.nav.ev.LastKnownSoc? {
+        if (!prefs.contains("soc")) return null
+        val soc = prefs.getFloat("soc", Float.NaN).toDouble()
+        val at = prefs.getLong("at", 0L)
+        return if (soc.isFinite() && soc > 0.0 && soc <= 1.0 && at > 0L) com.smsoft.carnavigationhelper.nav.ev.LastKnownSoc(soc, at) else null
+    }
+
+    override fun save(value: com.smsoft.carnavigationhelper.nav.ev.LastKnownSoc) {
+        prefs.edit().putFloat("soc", value.socFrac.toFloat()).putLong("at", value.atWallMs).apply()
     }
 }

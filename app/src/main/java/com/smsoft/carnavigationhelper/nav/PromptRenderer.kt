@@ -6,6 +6,7 @@ import android.speech.tts.TextToSpeech
 import android.util.Log
 import com.smsoft.carnavigationhelper.audio.Pcm
 import com.smsoft.carnavigationhelper.audio.VoiceChain
+import com.smsoft.carnavigationhelper.audio.VoiceChainParams
 import com.smsoft.carnavigationhelper.audio.Wav
 import java.io.File
 import java.util.concurrent.ExecutorService
@@ -21,6 +22,10 @@ internal class PromptRenderer(
     private val dir: File,
     private val main: Handler,
     private val worker: ExecutorService,
+    // Told (main thread) each time a synthesis timed out, with the number of timeouts in a row on this engine
+    private val onHung: (Int) -> Unit = {},
+    // Told (main thread) each time the engine finished a synthesis of its own (not a cache hit) with a result
+    private val onSynth: () -> Unit = {},
     private val configure: (TextToSpeech, Request) -> Boolean,
 ) {
     data class Request(
@@ -35,6 +40,8 @@ internal class PromptRenderer(
 
     private class Job(val request: Request, var urgent: Boolean) {
         val callbacks = ArrayList<(Result) -> Unit>()
+        // Told each time the engine really starts to synthesize this job (elapsedRealtime of the start)
+        val startCallbacks = ArrayList<(Long) -> Unit>()
         var needsSynth = false
         var utteranceId: String? = null
         var tmp: File? = null
@@ -45,14 +52,16 @@ internal class PromptRenderer(
     private companion object {
         const val TAG = "AnnounceAudio"
         // A synthesis that takes longer is given up (the engine hangs or a network voice waits for the network): the
-        // system voice speaks the prompt then. A local voice needs well under a second, the first one after the
-        // engine start about two
+        // speaker asks for it once more, then drops the prompt. A local voice needs well under a second, the first one
+        // after the engine start about two. The item that timed out is taken out of the engine (TextToSpeech.stop()),
+        // else every later synthesis would queue behind it and time out as well
         const val SYNTH_TIMEOUT_MS = 4000L
     }
 
     var engine: TextToSpeech? = null
         set(value) {
             field = value
+            hungInARow = 0
             if (value == null) requeueActive() else pumpSynth()
         }
 
@@ -60,6 +69,8 @@ internal class PromptRenderer(
     private var active: Job? = null
     private var counter = 0
     private var timeout: Runnable? = null
+    // Syntheses that timed out one after the other on the current engine (0 again after one that ended in time)
+    private var hungInARow = 0
 
     init {
         execute {
@@ -75,16 +86,30 @@ internal class PromptRenderer(
      * Renders [request] (or takes it from the cache) and calls [callback] on the main thread. [urgent]: a prompt to
      * speak now, rendered before the prefetched ones. A request for a key that is under way joins it. [fresh]: always
      * synthesized, even when the cache has the file (the warm-up: a cache hit would warm nothing).
+     * [onSynthStart]: called on the main thread with SystemClock.elapsedRealtime() when the engine really starts to
+     * synthesize this request (at once when it joins a synthesis that already runs; again when the synthesis has to be
+     * started again); never called for a cache hit. The time a request waits behind another synthesis is not in it.
      */
-    fun request(request: Request, urgent: Boolean, fresh: Boolean = false, callback: ((Result) -> Unit)? = null) {
+    fun request(
+        request: Request,
+        urgent: Boolean,
+        fresh: Boolean = false,
+        onSynthStart: ((Long) -> Unit)? = null,
+        callback: ((Result) -> Unit)? = null,
+    ) {
         val existing = jobs[request.key]
         if (existing != null) {
             callback?.let { existing.callbacks.add(it) }
+            onSynthStart?.let {
+                existing.startCallbacks.add(it)
+                if (active === existing) it(existing.startedMs)
+            }
             if (urgent && !existing.urgent) existing.urgent = true
             return
         }
         val job = Job(request, urgent)
         callback?.let { job.callbacks.add(it) }
+        onSynthStart?.let { job.startCallbacks.add(it) }
         jobs[request.key] = job
         val file = cacheFile(request.key)
         if (fresh) {
@@ -107,7 +132,8 @@ internal class PromptRenderer(
 
     /**
      * The engine reports the end of a synthesis (any thread). [interrupted]: it was stopped by TextToSpeech.stop()
-     * (the system voice shares the engine's queue): it is tried once more.
+     * (the speaker does not do that while a render runs any more; an engine may still report it): it is tried once more.
+     * The stop() after a render timeout is not seen here: that item is not the active one any more.
      */
     fun onSynthEnd(utteranceId: String?, success: Boolean, interrupted: Boolean = false) {
         if (utteranceId == null || !utteranceId.startsWith("render-")) return
@@ -119,6 +145,7 @@ internal class PromptRenderer(
             timeout = null
             val tmp = job.tmp
             val took = SystemClock.elapsedRealtime() - job.startedMs
+            if (success) hungInARow = 0
             if (interrupted && job.retries == 0 && jobs[job.request.key] === job) {
                 job.retries++
                 tmp?.delete()
@@ -183,12 +210,23 @@ internal class PromptRenderer(
             main.post { pumpSynth() }
             return
         }
+        ArrayList(job.startCallbacks).forEach { it(job.startedMs) }
         val t = Runnable {
             if (active === job) {
                 Log.w(TAG, "render timeout after ${SYNTH_TIMEOUT_MS}ms: \"${job.request.text.take(40)}\"")
                 active = null
+                // The engine is still busy with this item (it hangs, or a network voice waits): it is flushed, so the
+                // next synthesis does not wait behind it. One synthesis is in the engine at a time, so nothing else is
+                // cut; the late onStop/onDone of this item is ignored (its utterance id is not the active one any more)
+                try {
+                    tts.stop()
+                } catch (e: Exception) {
+                    Log.w(TAG, "TextToSpeech.stop() after a render timeout failed: $e")
+                }
                 job.tmp?.delete()
                 complete(job, Result(null, false, SYNTH_TIMEOUT_MS, "timeout"))
+                // The owner may replace the engine here (engine = null, then the new one): pumpSynth waits for it then
+                onHung(++hungInARow)
                 pumpSynth()
             }
         }
@@ -201,8 +239,12 @@ internal class PromptRenderer(
         if (result.pcm == null && result.error != null && result.error != "cancelled") {
             Log.w(TAG, "render failed (${result.error}): \"${job.request.text.take(40)}\"")
         }
+        if (!result.cacheHit && result.pcm != null) onSynth()
         job.callbacks.forEach { it(result) }
     }
+
+    /** True while a request is waiting or in the engine. */
+    fun hasWork(): Boolean = jobs.isNotEmpty()
 
     private fun cacheFile(key: String) = File(dir, "$key.wav")
 
@@ -230,8 +272,16 @@ internal class PromptRenderer(
     private fun processAndStore(tmp: File, target: File): Pcm? {
         return try {
             val raw = Wav.parse(tmp.readBytes()) ?: return null
-            val pcm = VoiceChain.process(raw)
+            val done = VoiceChain.processDetailed(raw)
+            val pcm = done.pcm
             if (pcm.samples.isEmpty()) return null
+            // Input level and the gain the chain applied, once per render (a quiet prompt can be traced to its render)
+            Log.i(TAG, "render level in=%.1fdB gain=%+.1fdB out=%.1fdB".format(java.util.Locale.ROOT, done.inputDb, done.gainDb, done.outputDb))
+            if (done.levelLow()) {
+                // Something fooled the normalisation: this render is played once but not kept, the next one is made anew
+                Log.w(TAG, "render level low: out=%.1fdB (target %.1fdB), not cached".format(java.util.Locale.ROOT, done.outputDb, VoiceChainParams().targetActiveRmsDb))
+                return pcm
+            }
             target.writeBytes(Wav.encode16(pcm))
             evict()
             pcm

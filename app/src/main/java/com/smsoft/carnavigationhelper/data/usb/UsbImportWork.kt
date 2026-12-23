@@ -129,6 +129,13 @@ object UsbImportScheduler {
         RegionDownloadScheduler.enqueue(app, UsbImport.QUEUE_ID, mobileDataAllowed = false)
     }
 
+    // At the start of the process: an import of an earlier run is not continued without a new confirmation
+    fun dropLeftover(context: Context) {
+        val app = context.applicationContext
+        UsbRequestStore.clear(app)
+        RegionDownloadScheduler.cancel(app, UsbImport.QUEUE_ID)
+    }
+
     // The user cancels: running, or waiting behind a region download. The partial files stay for the next import
     fun cancel(context: Context, holder: UsbImportHolder) {
         val app = context.applicationContext

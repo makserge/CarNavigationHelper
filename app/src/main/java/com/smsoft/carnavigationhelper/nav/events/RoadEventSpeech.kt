@@ -38,7 +38,7 @@ class RoadEventAnnouncer(private val announceMeters: Double = ANNOUNCE_METERS) {
     private val announced = HashSet<String>()
 
     /** A warning to speak: [id] is committed with [commit] once it was really spoken. */
-    class Warning(val id: String, val text: String)
+    class Warning(val id: String, val text: String, val distanceMeters: Double = Double.MAX_VALUE)
 
     /** The warning for the nearest event that is ahead, within range and not yet spoken, or null. Does not mark it as spoken. */
     fun peek(
@@ -66,9 +66,26 @@ class RoadEventAnnouncer(private val announceMeters: Double = ANNOUNCE_METERS) {
                 ) continue
             }
             if (!canSpeak(e)) continue
-            return Warning(e.event.identifier, RoadEventPhrases.text(e.event.type, d, language))
+            return Warning(e.event.identifier, RoadEventPhrases.text(e.event.type, d, language), d)
         }
         return null
+    }
+
+    /**
+     * The warnings that will most likely be spoken soon (pure, for the prefetch): for every fixed event not spoken yet
+     * that is still up to [aheadMeters] outside the announce range, its text at the edge of the range ("Roadworks in 5
+     * kilometers": the distance is rounded when it is said). An event that first shows up inside the range is not
+     * known ahead; a miss only costs render time.
+     */
+    fun upcomingTexts(events: List<RouteEvent>, progressMeters: Double, language: NavLanguage, aheadMeters: Double = PREFETCH_AHEAD_METERS): List<String> {
+        val out = ArrayList<String>()
+        for (e in events) {
+            if (e.event.moving || e.event.identifier in announced) continue
+            val d = e.distanceAlongMeters - progressMeters
+            if (d <= announceMeters || d > announceMeters + aheadMeters) continue
+            out.add(RoadEventPhrases.text(e.event.type, announceMeters, language))
+        }
+        return out.distinct()
     }
 
     /** Marks the event as spoken: it is not announced again. */
@@ -86,6 +103,9 @@ class RoadEventAnnouncer(private val announceMeters: Double = ANNOUNCE_METERS) {
 
     companion object {
         const val ANNOUNCE_METERS = 5_000.0
+
+        /** A warning is rendered ahead when its event is at most this far outside the announce range. */
+        const val PREFETCH_AHEAD_METERS = 3_000.0
 
         /** The speed assumed for the arrival time when the car is slower or the speed is unknown (54 km/h). */
         const val MIN_SPEED_MPS = 15.0

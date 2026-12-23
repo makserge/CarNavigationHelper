@@ -41,6 +41,45 @@ class RouteIndex(val shape: List<RoutePoint>) {
         return Projection(bestAlong, bestD)
     }
 
+    // Per segment: the cos(lat) factor and the box, for the cheap rejection of [projectWithin]
+    private val segK = DoubleArray(maxOf(0, shape.size - 1)) { cos(Math.toRadians(shape[it].lat)) * M_PER_DEG }
+    private val segMinLat = DoubleArray(segK.size) { minOf(shape[it].lat, shape[it + 1].lat) }
+    private val segMaxLat = DoubleArray(segK.size) { maxOf(shape[it].lat, shape[it + 1].lat) }
+    private val segMinLon = DoubleArray(segK.size) { minOf(shape[it].lon, shape[it + 1].lon) }
+    private val segMaxLon = DoubleArray(segK.size) { maxOf(shape[it].lon, shape[it + 1].lon) }
+
+    /**
+     * [project], or null when the point is farther than [maxLateralM] from the shape. Segments whose box (widened by the limit) does
+     * not hold the point are skipped without the trigonometry: thousands of chargers against thousands of shape points.
+     */
+    fun projectWithin(p: RoutePoint, maxLateralM: Double): Projection? {
+        if (shape.size < 2) return project(p).takeIf { it.lateralM <= maxLateralM }
+        val dLat = maxLateralM / M_PER_DEG
+        var bestD = Double.POSITIVE_INFINITY
+        var bestAlong = 0.0
+        for (i in 0 until shape.size - 1) {
+            if (p.lat < segMinLat[i] - dLat || p.lat > segMaxLat[i] + dLat) continue
+            val k = segK[i]
+            val dLon = maxLateralM / k
+            if (p.lon < segMinLon[i] - dLon || p.lon > segMaxLon[i] + dLon) continue
+            val a = shape[i]
+            val b = shape[i + 1]
+            val bx = (b.lon - a.lon) * k
+            val by = (b.lat - a.lat) * M_PER_DEG
+            val px = (p.lon - a.lon) * k
+            val py = (p.lat - a.lat) * M_PER_DEG
+            val len2 = bx * bx + by * by
+            val t = if (len2 <= 0.0) 0.0 else ((px * bx + py * by) / len2).coerceIn(0.0, 1.0)
+            val d = hypot(px - t * bx, py - t * by)
+            if (d < bestD) {
+                bestD = d
+                bestAlong = cumM[i] + t * (cumM[i + 1] - cumM[i])
+            }
+        }
+        return if (bestD <= maxLateralM) Projection(bestAlong, bestD) else null
+    }
+
+
     /** Linear interpolation of a per-shape-point value at an along-route position. */
     fun interpolate(alongM: Double, valueAt: (Int) -> Double): Double {
         if (shape.size < 2) return if (shape.isEmpty()) 0.0 else valueAt(0)
@@ -92,16 +131,17 @@ class Corridor(private val config: EvConfig = EvConfig()) {
         accept: (Charger) -> Boolean = { true },
         widthKm: Double = config.corridorWidthKm,
         sparseWidthKm: Double = config.sparseWidthKm,
+        cancel: () -> Unit = {},
     ): List<CorridorCharger> {
         if (index.shape.size < 2) return emptyList()
         val maxWidthKm = max(widthKm, sparseWidthKm)
         val box = boxAround(index.shape, maxWidthKm)
         val seen = HashSet<String>()
         val projected = ArrayList<CorridorCharger>()
-        for (c in source.chargersIn(box)) {
+        for ((n, c) in source.chargersIn(box).withIndex()) {
+            if (n and 255 == 0) cancel()
             if (!seen.add(c.id) || !accept(c)) continue
-            val pr = index.project(c.location)
-            if (pr.lateralM > maxWidthKm * 1000.0) continue
+            val pr = index.projectWithin(c.location, maxWidthKm * 1000.0) ?: continue
             val (dist, secs) = detour(c, pr.lateralM)
             projected.add(CorridorCharger(c, pr.alongM, pr.lateralM, dist, secs))
         }
@@ -130,15 +170,18 @@ class Corridor(private val config: EvConfig = EvConfig()) {
      * Merges sites closer than [EvConfig.mergeDistanceM] (keeps the better one), then keeps the best
      * [EvConfig.keepPerBin] per [EvConfig.binKm] of route. Input must be sorted by along-route position.
      */
-    fun thin(list: List<CorridorCharger>): List<CorridorCharger> {
+    fun thin(list: List<CorridorCharger>, bonus: (Charger) -> Double = { 0.0 }): List<CorridorCharger> {
         val kept = ArrayList<CorridorCharger>()
         for (c in list) {
             var merged = false
             for (k in kept.indices.reversed()) {
                 val other = kept[k]
                 if (c.alongM - other.alongM > config.mergeDistanceM) break
-                if (other.charger.location.distanceTo(c.charger.location) < config.mergeDistanceM) {
-                    if (score(c) > score(other)) kept[k] = c
+                // Two operators on one site are two choices (the user may prefer one): only the same operator is merged
+                if (OperatorPreferences.normalize(other.charger.operator.orEmpty()) == OperatorPreferences.normalize(c.charger.operator.orEmpty()) &&
+                    other.charger.location.distanceTo(c.charger.location) < config.mergeDistanceM
+                ) {
+                    if (score(c, bonus) > score(other, bonus)) kept[k] = c
                     merged = true
                     break
                 }
@@ -148,13 +191,13 @@ class Corridor(private val config: EvConfig = EvConfig()) {
         val binM = config.binKm * 1000.0
         return kept.groupBy { floor(it.alongM / binM).toInt() }
             .toSortedMap()
-            .flatMap { (_, group) -> group.sortedByDescending { score(it) }.take(config.keepPerBin) }
+            .flatMap { (_, group) -> group.sortedByDescending { score(it, bonus) }.take(config.keepPerBin) }
             .sortedWith(compareBy({ it.alongM }, { it.charger.id }))
     }
 
-    private fun score(c: CorridorCharger): Double {
+    private fun score(c: CorridorCharger, bonus: (Charger) -> Double = { 0.0 }): Double {
         val ch = c.charger
-        return min(1000.0, max(ch.maxDcKw, ch.maxAcKw)) * 1000.0 +
+        return bonus(ch) + min(1000.0, max(ch.maxDcKw, ch.maxAcKw)) * 1000.0 +
             min(50, ch.pointCount) * 10.0 +
             (if (ch.onMotorway) 5.0 else 0.0) +
             (if (ch.price != null) 1.0 else 0.0)

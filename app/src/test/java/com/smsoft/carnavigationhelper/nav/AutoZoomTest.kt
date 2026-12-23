@@ -96,8 +96,10 @@ class AutoZoomTest {
             d -= 36.0
         }
         // at the turn the junction is shown close: about 120 m of road, zoom 18
-        assertEquals(18.0, AutoZoom.target(130, 0.0, cfg, car), 0.05)
-        assertEquals(120.0, AutoZoom.wantedAheadM(130, 20.0), 1e-9)
+        // 17a: at 130 km/h never less than 8 s of road (289 m); the 120 m view (zoom 18) is the town junction
+        assertEquals(AutoZoom.zoomForAhead(130 / 3.6 * AutoZoom.JUNCTION_MIN_SECONDS, car), AutoZoom.target(130, 0.0, cfg, car), 1e-9)
+        assertEquals(18.0, AutoZoom.target(40, 0.0, cfg, car), 0.05)
+        assertEquals(130 / 3.6 * AutoZoom.JUNCTION_MIN_SECONDS, AutoZoom.wantedAheadM(130, 20.0), 1e-9)
         assertEquals(920.0, AutoZoom.wantedAheadM(130, 800.0), 1e-9)
         // town: the maneuver is framed from 174 m on, down to the same close view
         assertEquals(200.0, AutoZoom.wantedAheadM(40, 400.0), 1e-9)
@@ -256,5 +258,58 @@ class AutoZoomTest {
         val bad = AutoZoomConfig(true, Double.NaN, Double.POSITIVE_INFINITY).sanitized()
         assertEquals(AutoZoom.DEFAULT_FAR, bad.farZoom, 1e-9)
         assertEquals(AutoZoom.DEFAULT_NEAR, bad.nearZoom, 1e-9)
+    }
+
+    @Test
+    fun aZoomHoveringAroundAWholeLevelDoesNotSwapTheTilesAgainAndAgain() {
+        // 18a: the wanted zoom wanders around 16.0 with the speed; the camera stays on one side of the level
+        var z: Double? = null
+        var crossings = 0
+        for (wanted in listOf(15.95, 16.02, 15.97, 16.04, 15.99, 16.08, 15.93, 16.01, 15.96, 16.05)) {
+            val next = AutoZoom.holdTileLevel(z, wanted)
+            if (z != null && kotlin.math.floor(z) != kotlin.math.floor(next)) crossings++
+            assertTrue("never far from the wanted zoom", kotlin.math.abs(next - wanted) < AutoZoom.TILE_LEVEL_HYSTERESIS)
+            z = next
+        }
+        assertEquals(0, crossings)
+        // the same from above
+        z = 16.03
+        for (wanted in listOf(15.98, 16.02, 15.95, 16.0, 15.91)) {
+            val next = AutoZoom.holdTileLevel(z, wanted)
+            assertEquals(16.0, kotlin.math.floor(next), 0.0)
+            z = next
+        }
+    }
+
+    @Test
+    fun aRealZoomChangeCrossesTheLevelOnce() {
+        assertEquals(16.3, AutoZoom.holdTileLevel(null, 16.3), 0.0)
+        assertEquals(16.4, AutoZoom.holdTileLevel(16.3, 16.4), 0.0)
+        // in: held just below 16 until clearly above, then the wanted zoom itself
+        var z = 15.6
+        var crossings = 0
+        var w = 15.6
+        while (w < 17.5) {
+            w += 0.04
+            val next = AutoZoom.holdTileLevel(z, w)
+            if (kotlin.math.floor(z) != kotlin.math.floor(next)) crossings++
+            z = next
+        }
+        assertEquals(2, crossings)
+        assertEquals(w, z, 0.0)
+        // out again: 17 and 16 are crossed once each
+        crossings = 0
+        while (w > 15.5) {
+            w -= 0.04
+            val next = AutoZoom.holdTileLevel(z, w)
+            if (kotlin.math.floor(z) != kotlin.math.floor(next)) crossings++
+            z = next
+        }
+        assertEquals(2, crossings)
+        assertEquals(w, z, 0.0)
+        // a jump over several levels (zoom button, start) passes
+        assertEquals(18.5, AutoZoom.holdTileLevel(14.2, 18.5), 0.0)
+        assertEquals(14.2, AutoZoom.holdTileLevel(18.5, 14.2), 0.0)
+        assertEquals(16.2, AutoZoom.holdTileLevel(Double.NaN, 16.2), 0.0)
     }
 }

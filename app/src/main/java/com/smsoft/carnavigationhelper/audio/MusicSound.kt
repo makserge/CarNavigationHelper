@@ -29,7 +29,11 @@ data class MusicSound(
 object MusicSoundRules {
     const val MIN_GAIN_DB = 0.0
     const val MAX_GAIN_DB = 12.0
-    const val DEFAULT_GAIN_DB = 9.0
+    /** 2026-12-09: 6 dB (was 9): at 9 dB nearly every song that is not a loud pop master was limited. */
+    const val DEFAULT_GAIN_DB = 6.0
+
+    /** The default of versions up to 2026-12-09f, migrated once to [DEFAULT_GAIN_DB] (see [migratedGain]). */
+    const val OLD_DEFAULT_GAIN_DB = 9.0
     const val GAIN_STEP_DB = 0.5
 
     /** The balance is stored in percent: -100 (left) .. 100 (right). */
@@ -39,6 +43,13 @@ object MusicSoundRules {
 
     fun clampGain(db: Double): Double =
         if (db.isNaN()) DEFAULT_GAIN_DB else (Math.round(db / GAIN_STEP_DB) * GAIN_STEP_DB).coerceIn(MIN_GAIN_DB, MAX_GAIN_DB)
+
+    /**
+     * The one-time migration of a stored preamp: the old default (9 dB) becomes the new default, anything else the owner
+     * set stays. Null: nothing to change. The caller runs it only until its done-flag is set, so a 9 dB that the owner
+     * chooses later is never touched again.
+     */
+    fun migratedGain(stored: Double?): Double? = if (stored == OLD_DEFAULT_GAIN_DB) DEFAULT_GAIN_DB else null
 
     fun clampBalance(percent: Int): Int = percent.coerceIn(BALANCE_MIN, BALANCE_MAX)
 
@@ -58,11 +69,20 @@ object Equalizer {
 
     val FLAT: List<Double> = List(FREQUENCIES_HZ.size) { 0.0 }
 
+    /** The usual set of equaliser presets (as on Android and common players), as gains of the ten bands. */
     enum class Preset(val bands: List<Double>) {
         FLAT(List(10) { 0.0 }),
-        BASS_BOOST(listOf(6.0, 5.0, 4.0, 2.0, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0)),
-        VOCAL(listOf(-2.0, -2.0, -1.0, 0.0, 2.0, 4.0, 4.0, 2.5, 0.0, -1.0)),
-        LOUDNESS(listOf(6.0, 4.5, 2.0, 0.0, -1.0, 0.0, 0.5, 2.5, 4.0, 5.0)),
+        CLASSICAL(listOf(5.0, 5.0, 4.0, 2.5, 0.5, -2.0, 1.0, 4.0, 4.0, 4.0)),
+        DANCE(listOf(6.0, 6.0, 3.0, 0.0, 1.0, 2.0, 3.0, 4.0, 2.5, 1.0)),
+        FOLK(listOf(3.0, 3.0, 1.5, 0.0, 0.0, 0.0, 1.0, 2.0, 0.5, -1.0)),
+        HEAVY_METAL(listOf(4.0, 4.0, 2.0, 1.0, 5.0, 9.0, 6.0, 3.0, 1.5, 0.0)),
+        HIP_HOP(listOf(5.0, 5.0, 4.0, 3.0, 1.5, 0.0, 0.5, 1.0, 2.0, 3.0)),
+        JAZZ(listOf(4.0, 4.0, 3.0, 2.0, 0.0, -2.0, 0.0, 2.0, 3.5, 5.0)),
+        POP(listOf(-1.0, -1.0, 0.5, 2.0, 3.5, 5.0, 3.0, 1.0, -0.5, -2.0)),
+        ROCK(listOf(5.0, 5.0, 4.0, 3.0, 1.0, -1.0, 1.0, 3.0, 4.0, 5.0)),
+        FULL_BASS(listOf(12.0, 12.0, 10.0, 8.0, 4.0, 0.0, 0.0, 0.0, 0.0, 0.0)),
+        FULL_TREBLE(listOf(0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 4.0, 8.0, 10.0, 12.0)),
+        FULL_BASS_TREBLE(listOf(12.0, 12.0, 10.0, 7.0, 2.0, 0.0, 2.0, 7.0, 10.0, 12.0)),
     }
 
     /** The preset whose bands are exactly [bands], null for a custom setting. */
@@ -159,6 +179,25 @@ object Balance {
     }
 }
 
+/**
+ * Safety against hard clipping (pure): below [THRESHOLD] the sample is untouched, above it a smooth knee approaches 1.0
+ * and never reaches it. No state, no gain riding, so quiet passages and the sound of a track below the knee are not
+ * changed (this is not the removed limiter); it only replaces the harsh square-off of the output stage.
+ */
+object SoftClip {
+    const val THRESHOLD = 0.89
+
+    fun apply(x: Double): Double {
+        // A NaN must never reach the output (BASS would play it as noise, and every later filter state would stay NaN)
+        if (x.isNaN()) return 0.0
+        val a = abs(x)
+        if (a <= THRESHOLD) return x
+        // Infinity gives tanh = 1; the sum is capped so that rounding can never put the result above full scale
+        val y = minOf(1.0, THRESHOLD + (1.0 - THRESHOLD) * tanh((a - THRESHOLD) / (1.0 - THRESHOLD)))
+        return if (x < 0) -y else y
+    }
+}
+
 /** Gain maths (pure, unit-tested). */
 object Gain {
     fun linear(db: Double): Double = 10.0.pow(db / 20.0)
@@ -166,48 +205,103 @@ object Gain {
 }
 
 /**
- * Peak limiter with a soft clip after it (pure, unit-tested): the gain drops at once when a frame would go above
- * [THRESHOLD] and recovers within [RELEASE_SECONDS]. Whatever comes in, nothing reaches full scale, so a boost never
- * clips hard.
+ * How much gain one song can take through the whole chain (pure, unit-tested). The normalisation limits only its own
+ * gain by the song's peak; the track gain, the preamp and an equaliser boost come after it. This rule looks at all of
+ * them together and gives the one static gain that is set in front of the equaliser:
+ *
+ *     wanted  = static gain (normalisation + track gain) + preamp
+ *     allowed = max(-peak - highest equaliser boost, [MAX_PLAYED_LUFS] - loudness - equaliser loudness rise)
+ *     total   = min(wanted, allowed)
+ *
+ * With normalisation on ("normalised") the equaliser's loudness rise is taken from every song equally
+ * (min(wanted, allowed + rise) - rise), so the loudness matching between songs survives a boosting preset.
+ * (Until 2026-12-21 the whole peak boost was taken from every song: FULL_TREBLE cut all music by 12.9 dB, though it
+ * raises the loudness only by about 5 dB.)
+ *
+ * So a song is never raised above full scale, except while it plays no louder than [MAX_PLAYED_LUFS]: then only short
+ * peaks reach the soft knee ([SoftClip]), as with the default preamp on a dynamic song. With the default settings and
+ * a flat equaliser the result is the wanted gain, unchanged.
  */
-class PeakLimiter(sampleRate: Int) {
-    companion object {
-        /** About -0.5 dBFS. */
-        const val THRESHOLD = 0.944
-        const val RELEASE_SECONDS = 0.25
+object Headroom {
+    /** The loudness up to which peaks may go into the soft knee: what the defaults give (-18 LUFS target + 6 dB preamp). */
+    const val MAX_PLAYED_LUFS = -12.0
 
-        /** Below this the soft clip leaves the signal untouched; above it bends towards (never reaching) 1.0. */
-        const val KNEE = 0.95
+    private const val RESPONSE_RATE = 48_000
 
-        fun softClip(x: Double): Double {
-            if (x.isNaN()) return 0.0
-            val a = abs(x)
-            if (a <= KNEE) return x
-            val bent = KNEE + (1.0 - KNEE) * tanh((a - KNEE) / (1.0 - KNEE))
-            // tanh reaches 1.0 in double precision for big inputs: stay just below full scale
-            val y = minOf(bent, 0.9999)
-            return if (x < 0) -y else y
+    // 1/6 octave from 20 Hz to 20 kHz, plus the band centres
+    private val GRID_HZ: List<Double> =
+        (0..60).map { 20.0 * 2.0.pow(it / 6.0) }.filter { it <= 20_000.0 } + Equalizer.FREQUENCIES_HZ
+
+    /** The highest boost of the equaliser curve of [sound] in dB: 0 when it is off, flat or only cuts. */
+    fun eqBoostDb(sound: MusicSound): Double {
+        if (!sound.eqEnabled) return 0.0
+        val bands = Equalizer.normalize(sound.bandsDb)
+        if (bands.all { it <= 0.0 }) return 0.0
+        return GRID_HZ.maxOf { Biquad.responseDb(bands, it, RESPONSE_RATE) }.coerceAtLeast(0.0)
+    }
+
+    // BS.1770 K-weighting at 48 kHz: the high shelf (+4 dB above ~1.5 kHz) and the RLB high-pass (~38 Hz)
+    private val K_SHELF = BiquadCoefficients(1.53512485958697, -2.69169618940638, 1.19839281085285, -1.69065929318241, 0.73248077421585)
+    private val K_HIGH_PASS = BiquadCoefficients(1.0, -2.0, 1.0, -1.99004745483398, 0.99007225036621)
+
+    // 1/24 octave from 20 Hz to 20 kHz, each point with its K-weighted share of a pink spectrum (equal power per octave)
+    private val LOUDNESS_GRID_HZ: List<Double> = (0..240).map { 20.0 * 2.0.pow(it / 24.0) }.filter { it <= 20_000.0 }
+    private val LOUDNESS_WEIGHTS: List<Double> = LOUDNESS_GRID_HZ.map {
+        Gain.linear(2.0 * (Biquad.magnitudeDb(K_SHELF, it, RESPONSE_RATE) + Biquad.magnitudeDb(K_HIGH_PASS, it, RESPONSE_RATE)))
+    }
+
+    /**
+     * How much the equaliser of [sound] raises the loudness (K-weighted power, as LUFS measures it) of music with a pink
+     * spectrum, in dB: 0 when it is off, flat or only cuts, never more than [eqBoostDb]. A narrow or treble boost raises
+     * the peak a lot but the loudness far less (FULL_TREBLE: +12 dB peak, about +5 dB loudness).
+     */
+    fun eqLoudnessDb(sound: MusicSound): Double {
+        if (!sound.eqEnabled) return 0.0
+        val bands = Equalizer.normalize(sound.bandsDb)
+        if (bands.all { it <= 0.0 }) return 0.0
+        var weighted = 0.0
+        var total = 0.0
+        for (i in LOUDNESS_GRID_HZ.indices) {
+            val w = LOUDNESS_WEIGHTS[i]
+            weighted += w * Gain.linear(2.0 * Biquad.responseDb(bands, LOUDNESS_GRID_HZ[i], RESPONSE_RATE))
+            total += w
         }
+        return (10.0 * log10(weighted / total)).coerceIn(0.0, eqBoostDb(sound))
     }
 
-    private val release = exp(-1.0 / (RELEASE_SECONDS * sampleRate.coerceAtLeast(1)))
-    private var gain = 1.0
-
-    /** The gain for a frame whose loudest sample is [peak] (absolute value). */
-    fun gainFor(peak: Double): Double {
-        val needed = if (peak > THRESHOLD) THRESHOLD / peak else 1.0
-        gain = if (needed < gain) needed else needed - (needed - gain) * release
-        return gain
+    /**
+     * The static gain to set in front of the chain, at most [wantedStaticDb] (normalisation + track gain).
+     * [lufs] and [peak] (linear) are those of the song; a [peak] that is unknown counts as full scale.
+     *
+     * The room of a song is either its peaks after the highest equaliser boost staying at full scale, or its loudness
+     * after the equaliser's loudness rise ([eqLoudnessDb], not the peak boost) staying at [MAX_PLAYED_LUFS].
+     */
+    fun staticGainDb(wantedStaticDb: Double, lufs: Double, peak: Double?, sound: MusicSound, normalised: Boolean = false): Double {
+        val preampDb = MusicSoundRules.clampGain(sound.gainDb)
+        val peakDb = if (peak != null && peak > 0.0) Gain.db(peak) else 0.0
+        val boostDb = eqBoostDb(sound)
+        val loudDb = eqLoudnessDb(sound)
+        val roomDb = maxOf(-peakDb - boostDb, MAX_PLAYED_LUFS - lufs - loudDb)
+        // Normalised: the loudness rise of the equaliser is taken from every song equally, so songs of different loudness
+        // still play equally loud (room + loudDb is the flat room, except where the peak boost is the tighter bound).
+        // Not normalised: only what does not fit into the room of the song is taken (a dynamic song keeps its level)
+        return if (normalised) minOf(wantedStaticDb + preampDb, roomDb + loudDb) - loudDb - preampDb
+        else minOf(wantedStaticDb + preampDb, roomDb) - preampDb
     }
 
-    fun reset() {
-        gain = 1.0
+    /**
+     * How far (dB, 0 when it does not) the peaks of a song with [peak] would go over full scale at the end of the chain
+     * for the static gain [staticDb] (as returned by [staticGainDb]), the preamp and the equaliser boost of [sound].
+     * Where the soft knee ([SoftClip]) starts to work.
+     */
+    fun overDb(staticDb: Double, peak: Double?, sound: MusicSound): Double {
+        val peakDb = if (peak != null && peak > 0.0) Gain.db(peak) else 0.0
+        return (peakDb + staticDb + MusicSoundRules.clampGain(sound.gainDb) + eqBoostDb(sound)).coerceAtLeast(0.0)
     }
 }
 
 /**
- * Applies a [MusicSound] to interleaved float samples (pure Kotlin, unit-tested): equaliser, preamp, balance, then the
- * [PeakLimiter]. A new [target] is reached smoothly (the band gains move at most [BAND_DB_PER_SECOND], the preamp and
+ * Applies a [MusicSound] to interleaved float samples (pure Kotlin, unit-tested): equaliser, preamp, balance. A new [target] is reached smoothly (the band gains move at most [BAND_DB_PER_SECOND], the preamp and
  * the balance glide over one block), so a changed setting never clicks. Call [process] from one thread only; [target]
  * may be set from any thread.
  */
@@ -222,20 +316,21 @@ class MusicSoundProcessor(private val sampleRate: Int, val channels: Int) {
     private val bandCount = Equalizer.BAND_COUNT
     private val bandsNow = DoubleArray(bandCount)
     private val coefficients = Array(bandCount) { Biquad.IDENTITY }
+    // The first block starts at the target bands (no fade-in of the equaliser at a song start, no per-block rebuild)
+    private var seeded = false
     // Transposed direct form II state per channel and band
     private val z1 = DoubleArray(channels * bandCount)
     private val z2 = DoubleArray(channels * bandCount)
     private var preampNow = Double.NaN
     private var leftNow = Double.NaN
     private var rightNow = Double.NaN
-    private val limiter = PeakLimiter(sampleRate)
-    private val frame = DoubleArray(channels.coerceAtLeast(1))
     private val activeBands = IntArray(bandCount)
 
     /** Processes [frames] frames of [buffer] (channels interleaved) in place. */
     fun process(buffer: FloatArray, frames: Int) {
         if (channels <= 0 || frames <= 0) return
         val t = target
+        if (!seeded) { seedBands(t); seeded = true }
         updateBands(t, frames)
         val preampTarget = Gain.linear(MusicSoundRules.clampGain(t.gainDb))
         val (leftTarget, rightTarget) = Balance.gains(t.balance)
@@ -252,9 +347,10 @@ class MusicSoundProcessor(private val sampleRate: Int, val channels: Int) {
             preampNow += preampStep
             leftNow += leftStep
             rightNow += rightStep
-            var peak = 0.0
             for (ch in 0 until channels) {
                 var x = buffer[index + ch].toDouble()
+                // A NaN or infinite sample (a broken decoder) must not enter the filters: their state would stay NaN and the music would stay silent
+                if (!x.isFinite()) x = 0.0
                 for (k in 0 until activeCount) {
                     val b = activeBands[k]
                     val c = coefficients[b]
@@ -268,17 +364,19 @@ class MusicSoundProcessor(private val sampleRate: Int, val channels: Int) {
                 if (channels >= 2) {
                     if (ch == 0) x *= leftNow else if (ch == 1) x *= rightNow
                 }
-                frame[ch] = x
-                val a = abs(x)
-                if (a > peak) peak = a
-            }
-            val g = limiter.gainFor(peak)
-            for (ch in 0 until channels) {
-                buffer[index + ch] = PeakLimiter.softClip(frame[ch] * g).toFloat()
+                buffer[index + ch] = SoftClip.apply(x).toFloat()
             }
             index += channels
         }
         preampNow = preampTarget; leftNow = leftTarget; rightNow = rightTarget
+    }
+
+    private fun seedBands(t: MusicSound) {
+        for (i in 0 until bandCount) {
+            val want = if (t.eqEnabled) Equalizer.clampBand(t.bandsDb.getOrElse(i) { 0.0 }) else 0.0
+            bandsNow[i] = want
+            coefficients[i] = Biquad.peaking(Equalizer.FREQUENCIES_HZ[i], want, Equalizer.Q, sampleRate)
+        }
     }
 
     // The band gains move towards the target by at most BAND_DB_PER_SECOND; changed bands get new coefficients

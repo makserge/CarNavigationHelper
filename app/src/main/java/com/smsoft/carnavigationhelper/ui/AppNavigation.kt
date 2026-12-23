@@ -7,6 +7,8 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Surface
 import com.smsoft.carnavigationhelper.ui.map.MapLayer
 import androidx.compose.runtime.Composable
@@ -152,6 +154,9 @@ fun AppNavigation() {
     val navigating = navState is NavigationState.Navigating
     val speedMps by navViewModel.speedMps.collectAsStateWithLifecycle()
     val fix by navViewModel.lastFix.collectAsStateWithLifecycle()
+    // No trip running: the own position for the idle map (the camera centers on it at the start), only while the app is in front
+    val idleFix by navViewModel.idleFix.collectAsStateWithLifecycle()
+    val inFront by com.smsoft.carnavigationhelper.vehicle.AppForeground.state.collectAsStateWithLifecycle()
     val speedKmh = com.smsoft.carnavigationhelper.nav.NavUiLogic.speedKmh(speedMps)
     val showArrival by navViewModel.showArrival.collectAsStateWithLifecycle(initialValue = true)
     val muteSwitch by com.smsoft.carnavigationhelper.nav.VoiceMute.muted.collectAsStateWithLifecycle()
@@ -180,7 +185,29 @@ fun AppNavigation() {
     var pendingLongPress by remember { mutableStateOf<com.smsoft.carnavigationhelper.nav.RoutePoint?>(null) }
     // The road event whose marker was tapped: its card shows over the map until a tap elsewhere or its time is up
     var selectedEventId by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) {
+        navViewModel.tollNotices.collect { android.widget.Toast.makeText(context, com.smsoft.carnavigationhelper.R.string.nav_notice_toll, android.widget.Toast.LENGTH_LONG).show() }
+    }
     LaunchedEffect(navigating) { if (!navigating) selectedEventId = null }
+    LaunchedEffect(navigating, inFront) { navViewModel.setIdlePositionWanted(!navigating && inFront) }
+    // No trip but the car is moving: the map follows it like in a trip (heading-up camera, speed zoom, the same arrow)
+    val freeDriveDetector = remember { com.smsoft.carnavigationhelper.nav.FreeDriveDetector() }
+    var freeDrive by remember { mutableStateOf(false) }
+    LaunchedEffect(idleFix, navigating, inFront) {
+        freeDrive = if (navigating || !inFront) {
+            freeDriveDetector.reset()
+            false
+        } else {
+            freeDriveDetector.update(idleFix?.speedMps, System.currentTimeMillis())
+        }
+    }
+    // A standing car gets no new fix: the hold time is checked on a timer too
+    LaunchedEffect(freeDrive, navigating, inFront) {
+        while (freeDrive && !navigating && inFront) {
+            kotlinx.coroutines.delay(5_000L)
+            freeDrive = freeDriveDetector.update(idleFix?.speedMps, System.currentTimeMillis())
+        }
+    }
     // The whole overlay is sized and placed from the real window: its size in dp, the font scale and the safe insets
     val density = androidx.compose.ui.platform.LocalDensity.current
     val layoutDirection = androidx.compose.ui.platform.LocalLayoutDirection.current
@@ -231,15 +258,19 @@ fun AppNavigation() {
         val point = n.route.shape.getOrNull(m.beginShapeIndex)
         if (name != null && point != null) point to name else null
     }
+    var mapsMissing by remember { mutableStateOf(false) }
     MapLayer(
         Modifier.fillMaxSize(),
+        onMapsMissing = { mapsMissing = it },
         route = (navState as? NavigationState.Navigating)?.route,
         navigating = navigating,
         progressMeters = (navState as? NavigationState.Navigating)?.nav?.progressMeters ?: 0.0,
-        speedKmh = speedKmh,
-        position = fix?.point,
-        bearingDeg = fix?.bearingDeg,
-        speedMps = speedMps,
+        speedKmh = com.smsoft.carnavigationhelper.nav.NavUiLogic.speedKmh(speedMps ?: idleFix?.speedMps),
+        position = (fix ?: idleFix)?.point,
+        bearingDeg = (fix ?: idleFix)?.bearingDeg,
+        speedMps = speedMps ?: idleFix?.speedMps,
+        freeDrive = freeDrive,
+        offRoute = (navState as? NavigationState.Navigating)?.nav?.offRoute == true,
         wide = wide,
         buildings3d = buildings3d,
         labelScale = com.smsoft.carnavigationhelper.nav.NavLayout.mapLabelScale(layoutMode, interfaceScale),
@@ -250,7 +281,7 @@ fun AppNavigation() {
         controller = mapController,
         eventMarkerScale = com.smsoft.carnavigationhelper.nav.NavLayout.eventMarkerDp(metrics) / com.smsoft.carnavigationhelper.ui.map.RoadEventMarkerIcons.BASE_DP,
         selectedEventId = selectedEventId,
-        fixTimeMs = fix?.timeMs,
+        fixTimeMs = (fix ?: idleFix)?.timeMs,
         calloutPoint = callout?.first,
         calloutText = callout?.second,
         onEventTap = { selectedEventId = it },
@@ -305,6 +336,7 @@ fun AppNavigation() {
     )
     val searchViewModel: PlaceSearchViewModel = hiltViewModel()
     val searchState by searchViewModel.state.collectAsStateWithLifecycle()
+    val searchOnlineEnabled by searchViewModel.onlineEnabled.collectAsStateWithLifecycle()
     val searchHistory by searchViewModel.history.collectAsStateWithLifecycle()
     var searchOpen by remember { mutableStateOf(false) }
     val idle = navState is NavigationState.Idle
@@ -333,6 +365,7 @@ fun AppNavigation() {
             onEvTrip = {
                 pendingPlace = null
                 searchOpen = false
+                searchViewModel.rememberDestination(place)
                 searchViewModel.clear()
                 evViewModel.prepare(place.point, place.title)
             },
@@ -354,12 +387,15 @@ fun AppNavigation() {
             },
             onDeleteHistory = searchViewModel::deleteHistory,
             onClearHistory = searchViewModel::clearHistory,
+            onlineEnabled = searchOnlineEnabled,
+            onTurnOnOnline = searchViewModel::turnOnOnlineSearch,
         )
     } else if (evPlanning) {
         EvTripSheet(
             state = evState,
             onMode = evViewModel::setMode,
             onSoc = evViewModel::setSoc,
+            onUseLastKnown = evViewModel::useLastKnownSoc,
             onStart = evViewModel::start,
             onCancel = evViewModel::cancel,
             modifier = Modifier.align(Alignment.TopCenter).widthIn(max = 640.dp),
@@ -412,6 +448,7 @@ fun AppNavigation() {
             events = roadEvents,
             muted = voiceMuted,
             onToggleMute = { com.smsoft.carnavigationhelper.nav.VoiceMute.toggle() },
+            onMarkQuiet = { com.smsoft.carnavigationhelper.diag.AnnounceDiagLog.get(context).markQuiet() },
             onPlayer = openPlayer,
             onCollapse = onCollapse,
             nowPlaying = nowPlayingUi.takeIf { showNowPlaying },
@@ -500,6 +537,10 @@ fun AppNavigation() {
     // an open search / place / EV panel the informer (and in portrait the buttons) give way.
     val panelOpen = (showSearch && searchOpen) || evPlanning
     val overlay = NowPlayingLogic.idleOverlay(navigating, mapInFront, wide, panelOpen)
+    // True only in the composition right after a trip ended (the informer then shrinks from the trip width)
+    val wasNavigating = remember { booleanArrayOf(false) }
+    val tripJustEnded = wasNavigating[0] && !navigating
+    androidx.compose.runtime.SideEffect { wasNavigating[0] = navigating }
     if (overlay.buttons || overlay.informer) {
         val idleSlots = com.smsoft.carnavigationhelper.nav.NavLayout.idleSlots(
             layoutMode, screen,
@@ -527,8 +568,14 @@ fun AppNavigation() {
         idleSlots.informer?.let { rect ->
             // The touch area is at least 48 dp high, the pill inside keeps its height
             val grow = ((com.smsoft.carnavigationhelper.nav.NavLayout.MAP_MIN_TOUCH_DP - rect.height) / 2f).coerceAtLeast(0f)
+            // After a trip the pill shrinks from the trip width to its idle width (never wider than the room)
+            val tripWidth = if (tripJustEnded) com.smsoft.carnavigationhelper.nav.NavLayout.navSlots(
+                layoutMode, screen, com.smsoft.carnavigationhelper.nav.NavWants(informer = true), metrics,
+            ).informer?.width else null
+            val room = idleSlots.mapControls.left - metrics.gapDp - rect.left
+            val w = com.smsoft.carnavigationhelper.ui.composable.rememberAnimatedSongWidth(rect.width, tripWidth?.let { minOf(it, room) })
             com.smsoft.carnavigationhelper.ui.composable.Slot(
-                com.smsoft.carnavigationhelper.nav.RectDp(rect.left, rect.top - grow, rect.right, rect.bottom + grow),
+                com.smsoft.carnavigationhelper.nav.RectDp(rect.left, rect.top - grow, rect.left + w, rect.bottom + grow),
                 contentAlignment = Alignment.Center,
             ) { NowPlayingInformer(nowPlayingUi, metrics, openPlayer, alignment = Alignment.CenterStart) }
         }
@@ -588,6 +635,26 @@ fun AppNavigation() {
             navController.navigate(Screen.Settings.route) { launchSingleTop = true }
         },
     )
+    // No offline map is installed: a card in the style of the start dialog asks once whether to get the maps now
+    if (mapsMissing && mapInFront && !navigating && !startDialogShown && !panelOpen) {
+        androidx.compose.foundation.layout.Box(Modifier.fillMaxSize(), contentAlignment = androidx.compose.ui.Alignment.Center) {
+            com.smsoft.carnavigationhelper.ui.composable.NavTextScale(wide, metrics.scale) {
+                com.smsoft.carnavigationhelper.ui.composable.NoMapsPanel(
+                    // Coming back from the settings without a map shows the card again (it cannot be dismissed)
+                    onGetMaps = {
+                        com.smsoft.carnavigationhelper.ui.screen.settings.SettingsLaunch.pendingTab =
+                            com.smsoft.carnavigationhelper.ui.screen.settings.SettingsTab.OFFLINE
+                        navController.navigate(Screen.Settings.route) { launchSingleTop = true }
+                    },
+                    modifier = Modifier
+                        .padding(vertical = 16.dp)
+                        .widthIn(max = minOf(com.smsoft.carnavigationhelper.nav.NavLayout.startDialogMaxWidthDp(layoutMode, screen, metrics), 520f * metrics.scale.coerceAtLeast(1f)).dp)
+                        .fillMaxWidth(),
+                    scale = metrics.scale,
+                )
+            }
+        }
+    }
     }
 }
 
@@ -607,6 +674,11 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         super.onCreate(savedInstanceState)
+        // Diagnostic: an activity recreation (display change on the head unit) would build the map a second time
+        com.smsoft.carnavigationhelper.diag.AnnounceDiagLog.get(applicationContext)
+            .event("activity onCreate recreated=${savedInstanceState != null} density=${resources.displayMetrics.densityDpi} size=${resources.displayMetrics.widthPixels}x${resources.displayMetrics.heightPixels}")
+        // A new instance has no focus until onResume and (API 29+) the top-resumed callback say so
+        com.smsoft.carnavigationhelper.vehicle.AppFocus.reset(android.os.Build.VERSION.SDK_INT >= 29)
         enableEdgeToEdge()
         setContent {
             // One day / night state for the whole app: the setting, or the sun at the position; the system theme
@@ -640,16 +712,38 @@ class MainActivity : ComponentActivity() {
     override fun dispatchTouchEvent(ev: android.view.MotionEvent?): Boolean {
         if (ev?.actionMasked == android.view.MotionEvent.ACTION_DOWN) {
             com.smsoft.carnavigationhelper.ui.screen.main.StartCountdownState.send(com.smsoft.carnavigationhelper.ui.screen.main.StartCountdown.Event.UserTouched)
+            // The ONLY presence signal of the polling guard: a real finger down. Keys, onUserInteraction, onStart, focus events and programmatic input never count
+            com.smsoft.carnavigationhelper.vehicle.UserActivity.touch()
         }
         return super.dispatchTouchEvent(ev)
     }
 
+
+    // onStart does NOT touch the dead-man clock and resumes nothing (2026-12-14): only the focus events below resume CAN activity
     override fun onStart() {
         super.onStart()
         com.smsoft.carnavigationhelper.service.AppVisibility.activityStarted = true
     }
 
+    // Focus = RESUMED and top-resumed (split view, a second display, another app on top end it without a stop)
+    override fun onResume() {
+        super.onResume()
+        com.smsoft.carnavigationhelper.vehicle.AppFocus.onResumed(true)
+    }
+
+    override fun onPause() {
+        com.smsoft.carnavigationhelper.vehicle.AppFocus.onResumed(false)
+        super.onPause()
+    }
+
+    override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
+        super.onTopResumedActivityChanged(isTopResumedActivity)
+        com.smsoft.carnavigationhelper.vehicle.AppFocus.onTopResumed(isTopResumedActivity)
+
+    }
+
     override fun onStop() {
+        com.smsoft.carnavigationhelper.vehicle.AppFocus.onResumed(false)
         com.smsoft.carnavigationhelper.service.AppVisibility.activityStarted = false
         super.onStop()
     }
@@ -658,6 +752,8 @@ class MainActivity : ComponentActivity() {
     // so a running countdown or startup isn't interrupted. Compose follows by itself, the system bars need this.
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        com.smsoft.carnavigationhelper.diag.AnnounceDiagLog.get(applicationContext)
+            .event("activity onConfigurationChanged uiMode=${newConfig.uiMode} density=${newConfig.densityDpi}")
         enableEdgeToEdge()
     }
-}
+}

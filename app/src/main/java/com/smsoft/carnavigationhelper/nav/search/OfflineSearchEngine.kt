@@ -28,6 +28,7 @@ class OfflineSearchEngine(private val source: RowSource) {
         val match = QueryBuilder.build(query) ?: return emptyList()
         var rows = strict(match, near)
         if (rows.isEmpty()) QueryBuilder.alternate(query)?.let { rows = strict(it, near) }
+        rows = withTowns(rows, match, tokens)
         val out = ArrayList<PlaceResult>(Ranker.rank(rows, query, near))
         if (rows.size >= FEW) return out
         val seen = rows.mapTo(HashSet()) { Triple(it.id, it.lat, it.lon) }
@@ -79,6 +80,15 @@ class OfflineSearchEngine(private val source: RowSource) {
         return out
     }
 
+    /**
+     * The near-the-car step stops at 5 local rows (streets "Hamburger Straße"), so a town far away ("Hamburg") would
+     * never be seen. For a short query the towns matching it are always added (a small near town does not replace the far one), region-wide (cheap kind="place" query).
+     */
+    private fun withTowns(rows: List<PlaceRow>, match: String, tokens: List<String>): List<PlaceRow> {
+        if (tokens.size > MAX_TOWN_TOKENS || tokens.any { it.first().isDigit() }) return rows
+        return ResultMerge.rows(rows, source.places(match))
+    }
+
     private fun strict(match: String, near: RoutePoint?): List<PlaceRow> {
         if (near == null) return source.strict(match, null)
         val local = source.strict(match, SearchArea.around(near))
@@ -120,5 +130,6 @@ class OfflineSearchEngine(private val source: RowSource) {
         const val FEW = 5
         const val ENOUGH_LOCAL = 5
         const val ANCHOR_HALF = 0.25
+        const val MAX_TOWN_TOKENS = 2
     }
 }

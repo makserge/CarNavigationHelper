@@ -86,6 +86,7 @@ fun MainScreen(
     val startProblem by viewModel.startProblem.collectAsStateWithLifecycle()
     val gpsOff by viewModel.gpsOff.collectAsStateWithLifecycle()
     val autoStartEnabled by viewModel.autoStartEnabled.collectAsStateWithLifecycle()
+    val homeSet by viewModel.homeSet.collectAsStateWithLifecycle()
 
     LifecycleResumeEffect(Unit) {
         val overlayPermission = checkOverlayPermission(context)
@@ -164,6 +165,7 @@ fun MainScreen(
                     remainingSeconds = countdownTimer,
                     totalSeconds = countdownTotal,
                     onCancel = viewModel::cancelAutomaticStart,
+                    onGoHome = if (StartCountdownRules.goHomeOffered(startProblem, homeSet)) viewModel::goHome else null,
                     // Never wider than the room between the reserved button column at the right edge and its mirror image
                     modifier = Modifier
                         .padding(vertical = 16.dp)

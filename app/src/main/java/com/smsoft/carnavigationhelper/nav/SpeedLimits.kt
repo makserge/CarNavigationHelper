@@ -25,6 +25,8 @@ data class SpeedLimitSegment(
     val freeFlowKmh: Int? = null,
     /** The map says "unlimited" here (motorway without a limit): a null [limitKmh] that is meant, not a gap. */
     val unlimited: Boolean = false,
+    /** The limit is not tagged in the map: it is the usual limit inside a built-up area (see [SpeedLimits.builtUpDefault]). */
+    val inferred: Boolean = false,
 )
 
 /** Where the speed limit profile of a route comes from. */
@@ -75,7 +77,7 @@ object SpeedLimits {
                 put("attributes", buildJsonArray {
                     for (a in listOf(
                         "edge.speed_limit", "edge.speed", "edge.begin_shape_index", "edge.end_shape_index",
-                        "edge.length", "edge.names", "edge.road_class",
+                        "edge.length", "edge.names", "edge.road_class", "edge.density", "edge.use",
                     )) add(JsonPrimitive(a))
                 })
                 put("action", "include")
@@ -102,16 +104,42 @@ object SpeedLimits {
             val edge = e as? JsonObject ?: continue
             val length = (edge["length"] as? JsonPrimitive)?.doubleOrNull ?: continue
             if (length <= 0.0) continue
-            val limit = limitOf(edge["speed_limit"], miles)
+            var limit = limitOf(edge["speed_limit"], miles)
             val freeFlow = limitOf(edge["speed"], miles)
             val unlimited = limit == null && (edge["speed_limit"] as? JsonPrimitive)?.let { it.isString && it.content.equals("unlimited", true) } == true
+            var inferred = false
+            if (limit == null && !unlimited) {
+                val d = builtUpDefault((edge["road_class"] as? JsonPrimitive)?.contentOrNull, (edge["density"] as? JsonPrimitive)?.doubleOrNull?.toInt(), (edge["use"] as? JsonPrimitive)?.contentOrNull)
+                if (d != null) { limit = d; inferred = true }
+            }
             val end = at + length * lengthUnit
             val last = out.lastOrNull()
-            if (last != null && last.limitKmh == limit && last.freeFlowKmh == freeFlow && last.unlimited == unlimited) out[out.size - 1] = last.copy(endMeters = end)
-            else out += SpeedLimitSegment(at, end, limit, freeFlow, unlimited)
+            if (last != null && last.limitKmh == limit && last.freeFlowKmh == freeFlow && last.unlimited == unlimited && last.inferred == inferred) out[out.size - 1] = last.copy(endMeters = end)
+            else out += SpeedLimitSegment(at, end, limit, freeFlow, unlimited, inferred)
             at = end
         }
         return out
+    }
+
+    /** Built-up density (Valhalla edge.density, 0..15) from which a through road counts as inside a town. */
+    const val BUILT_UP_DENSITY = 8
+
+    /** Limit inside a built-up area in all ten countries of the maps (DE, AT, PL, IT, HR, SI, HU, RS, BA, ME). */
+    const val BUILT_UP_KMH = 50
+
+    /**
+     * The usual 50 km/h for an edge without a tagged limit that lies in a built-up area: a through road ([roadClass]
+     * primary, secondary, tertiary, unclassified) in dense built-up ([density] >= [BUILT_UP_DENSITY]) that is a plain
+     * road ([use] null or "road"). Residential streets stay unknown: they are often 30/20 zones or living streets (5..10)
+     * that are not tagged, and a too high limit is worse than none. Motorways, trunks, service roads, living streets
+     * and open-country roads: null. Tagged limits (30, 20, 10 zones included) always win, this is only for gaps.
+     */
+    fun builtUpDefault(roadClass: String?, density: Int?, use: String? = null): Int? {
+        if (use != null && use != "road") return null
+        return when (roadClass) {
+            "primary", "secondary", "tertiary", "unclassified" -> if (density != null && density >= BUILT_UP_DENSITY) BUILT_UP_KMH else null
+            else -> null
+        }
     }
 
     // A number is the limit in the answer's units. "unlimited" (a word) and 0 or less: no limit to show

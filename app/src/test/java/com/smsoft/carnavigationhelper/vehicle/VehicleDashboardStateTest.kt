@@ -12,9 +12,9 @@ import org.junit.Test
 class VehicleDashboardStateTest {
     // Every signal the dashboard tiles read
     private val dashboardIds = listOf(
-        SignalIds.SOC_DISPLAY, SignalIds.SOC_BMS, SignalIds.HV_POWER, SignalIds.HV_TEMP_MIN, SignalIds.HV_TEMP_MAX,
-        SignalIds.CELL_V_MIN, SignalIds.CELL_V_MAX, SignalIds.CELL_V_DELTA, SignalIds.V12_CAR, SignalIds.V12_SOC_EST,
-        SignalIds.SPEED, SignalIds.OUTSIDE_TEMP, SignalIds.ODOMETER, SignalIds.RANGE_REMAINING, SignalIds.CHARGE_STATE,
+        SignalIds.SOC_DISPLAY, SignalIds.SOC_BMS, SignalIds.HV_POWER, SignalIds.HV_TEMP_MIN, SignalIds.HV_TEMP_MAX, SignalIds.CELL_V_DELTA,
+        SignalIds.CELL_V_MIN, SignalIds.CELL_V_MAX, SignalIds.V12_CAR, SignalIds.V12_SOC_EST,
+        SignalIds.SPEED, SignalIds.OUTSIDE_TEMP, SignalIds.ODOMETER, SignalIds.RANGE_REMAINING,
         SignalIds.CHARGE_POWER,
     )
 

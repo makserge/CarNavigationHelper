@@ -14,8 +14,17 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import java.io.File
 
-/** A queued trip: the JSON as sent to the add-on, and how often the add-on rejected it. */
-data class StoredTrip(val id: String, val json: JsonObject, val rejections: Int = 0, val uploaded: Boolean = false)
+/**
+ * A queued trip: the JSON as sent to the add-on, and how often the add-on rejected it. [trackOwed]: the add-on has the trip, but
+ * it was sent without its track ("Include the driven route" was off); the entry keeps the track so that it can be sent later.
+ */
+data class StoredTrip(
+    val id: String,
+    val json: JsonObject,
+    val rejections: Int = 0,
+    val uploaded: Boolean = false,
+    val trackOwed: Boolean = false,
+)
 
 /**
  * Finished trips waiting for the upload: JSON lines (one entry per line) in one file, newest last. An entry is
@@ -47,15 +56,31 @@ class TripStore(private val file: File, private val cap: Int = 500) {
         }
     }
 
-    fun pending(): List<StoredTrip> = synchronized(lock) { load().filter { !it.uploaded } }
+    fun pending(): List<StoredTrip> = synchronized(lock) { load().filter { !it.uploaded && !it.trackOwed } }
 
-    /** The add-on stored these: they leave the queue. */
-    fun markUploaded(ids: Collection<String>) {
+    /** Trips the add-on has without their track (uploaded while the track was switched off), oldest first. */
+    fun owedTracks(): List<StoredTrip> = synchronized(lock) { load().filter { it.trackOwed && !it.uploaded } }
+
+    /**
+     * The add-on stored these: they leave the queue. Those in [withoutTrack] were sent without their track: an entry that has a track
+     * stays (as [StoredTrip.trackOwed]) so the track can still be sent when the user switches it on; it never counts as pending.
+     */
+    fun markUploaded(ids: Collection<String>, withoutTrack: Collection<String> = emptyList()) {
         if (ids.isEmpty()) return
         synchronized(lock) {
             val set = ids.toSet()
-            // Marked, then trimmed in the same write
-            save(load().map { if (it.id in set) it.copy(uploaded = true) else it }.filter { !it.uploaded })
+            val owed = withoutTrack.toSet()
+            val all = load().mapNotNull {
+                when {
+                    it.id !in set -> it
+                    it.id in owed && "shape" in it.json -> it.copy(trackOwed = true, rejections = 0)
+                    else -> null
+                }
+            }.toMutableList()
+            // At most MAX_OWED trips wait for their track (each holds up to ~16 KB of shape): the oldest go first
+            var extra = all.count { it.trackOwed } - MAX_OWED
+            if (extra > 0) all.removeAll { o -> o.trackOwed && extra-- > 0 }
+            save(all)
         }
     }
 
@@ -71,7 +96,9 @@ class TripStore(private val file: File, private val cap: Int = 500) {
 
     private fun trim(all: MutableList<StoredTrip>): List<StoredTrip> {
         while (all.size > cap) {
-            val i = all.indexOfFirst { it.uploaded }.takeIf { it >= 0 } ?: 0
+            // Uploaded ones first, then those that only owe their track, the oldest pending last
+            val i = all.indexOfFirst { it.uploaded }.takeIf { it >= 0 }
+                ?: all.indexOfFirst { it.trackOwed }.takeIf { it >= 0 } ?: 0
             all.removeAt(i)
         }
         return all
@@ -92,6 +119,7 @@ class TripStore(private val file: File, private val cap: Int = 500) {
                     json = trip,
                     rejections = o["n"]?.jsonPrimitive?.intOrNull ?: 0,
                     uploaded = o["s"]?.jsonPrimitive?.contentOrNull == STATE_UPLOADED,
+                    trackOwed = o["s"]?.jsonPrimitive?.contentOrNull == STATE_TRACK_OWED,
                 )
             }.getOrNull()
             if (item != null) out += item
@@ -103,19 +131,22 @@ class TripStore(private val file: File, private val cap: Int = 500) {
     private fun save(items: List<StoredTrip>): Boolean {
         val text = items.joinToString("") { item ->
             buildJsonObject {
-                put("s", if (item.uploaded) STATE_UPLOADED else STATE_PENDING)
+                put("s", if (item.uploaded) STATE_UPLOADED else if (item.trackOwed) STATE_TRACK_OWED else STATE_PENDING)
                 put("n", item.rejections)
                 put("trip", item.json)
             }.toString() + "\n"
         }
         if (!AtomicFiles.write(file, text)) return false
-        mutablePending.value = items.count { !it.uploaded }
+        mutablePending.value = items.count { !it.uploaded && !it.trackOwed }
         return true
     }
 
     companion object {
         const val STATE_PENDING = "pending"
         const val STATE_UPLOADED = "uploaded"
+        /** In the add-on without its track; the entry keeps the track for a later upload. */
+        const val STATE_TRACK_OWED = "track_owed"
+        const val MAX_OWED = 200
         const val MAX_REJECTIONS = 3
     }
 }

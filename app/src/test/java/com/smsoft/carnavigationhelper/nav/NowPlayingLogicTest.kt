@@ -25,11 +25,11 @@ class NowPlayingLogicTest {
         val m = NavLayout.metrics(wide, s)
         val slots = NavLayout.navSlots(wide, s, NavWants(informer = true))
         val pill = slots.informer!!
-        // the song title: the right part of the bar at the bottom up to its end, 48 dp high, half of the screen
-        // width; the menu button and the trip values (in two lines when needed) keep their room at the left
+        // the song title: the right part of the bar at the bottom up to its end, 48 dp high, the room the
+        // trip values leave; the menu button and the trip values (in two lines when needed) keep their room at the left
         assertEquals(48f, pill.height, 0.01f)
         // shorter than on the idle map (455 dp), so the trip values get the room
-        assertEquals(455f * NavLayout.TRIP_SONG_SHARE, pill.width, 0.01f)
+        assertEquals(slots.eta.width - NavLayout.etaStackedWidthDp(m), pill.width, 0.01f)
         assertEquals(0.5f, NavLayout.INFORMER_WIDTH_FRACTION, 0.0001f)
         assertTrue(pill.left >= slots.eta.left + NavLayout.etaStackedWidthDp(m))
         assertEquals(slots.eta.right, pill.right, 0.01f)
@@ -45,7 +45,7 @@ class NowPlayingLogicTest {
     fun wideNavigationPillShrinksAndThenHidesWithoutRoom() {
         var last = Float.MAX_VALUE
         var hidden = false
-        // (half of the screen while the menu button and the trip values keep 300 dp; then the title gets the rest)
+        // (the title gets what the menu button and the trip values leave)
         var w = 900f
         while (w >= 200f) {
             val s = ScreenDp(w, 448f)
@@ -56,7 +56,7 @@ class NowPlayingLogicTest {
             } else {
                 assertFalse("the pill does not come back at $w", hidden)
                 assertTrue(pill.width <= last + 0.01f)
-                assertTrue(pill.width >= m.informerMinWidthDp - 0.01f && pill.width <= m.informerMaxWidthDp + 0.01f)
+                assertTrue(pill.width >= m.informerMinWidthDp - 0.01f)
                 last = pill.width
             }
             w -= 10f
@@ -101,7 +101,8 @@ class NowPlayingLogicTest {
         assertEquals(448f - m.edgeDp, pill.bottom, 0.01f)
         // half of the screen width, the same rule as while a trip runs
         assertEquals(455f, pill.width, 0.01f)
-        assertEquals(NavLayout.navSlots(wide, s, NavWants(informer = true)).informer!!.width, pill.width * NavLayout.TRIP_SONG_SHARE, 0.01f)
+        val tripSlots = NavLayout.navSlots(wide, s, NavWants(informer = true))
+        assertEquals(tripSlots.eta.width - NavLayout.etaStackedWidthDp(m), tripSlots.informer!!.width, 0.01f)
         assertEquals(48f, pill.height, 0.01f)
         // portrait: left of the zoom column
         val p = NavLayout.idleSlots(portrait, ScreenDp(411f, 891f), IdleWants(informer = true))

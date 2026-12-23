@@ -8,5 +8,10 @@
         <receiver
             android:name=".debug.SyncProgressDebugReceiver"
             android:exported="true" />
+        <!-- Debug builds only: shows any pairing screen state for screenshots (open the pairing screen first):
+             adb shell am broadcast -n com.smsoft.carnavigationhelper/.debug.PairingDebugReceiver -e state BT_OFF   (-e state clear ends it) -->
+        <receiver
+            android:name=".debug.PairingDebugReceiver"
+            android:exported="true" />
     </application>
 </manifest>

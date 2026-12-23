@@ -77,7 +77,7 @@ class NavUiLogicTest {
         assertTrue(NavUiLogic.routeRedrawDue(null, 0.0, 0L, 0L))
         assertFalse(NavUiLogic.routeRedrawDue(0.0, 30.0, 1000L, 1500L))
         assertFalse(NavUiLogic.routeRedrawDue(0.0, 2.0, 1000L, 3000L))
-        assertTrue(NavUiLogic.routeRedrawDue(0.0, 30.0, 1000L, 2000L))
+        assertTrue(NavUiLogic.routeRedrawDue(0.0, 30.0, 1000L, 3000L))
     }
 
     @Test
@@ -97,5 +97,11 @@ class NavUiLogicTest {
         assertFalse(NavUiLogic.voiceMuted(false, 10))
         assertTrue(NavUiLogic.voiceMuted(false, 0))
         assertTrue(NavUiLogic.voiceMuted(true, 80))
+    }
+
+    @Test
+    fun theMapStartsAtTheClosestZoomOnTheOwnPosition() {
+        assertEquals(NavUiLogic.MAP_ZOOM_MAX, NavUiLogic.IDLE_ZOOM, 0.0)
+        assertEquals(19.0, NavUiLogic.IDLE_ZOOM, 0.0)
     }
 }

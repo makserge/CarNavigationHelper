@@ -62,6 +62,17 @@ object StartCountdownRules {
         else -> Dialog.WAITING
     }
 
+    /** The "automatic start is not possible" dialog closes by itself after this time (the driver is driving, not reading). */
+    const val PROBLEM_TIMEOUT_MS = 60_000L
+
+    /**
+     * "Go home" is offered next to the reason when the home place is set and the automatic start failed because the car is
+     * somewhere else or its position is not known: the driver can still choose the one obvious trip. Not when the car is at
+     * home (the work place is missing) and not when home itself is missing.
+     */
+    fun goHomeOffered(problem: StartProblem?, homeSet: Boolean): Boolean =
+        homeSet && (problem == StartProblem.ELSEWHERE || problem == StartProblem.NO_FIX || problem == StartProblem.LOCATION_FAILED)
+
     /** Filled share of the progress bar: the time that is left, 1 at the start and 0 when the trip starts. */
     fun progress(remainingSeconds: Int, totalSeconds: Int): Float =
         if (totalSeconds <= 0) 0f else (remainingSeconds.toFloat() / totalSeconds).coerceIn(0f, 1f)

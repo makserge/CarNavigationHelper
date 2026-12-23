@@ -112,7 +112,9 @@ class TripUploader(
         uploaded = 0
         rejected = 0
         dropped = 0
-        val pending = store.pending()
+        // With the track on, the trips the add-on got without their track (sent while it was off) go again, now with it:
+        // the add-on replaces the trip by its id. With the track off they are not sent again (the add-on has them)
+        val pending = store.pending() + if (includeTrack) store.owedTracks() else emptyList()
         if (pending.isEmpty()) return UploadReport(UploadOutcome.NOTHING_TO_DO)
         for (batch in split(pending)) {
             val stop = send(batch)
@@ -164,7 +166,9 @@ class TripUploader(
                     log("Unexpected answer: ${r.inserted}+${r.updated} stored for ${accepted.size} accepted trips")
                     return UploadOutcome.RETRY
                 }
-                store.markUploaded(accepted.map { it.id })
+                // Sent without the track: the queue keeps the track of these, so switching it on later still delivers it
+                val withoutTrack = if (includeTrack) emptyList() else accepted.filter { "shape" in it.json }.map { it.id }
+                store.markUploaded(accepted.map { it.id }, withoutTrack)
                 uploaded += accepted.size
                 return null
             }

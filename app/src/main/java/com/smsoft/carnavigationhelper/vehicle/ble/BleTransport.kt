@@ -32,6 +32,12 @@ interface GattEvents {
 interface GattConnection {
     fun requestMtu(mtu: Int): Boolean
     fun discoverServices(): Boolean
+
+    // Drops the cached GATT table of the phone and discovers again (after the adapter's layout changed). false: not possible
+    fun refreshAndDiscover(): Boolean = false
+
+    // Whether the discovered table has this characteristic (an adapter reflashed with a new one, the phone's cache is stale)
+    fun hasCharacteristic(uuid: UUID): Boolean = true
     fun read(uuid: UUID): Boolean
     fun write(uuid: UUID, data: ByteArray): Boolean
     fun enableNotifications(uuid: UUID): Boolean
@@ -63,7 +69,15 @@ object GattStatus {
     const val PIN_OR_KEY_MISSING = 6 // HCI "PIN or key missing" (remote lost the bond)
     const val CONN_TERMINATED_MIC_FAILURE = 61 // 0x3D: encryption MIC failed, typical for a remote that lost its key
 
-    // The adapter resets its bond with a 10 s button press (design section 3): the phone then fails with one of these
+    // HCI disconnect reasons of the link (the status of onConnectionStateChange)
+    const val HCI_AUTH_FAILURE = 5 // also what the adapter's 1 s encryption guard sends: see BleVehicleLink.onConnectionChange
+    const val LINK_NO_ANSWER = 62 // 0x3E: the link came up and the adapter never answered (typical: it ignores a central that is not its bond)
+
+    // The adapter lost the bond (its re-pair gesture) or the phone lost the keys: the link fails with one of these
+    fun isLinkKeyLoss(status: Int): Boolean =
+        status == PIN_OR_KEY_MISSING || status == CONN_TERMINATED_MIC_FAILURE || status == INSUFFICIENT_ENCRYPTION || status == AUTH_FAIL
+
+    // ATT error codes of a read / write / notification setup (status 5 is also an HCI reason: see the two constants above)
     fun isAuthFailure(status: Int): Boolean =
         status == INSUFFICIENT_AUTHENTICATION || status == INSUFFICIENT_ENCRYPTION ||
             status == AUTH_FAIL || status == PIN_OR_KEY_MISSING || status == CONN_TERMINATED_MIC_FAILURE

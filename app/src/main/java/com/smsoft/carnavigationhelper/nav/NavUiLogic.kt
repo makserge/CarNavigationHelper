@@ -64,9 +64,9 @@ object NavUiLogic {
     fun zoomChangeWorthIt(applied: Double?, target: Double): Boolean =
         applied == null || abs(applied - target) >= ZOOM_STEP
 
-    /** The route line is redrawn at most once per second, and when the progress moved by 5 m or more. */
+    /** The route line is redrawn at most every 2 seconds (the GeoJSON of a long route is costly), and when the progress moved by 15 m or more. */
     fun routeRedrawDue(lastProgress: Double?, progress: Double, lastMs: Long, nowMs: Long): Boolean =
-        lastProgress == null || (nowMs - lastMs >= 1_000L && abs(progress - lastProgress) >= 5.0)
+        lastProgress == null || (nowMs - lastMs >= 2_000L && abs(progress - lastProgress) >= 15.0)
 
     const val ZOOM_SLOW = 17.5
     const val ZOOM_FAST = 15.0
@@ -78,6 +78,8 @@ object NavUiLogic {
 
     const val MAP_ZOOM_MIN = 2.0
     const val MAP_ZOOM_MAX = 19.0
+    /** Zoom of the map at app start, when the own position is known: the closest zoom the map offers, the position in the middle of the screen. */
+    const val IDLE_ZOOM = MAP_ZOOM_MAX
 
     /** After a zoom button press a tracking dismissal within this time is not a pan by the user. */
     const val PROGRAMMATIC_WINDOW_MS = 2_000L

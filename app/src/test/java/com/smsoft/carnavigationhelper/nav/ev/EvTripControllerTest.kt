@@ -2,6 +2,7 @@ package com.smsoft.carnavigationhelper.nav.ev
 
 import com.smsoft.carnavigationhelper.nav.Maneuver
 import com.smsoft.carnavigationhelper.nav.NavLanguage
+import com.smsoft.carnavigationhelper.nav.PromptPriority
 import com.smsoft.carnavigationhelper.nav.NavState
 import com.smsoft.carnavigationhelper.nav.NavigationState
 import com.smsoft.carnavigationhelper.nav.Route
@@ -83,6 +84,18 @@ class EvTripControllerTest {
         override fun speak(text: String, language: NavLanguage) {
             spoken += text
         }
+        // The priority of every text spoken with one (EV sentences are INFO)
+        val priorities = ArrayList<PromptPriority>()
+        override fun speak(text: String, language: NavLanguage, priority: PromptPriority, key: String?, validForMs: Long?) {
+            spoken += text
+            priorities += priority
+        }
+
+        // Every text handed to prepare (rendered ahead, no sound)
+        val prepared = ArrayList<String>()
+        override fun prepare(texts: List<String>, language: NavLanguage) {
+            prepared += texts
+        }
 
         // The keep-alive hold of the EV trip: the last value per source
         val tripActive = HashMap<String, Boolean>()
@@ -103,18 +116,19 @@ class EvTripControllerTest {
     private var live: LiveVehicle? = LiveVehicle(0.6, false)
     private var now = 1_000_000L
     private var chargerData = true
+    private val diagLines = ArrayList<String>()
     private val dest = EvFixtures.pointAt(400.0)
 
     // A charger every 30 km, so that a plan exists from anywhere on the route
     private val source = InMemoryChargerSource((1..13).map { EvFixtures.charger("c${it * 30}", it * 30.0, kw = 150.0) })
 
-    private fun controller(deviation: Double = EvTripController.DEVIATION_FRAC) = EvTripController(
+    private fun controller(deviation: Double = EvTripController.DEVIATION_FRAC, liveSource: LiveVehicleSource = LiveVehicleSource { live }, planner: Planner = Planner(), maxCharge: Double? = null, homePrice: Double? = null, noticeTtlMs: Long = EvTripController.NOTICE_TTL_MS) = EvTripController(
         engine = engine,
         chargers = source,
         navigation = nav,
         speaker = speaker,
         language = { NavLanguage.ENGLISH },
-        live = { live },
+        live = liveSource,
         operatorPrefs = { OperatorPreferences.NONE },
         vehicle = { VehicleProfile.id3Pro77() },
         scope = scope,
@@ -122,6 +136,11 @@ class EvTripControllerTest {
         clock = { now },
         chargerDataAvailable = { chargerData },
         deviationFrac = deviation,
+        planner = planner,
+        maxChargeFrac = { maxCharge },
+        homePriceEurPerKwh = { homePrice },
+        noticeTtlMs = noticeTtlMs,
+        diag = { diagLines += it },
     )
 
     private fun diag(c: EvTripController, leg: PlanLeg, planned: Double): String {
@@ -147,6 +166,40 @@ class EvTripControllerTest {
         assertTrue("400 km from 60 percent needs charging", s.plan!!.stops.isNotEmpty())
         assertEquals("Far away", s.destinationName)
         assertEquals(1, engine.calls)
+    }
+
+    @Test
+    fun theSentencesOfThePlanAreRenderedAheadWhenThePlanIsKnown() {
+        val c = controller()
+        c.prepare(dest, null)
+        val plan = c.state.value.plan!!
+        assertTrue(plan.stops.isNotEmpty())
+        // Nothing is spoken in the preview, but every sentence of the trip is handed to the prefetch
+        assertTrue(speaker.spoken.isEmpty())
+        val lang = NavLanguage.ENGLISH
+        assertTrue(speaker.prepared.contains(EvSpeech.tripStart(plan.stops.size, lang)))
+        for (stop in plan.stops) {
+            assertTrue(speaker.prepared.contains(EvSpeech.nextStop(stop, null, lang)))
+            assertTrue(speaker.prepared.contains(EvSpeech.atStop(stop, lang)))
+        }
+        assertTrue(speaker.prepared.contains(EvSpeech.replanned(EvNotice.REPLANNED_SOC, lang)))
+        assertTrue(speaker.prepared.contains(EvSpeech.replanned(EvNotice.REPLANNED_ROUTE, lang)))
+        // What the start of the trip speaks was rendered ahead, word for word
+        c.start()
+        assertTrue(speaker.spoken.isNotEmpty())
+        for (text in speaker.spoken) assertTrue(text, speaker.prepared.contains(text))
+    }
+
+    @Test
+    fun planTextsListEverySentenceOnce() {
+        val c = controller()
+        c.prepare(dest, null)
+        val plan = c.state.value.plan!!
+        val texts = EvSpeech.planTexts(plan, NavLanguage.GERMAN)
+        assertEquals(texts.distinct(), texts)
+        assertEquals(EvSpeech.tripStart(plan.stops.size, NavLanguage.GERMAN), texts.first())
+        assertTrue(texts.size <= 1 + 2 * plan.stops.size + 2 * 4 + 2)
+        assertTrue(texts.contains(EvSpeech.atStop(plan.stops.last(), NavLanguage.GERMAN)))
     }
 
     @Test
@@ -316,6 +369,10 @@ class EvTripControllerTest {
         assertEquals(0, s.currentLeg)
         assertEquals(2, engine.calls)
         assertTrue(speaker.spoken.any { it.startsWith("Battery lower than planned") })
+        // One INFO sentence, not two long ones in a row
+        assertEquals(1, speaker.spoken.count { it.startsWith("Battery lower than planned") })
+        assertEquals(PromptPriority.INFO, speaker.priorities.last())
+        assertEquals(speaker.priorities.size, speaker.spoken.size)
         assertEquals(EvPhase.NAVIGATING, s.phase)
     }
 
@@ -403,6 +460,147 @@ class EvTripControllerTest {
         assertEquals(1, nav.starts.size)
     }
 
+    /** A planner whose result can be changed after the real calculation (the first plan stays real). */
+    private class ScriptedPlanner : Planner() {
+        var transform: ((PlanResult) -> PlanResult)? = null
+        override fun plan(route: Route, source: ChargerSource, options: PlanOptions): PlanResult {
+            val r = super.plan(route, source, options)
+            return transform?.invoke(r) ?: r
+        }
+    }
+
+    private fun tight(r: PlanResult) = r.copy(
+        status = PlanStatus.TIGHT, warnings = r.warnings + PlanWarning(WarningCode.TIGHT_PLAN, "Tight plan"),
+    )
+
+    private val noCharger = { _: PlanResult -> PlanResult(PlanStatus.NO_CHARGER_REACHABLE, emptyList(), emptyList(), PlanTotals.EMPTY, emptyList()) }
+
+    /** Starts a trip and drives half of leg 0 with the SOC 12 points under the plan: this starts a replan. */
+    private fun driveIntoReplan(c: EvTripController) {
+        c.prepare(dest, null)
+        c.start()
+        driveHalfBelowPlan(c)
+    }
+
+    private fun driveHalfBelowPlan(c: EvTripController) {
+        val leg = c.state.value.plan!!.legs[0]
+        val half = leg.distanceM / 2
+        nav.position = EvFixtures.pointAt(half / 1000.0)
+        live = LiveVehicle(leg.startSocFrac - (leg.startSocFrac - leg.arrivalSocFrac) * 0.5 - 0.12, false)
+        nav.driving(half, leg.distanceM - half, routeKm(0.0, leg.distanceM / 1000.0))
+    }
+
+    @Test
+    fun aReplanThatLowersTheReservesIsSaidAndShown() {
+        val p = ScriptedPlanner()
+        val c = controller(planner = p)
+        c.prepare(dest, null)
+        c.start()
+        p.transform = ::tight
+        speaker.spoken.clear()
+        driveHalfBelowPlan(c)
+        val s = c.state.value
+        assertEquals(1, s.replanCount)
+        assertEquals(listOf(EvNotice.REPLAN_TIGHT, EvNotice.REPLANNED_SOC), s.notices)
+        assertTrue(s.notices.first().isReplanPill)
+        assertEquals(1, speaker.spoken.size)
+        assertTrue(speaker.spoken.single(), speaker.spoken.single().contains("Plan is tight, reserves lowered."))
+        assertTrue("the next stop is in the same sentence", speaker.spoken.single().contains("Next charging stop"))
+        assertTrue(speaker.prepared.contains(EvSpeech.replanned(EvNotice.REPLANNED_SOC, NavLanguage.ENGLISH, EvNotice.REPLAN_TIGHT)))
+    }
+
+    @Test
+    fun aKnownDowngradeIsNotAnnouncedAgain() {
+        val p = ScriptedPlanner()
+        p.transform = ::tight
+        val c = controller(planner = p)
+        c.prepare(dest, null)
+        c.start()
+        assertEquals(PlanStatus.TIGHT, c.state.value.plan!!.status)
+        driveHalfBelowPlan(c)
+        assertEquals(1, c.state.value.replanCount)
+        assertEquals(listOf(EvNotice.REPLANNED_SOC), c.state.value.notices)
+        assertTrue(speaker.spoken.none { it.contains("tight") })
+    }
+
+    @Test
+    fun aReplanWithoutAReachableChargerSaysSoOnceAndKeepsThePlan() {
+        val p = ScriptedPlanner()
+        val c = controller(planner = p)
+        c.prepare(dest, null)
+        c.start()
+        val before = c.state.value.plan
+        p.transform = noCharger
+        driveHalfBelowPlan(c)
+        val s = c.state.value
+        assertEquals(listOf(EvNotice.REPLAN_NO_CHARGER), s.notices)
+        assertEquals(before, s.plan)
+        assertEquals(1, speaker.spoken.count { it.startsWith("No charger is reachable") })
+        assertTrue(diagLines.any { it.startsWith("ev replan:REPLAN_NO_CHARGER FAILED") })
+        // The next try a minute later fails the same way: not spoken again
+        now += 61_000
+        driveHalfBelowPlan(c)
+        assertEquals(1, speaker.spoken.count { it.startsWith("No charger is reachable") })
+    }
+
+    @Test
+    fun aFailedRouteFetchKeepsTheNeutralTextAndSpeaksOnce() {
+        val c = controller()
+        c.prepare(dest, null)
+        c.start()
+        engine.result = RouteResult.NoRoute
+        driveHalfBelowPlan(c)
+        assertEquals(listOf(EvNotice.REPLAN_FAILED), c.state.value.notices)
+        assertEquals(1, speaker.spoken.count { it.startsWith("Recalculation failed") })
+        now += 61_000
+        driveHalfBelowPlan(c)
+        assertEquals(1, speaker.spoken.count { it.startsWith("Recalculation failed") })
+    }
+
+    private fun waitUntil(what: String, cond: () -> Boolean) {
+        val end = System.currentTimeMillis() + 5_000
+        while (!cond()) {
+            if (System.currentTimeMillis() > end) throw AssertionError("timeout: $what")
+            Thread.sleep(10)
+        }
+    }
+
+    @Test
+    fun theReplanPillExpiresSoTheNextStopShowsAgain() {
+        val c = controller(noticeTtlMs = 100)
+        driveIntoReplan(c)
+        assertTrue(EvNotice.REPLANNED_SOC in c.state.value.notices)
+        waitUntil("the notice expires") { c.state.value.notices.none { it.expires } }
+        assertTrue(c.state.value.notices.isEmpty())
+        assertEquals(EvPhase.NAVIGATING, c.state.value.phase)
+        assertNotNull(c.state.value.nextStop)
+    }
+
+    @Test
+    fun theFailureNoticeDoesNotExpire() {
+        val c = controller(noticeTtlMs = 50)
+        c.prepare(dest, null)
+        c.start()
+        engine.result = RouteResult.NoRoute
+        driveHalfBelowPlan(c)
+        Thread.sleep(300)
+        assertEquals(listOf(EvNotice.REPLAN_FAILED), c.state.value.notices)
+    }
+
+    @Test
+    fun thePlanAndEveryStopAreWrittenToTheDriveLog() {
+        val c = controller()
+        c.prepare(dest, null)
+        val plan = c.state.value.plan!!
+        assertEquals(1 + plan.stops.size, diagLines.size)
+        assertTrue(diagLines[0], diagLines[0].startsWith("ev plan: mode=CHEAPEST soc=60% src=LIVE status="))
+        assertTrue(diagLines[1], diagLines[1].startsWith("ev stop 1/${plan.stops.size}: "))
+        assertTrue(diagLines[1], diagLines[1].contains("src=${plan.stops[0].cost.source} "))
+        c.start()
+        driveHalfBelowPlan(c)
+        assertTrue(diagLines.any { it.startsWith("ev replan:REPLANNED_SOC: ") })
+    }
+
     @Test
     fun cancelStopsTheNavigation() {
         val c = controller()
@@ -459,5 +657,268 @@ class EvTripControllerTest {
         assertTrue(EvSpeech.nextStop(stop, 2_000.0, NavLanguage.GERMAN).startsWith("Nächster Ladestopp:"))
         assertTrue(EvSpeech.atStop(stop, NavLanguage.GERMAN).startsWith("Auf "))
         assertEquals("Trip with 2 charging stops.", EvSpeech.tripStart(2, NavLanguage.ENGLISH))
+    }
+
+    // A source with no fresh SOC at first; awaitCurrent suspends until the test answers (a fresh SOC, or null = the wait ran out)
+    private class WaitingSource : LiveVehicleSource {
+        val answer = kotlinx.coroutines.CompletableDeferred<LiveVehicle?>()
+        val waits = ArrayList<Long>()
+        override fun current(): LiveVehicle? = null
+        override suspend fun awaitCurrent(timeoutMs: Long): LiveVehicle? {
+            waits += timeoutMs
+            return answer.await()
+        }
+    }
+
+    @Test
+    fun planningWaitsForTheFirstBatchAndPlansWithTheAdapterSoc() {
+        val src = WaitingSource()
+        val c = controller(liveSource = src)
+        c.prepare(dest, null)
+        assertEquals("waits for the read, no manual question yet", EvPhase.PLANNING, c.state.value.phase)
+        assertEquals(listOf(EvTripController.SOC_WAIT_MS), src.waits)
+        assertEquals(12_000L, EvTripController.SOC_WAIT_MS)
+        src.answer.complete(LiveVehicle(1.0, false))                   // exactly 100 percent is accepted
+        val s = c.state.value
+        assertEquals(EvPhase.PREVIEW, s.phase)
+        assertEquals(SocSource.LIVE, s.socSource)
+        assertEquals(1.0, s.startSocFrac!!, 1e-9)
+    }
+
+    @Test
+    fun noSocWithinTheWaitFallsBackToTheManualQuestion() {
+        val src = WaitingSource()
+        val c = controller(liveSource = src)
+        c.prepare(dest, null)
+        src.answer.complete(null)
+        assertEquals(EvPhase.NEEDS_SOC, c.state.value.phase)
+        assertEquals("one retry of the wait before the user is asked", listOf(EvTripController.SOC_WAIT_MS, EvTripController.SOC_RETRY_WAIT_MS), src.waits)
+        c.setManualSoc(80.0)                                           // typing it plans without another wait
+        assertEquals(EvPhase.PREVIEW, c.state.value.phase)
+        assertEquals(2, src.waits.size)
+    }
+
+    @Test
+    fun aFreshSocAtOnceNeedsNoWaitAndModeChangesNeverWait() {
+        val src = object : LiveVehicleSource {
+            var waits = 0
+            override fun current(): LiveVehicle? = live
+            override suspend fun awaitCurrent(timeoutMs: Long): LiveVehicle? { waits++; return null }
+        }
+        val c = controller(liveSource = src)
+        c.prepare(dest, null)
+        live = null
+        c.setMode(PlanMode.FEWEST_STOPS)                               // the preview re-plans without a read
+        assertEquals(0, src.waits)
+    }
+
+    private class RecordingPlanner : Planner() {
+        val modes = ArrayList<PlanMode>()
+        val socs = ArrayList<Double>()
+        val caps = ArrayList<Double?>()
+        override fun plan(route: Route, source: ChargerSource, options: PlanOptions): PlanResult {
+            modes += options.mode
+            socs += options.startSocFrac
+            caps += options.maxChargeFrac
+            homePrices += options.homePriceEurPerKwh
+            return super.plan(route, source, options)
+        }
+        val homePrices = ArrayList<Double?>()
+    }
+
+    @Test
+    fun theHomePriceReachesThePlannerAndPricesTheBatteryUsed() {
+        val rec = RecordingPlanner()
+        val c = controller(planner = rec, homePrice = 0.28)
+        c.prepare(dest, null)
+        assertEquals(listOf<Double?>(0.28), rec.homePrices)
+        val t = c.state.value.plan!!.totals
+        assertEquals(0.28, t.energyPriceEurPerKwh, 1e-9)
+        assertEquals(EnergyPriceSource.HOME, t.energyPriceSource)
+        val none = RecordingPlanner()
+        controller(planner = none).prepare(dest, null)
+        assertEquals(listOf<Double?>(null), none.homePrices)
+    }
+
+    @Test
+    fun theMaximumChargeSettingReachesThePlanner() {
+        val rec = RecordingPlanner()
+        controller(planner = rec, maxCharge = 0.9).prepare(dest, null)
+        assertEquals(listOf<Double?>(0.9), rec.caps)
+        val none = RecordingPlanner()
+        controller(planner = none).prepare(dest, null)
+        assertEquals(listOf<Double?>(null), none.caps)
+    }
+
+    @Test
+    fun cheapestIsTheFirstAndTheDefaultOption() {
+        assertEquals(PlanMode.CHEAPEST, PlanMode.ordered.first())
+        assertEquals(listOf(PlanMode.CHEAPEST, PlanMode.FASTEST, PlanMode.FEWEST_STOPS), PlanMode.ordered)
+        assertEquals(PlanMode.CHEAPEST, EvTripState().mode)
+        val rec = RecordingPlanner()
+        val c = controller(planner = rec)
+        c.prepare(dest, null)
+        assertEquals(PlanMode.CHEAPEST, c.state.value.mode)
+        assertEquals(listOf(PlanMode.CHEAPEST), rec.modes)
+    }
+
+    @Test
+    fun theSelectedModeReachesThePlannerEvenWithoutFreshLiveData() {
+        val rec = RecordingPlanner()
+        val c = controller(planner = rec)
+        c.prepare(dest, null)
+        live = null                                                    // request-driven polling: nothing fresh any more
+        c.setMode(PlanMode.FASTEST)
+        assertEquals(EvPhase.PREVIEW, c.state.value.phase)
+        assertTrue(c.state.value.hasPlan)
+        c.setMode(PlanMode.FEWEST_STOPS)
+        assertEquals(listOf(PlanMode.CHEAPEST, PlanMode.FASTEST, PlanMode.FEWEST_STOPS), rec.modes)
+        assertEquals("the same SOC every time", 1, rec.socs.distinct().size)
+        assertEquals(PlanMode.FEWEST_STOPS, c.state.value.mode)
+        assertEquals(1, engine.calls)
+    }
+
+    @Test
+    fun theSelectionIsKeptWhenTheScreenIsLeftAndOpenedAgain() {
+        val rec = RecordingPlanner()
+        val c = controller(planner = rec)
+        c.prepare(dest, "A")
+        c.setMode(PlanMode.FASTEST)
+        c.cancel()
+        assertEquals(PlanMode.FASTEST, c.state.value.mode)
+        c.prepare(dest, "B")
+        assertEquals(PlanMode.FASTEST, c.state.value.mode)
+        assertEquals(PlanMode.FASTEST, rec.modes.last())
+    }
+
+    @Test
+    fun aModeChosenWhilePlanningIsNotLost() {
+        val src = WaitingSource()
+        val rec = RecordingPlanner()
+        val c = controller(liveSource = src, planner = rec)
+        c.prepare(dest, null)                                          // waits for the SOC
+        c.setMode(PlanMode.FEWEST_STOPS)
+        src.answer.complete(LiveVehicle(0.6, false))
+        assertEquals(PlanMode.FEWEST_STOPS, c.state.value.mode)
+        assertEquals(PlanMode.FEWEST_STOPS, rec.modes.last())
+        assertEquals(EvPhase.PREVIEW, c.state.value.phase)
+    }
+
+    // ---- the manual SOC prompt offers the last known SOC with its age, never as live (2026-12-14) ----
+
+    private class KnownSource(val known: LastKnownSoc?) : LiveVehicleSource {
+        override fun current(): LiveVehicle? = null
+        override fun lastKnown(): LastKnownSoc? = known
+    }
+
+    @Test
+    fun theManualPromptCarriesTheLastKnownSocAndItsAgeButPlansNothingWithIt() {
+        val c = controller(liveSource = KnownSource(LastKnownSoc(0.64, 1_700_000_000_000L)))
+        c.prepare(dest, null)
+        val s = c.state.value
+        assertEquals(EvPhase.NEEDS_SOC, s.phase)
+        assertEquals(0.64, s.lastKnownSocFrac!!, 1e-9)
+        assertEquals(1_700_000_000_000L, s.lastKnownAtWallMs)
+        assertNull("not used as live: no plan, no start SOC", s.plan)
+        assertNull(s.startSocFrac)
+        assertEquals(SocSource.MANUAL, s.socSource)
+        c.start()
+        assertTrue("cannot start without the user's confirmation", nav.starts.isEmpty())
+        c.setManualSoc(60.0)                                           // the user's value counts
+        assertEquals(SocSource.MANUAL, c.state.value.socSource)
+        assertEquals(0.6, c.state.value.startSocFrac!!, 1e-9)
+    }
+
+    @Test
+    fun usingTheLastKnownSocPlansWithTheWideMarginAndLabelsItLastKnown() {
+        val c = controller(liveSource = KnownSource(LastKnownSoc(0.64, 1_700_000_000_000L)))
+        c.prepare(dest, null)
+        assertEquals(EvPhase.NEEDS_SOC, c.state.value.phase)
+        c.useLastKnownSoc()
+        val s = c.state.value
+        assertEquals(EvPhase.PREVIEW, s.phase)
+        assertEquals(SocSource.LAST_KNOWN, s.socSource)
+        assertEquals(0.64, s.startSocFrac!!, 1e-9)
+        assertEquals(1_700_000_000_000L, s.usedLastKnownAtWallMs)
+        assertNull("not live: no live age", s.socAgeMs)
+        assertTrue("wide manual margin applies", s.plan!!.warnings.any { it.code == WarningCode.SOC_MANUAL })
+    }
+
+    @Test
+    fun useLastKnownWithoutAValueIsIgnored() {
+        val c = controller(liveSource = KnownSource(null))
+        c.prepare(dest, null)
+        c.useLastKnownSoc()
+        assertEquals(EvPhase.NEEDS_SOC, c.state.value.phase)
+    }
+
+    @Test
+    fun aTypedValueAfterTheLastKnownPickIsLabelledManual() {
+        val c = controller(liveSource = KnownSource(LastKnownSoc(0.64, 1_700_000_000_000L)))
+        c.prepare(dest, null)
+        c.useLastKnownSoc()
+        c.setManualSoc(55.0)
+        assertEquals(SocSource.MANUAL, c.state.value.socSource)
+        assertNull(c.state.value.usedLastKnownAtWallMs)
+    }
+
+    // The source of a car whose SOC arrives late: first nothing, then a live value
+    private class LateSource(val known: LastKnownSoc?) : LiveVehicleSource {
+        var value: LiveVehicle? = null
+        override fun current(): LiveVehicle? = value
+        override fun lastKnown(): LastKnownSoc? = known
+    }
+
+    @Test
+    fun aLiveValueThatBecameFreshWinsOverTheLastKnownAndOverTheTypedPick() {
+        val src = LateSource(LastKnownSoc(0.64, 1_700_000_000_000L))
+        val c = controller(liveSource = src)
+        c.prepare(dest, null)
+        c.useLastKnownSoc()
+        assertEquals(SocSource.LAST_KNOWN, c.state.value.socSource)
+        src.value = LiveVehicle(0.5, false, ageMs = 90_000L)
+        c.setMode(PlanMode.FEWEST_STOPS)                               // a recalculation reads the newest live value
+        val s = c.state.value
+        assertEquals(SocSource.LIVE, s.socSource)
+        assertEquals(0.5, s.startSocFrac!!, 1e-9)
+        assertEquals(90_000L, s.socAgeMs)
+    }
+
+    @Test
+    fun theNewestLiveValueReplacesAnOlderLiveOneOfTheSamePreview() {
+        val src = LateSource(null)
+        src.value = LiveVehicle(0.6, false)
+        val c = controller(liveSource = src)
+        c.prepare(dest, null)
+        assertEquals(0.6, c.state.value.startSocFrac!!, 1e-9)
+        src.value = LiveVehicle(0.55, false)
+        c.setMode(PlanMode.FEWEST_STOPS)
+        assertEquals(0.55, c.state.value.startSocFrac!!, 1e-9)
+        src.value = null                                               // the adapter sleeps again: the last live value of this preview is reused
+        c.setMode(PlanMode.FASTEST)
+        assertEquals(0.55, c.state.value.startSocFrac!!, 1e-9)
+        assertEquals(SocSource.LIVE, c.state.value.socSource)
+        now += EvTripController.LAST_LIVE_MAX_AGE_MS + 1               // too old now: the user is asked
+        c.setMode(PlanMode.CHEAPEST)
+        assertEquals(EvPhase.NEEDS_SOC, c.state.value.phase)
+    }
+
+    @Test
+    fun mockDataStaysMarkedMockAndIsNeverLastKnown() {
+        val src = LateSource(null)
+        src.value = LiveVehicle(0.6, true)
+        val c = controller(liveSource = src)
+        c.prepare(dest, null)
+        assertEquals(SocSource.LIVE_MOCK, c.state.value.socSource)
+        assertNull(c.state.value.usedLastKnownAtWallMs)
+    }
+
+    @Test
+    fun noLastKnownSocLeavesThePromptEmpty() {
+        val c = controller(liveSource = KnownSource(null))
+        c.prepare(dest, null)
+        assertEquals(EvPhase.NEEDS_SOC, c.state.value.phase)
+        assertNull(c.state.value.lastKnownSocFrac)
+        assertNull(c.state.value.lastKnownAtWallMs)
     }
 }

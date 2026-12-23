@@ -3,16 +3,16 @@
     <!-- Update per USB: Offline-Import von Karten, Routing, Adressen und Ladesäulen von einem USB-Stick -->
     <string name="usb_title">Import per USB</string>
     <string name="usb_row_title">Import per USB</string>
-    <string name="usb_row_hint">Karten, Routing, Adressen und Ladesäulen von einem USB-Stick installieren, ohne Netzwerk.</string>
+    <string name="usb_row_hint">Karten, Routing, Adressen und Ladesäulen vom Stick</string>
     <string name="usb_row_found">USB-Update gefunden. Tippen zum Importieren.</string>
-    <string name="usb_intro">Stick mit dem Update-Paket einstecken, die Liste prüfen und Importieren tippen. Erst dann wird etwas installiert. Die App selbst wird so nicht aktualisiert.</string>
-    <string name="usb_folder_hint">Der Paketordner gehört auf dem Stick hierher: [Stick]/%1$s</string>
+    <string name="usb_intro">Erst „Importieren“ installiert etwas. Die App selbst wird so nicht aktualisiert.</string>
+    <string name="usb_folder_hint">Paketordner auf dem Stick: [Stick]/%1$s</string>
     <string name="usb_check_again">Erneut prüfen</string>
     <string name="usb_searching">USB-Stick wird gesucht</string>
-    <string name="usb_no_stick">Kein USB-Stick gefunden. Einstecken, dieser Bildschirm aktualisiert sich selbst.</string>
-    <string name="usb_no_pack">Der Stick steckt, enthält aber kein Update-Paket. Den Ordner carnav-update an den oben genannten Ort kopieren.</string>
+    <string name="usb_no_stick">Kein USB-Stick gefunden. Bitte einstecken.</string>
+    <string name="usb_no_pack">Kein Update-Paket auf dem Stick. Den Ordner carnav-update an den unten genannten Ort kopieren.</string>
     <string name="usb_source_stick">USB-Stick</string>
-    <string name="usb_source_internal">Dieses Gerät (Ordner der App)</string>
+    <string name="usb_source_internal">Dieses Gerät</string>
     <string name="usb_pack_created">Paket erstellt %1$s</string>
     <string name="usb_item_title">%1$s: %2$s</string>
     <string name="usb_kind_chargers">Ladesäulen</string>
@@ -27,19 +27,19 @@
     <string name="usb_status_bad_size">Falsche Größe</string>
     <string name="usb_item_installed">Installiert</string>
     <string name="usb_item_failed">Fehlgeschlagen</string>
-    <string name="usb_all_current">Alles in diesem Paket ist aktuell.</string>
+    <string name="usb_all_current">Alles aktuell</string>
     <string name="usb_import">Importieren</string>
     <string name="usb_import_count">Importieren (%1$d)</string>
     <string name="usb_cancel">Abbrechen</string>
     <string name="usb_ok">OK</string>
     <string name="usb_starting">Import wird gestartet</string>
-    <string name="usb_waiting_region">Wartet, bis der laufende Regions-Download fertig ist (Platz %1$d)</string>
+    <string name="usb_waiting_region">Wartet auf den Regions-Download (Platz %1$d)</string>
     <string name="usb_progress_item">Datei %1$d von %2$d · %3$s</string>
     <string name="usb_progress_bytes">%1$s von %2$s</string>
     <string name="usb_speed">%1$.1f MB/s</string>
     <string name="usb_remaining">noch %1$s</string>
     <string name="usb_summary">%1$d installiert, %2$d fehlgeschlagen</string>
-    <string name="usb_cancelled">Import abgebrochen. Bereits kopierte Teile bleiben erhalten und werden beim nächsten Mal fortgesetzt.</string>
+    <string name="usb_cancelled">Abgebrochen. Kopierte Teile bleiben erhalten.</string>
     <string name="usb_err_source_missing">Die Datei ist nicht auf dem Stick (Stick entfernt?).</string>
     <string name="usb_err_source_unreadable">Der Stick ließ sich nicht lesen (entfernt?). Wieder einstecken und erneut importieren, das Kopieren wird fortgesetzt.</string>
     <string name="usb_err_bad_size">Die Datei auf dem Stick hat die falsche Größe.</string>
@@ -50,7 +50,7 @@
     <string name="usb_problem_manifest">Das Paket konnte nicht gelesen werden.</string>
     <string name="usb_problem_busy">Ein anderer Import läuft.</string>
     <string name="usb_manifest_unreadable">Die Paketliste auf dem Stick ließ sich nicht lesen.</string>
-    <string name="usb_manifest_not_json">Die Paketliste (MANIFEST.json) ist ungültig.</string>
+    <string name="usb_manifest_not_json">Die Paketliste (MANIFEST.json) ist nicht lesbar.</string>
     <string name="usb_manifest_too_large">Die Paketliste (MANIFEST.json) ist zu groß.</string>
     <string name="usb_manifest_format">Dieses Paket hat ein Format, das die App nicht kennt. App aktualisieren oder das Paket neu erstellen.</string>
     <string name="usb_manifest_no_items">Das Paket enthält keine Dateien.</string>
@@ -80,4 +80,9 @@
     <string name="usb_chip_waiting">Wartet</string>
     <string name="usb_percent">%1$d %%</string>
     <string name="usb_speed_kb">%1$.0f kB/s</string>
+    <string name="usb_card_running_title">USB-Update läuft</string>
+    <string name="usb_card_running_percent">%1$d %% kopiert</string>
+    <string name="usb_card_running_waiting">Wartet auf den Start</string>
+    <string name="usb_card_show">Anzeigen</string>
+    <string name="usb_card_hide">Ausblenden</string>
 </resources>

@@ -9,6 +9,45 @@ import org.junit.Test
 
 class PromptAudioTest {
 
+    // ---- Engine warm-keeping ----
+
+    private fun warm(
+        trip: Boolean = true, busy: Boolean = false, ready: Boolean = true, idle: Long? = 60_000,
+        warms: Int = 0, due: Double = 999.0,
+    ) = TtsWarmRule.shouldWarm(trip, busy, ready, idle, warms, due)
+
+    @Test
+    fun warmRule_warmsOnlyWhenIdleLongEnoughDuringATrip() {
+        assertEquals(20_000L, TtsWarmRule.IDLE_THRESHOLD_MS)
+        assertTrue(warm())
+        assertTrue(warm(idle = 20_000))
+        assertFalse(warm(idle = 19_999))
+        assertTrue(warm(idle = null))
+        assertFalse(warm(trip = false))
+        assertFalse(warm(busy = true))
+        assertFalse(warm(ready = false))
+    }
+
+    @Test
+    fun warmRule_costIsCappedButADuePromptMayExceedIt() {
+        assertTrue(warm(warms = TtsWarmRule.MAX_PER_HOUR - 1))
+        assertFalse(warm(warms = TtsWarmRule.MAX_PER_HOUR))
+        assertTrue(warm(warms = TtsWarmRule.MAX_PER_HOUR, due = 15.0))
+        assertFalse(warm(warms = TtsWarmRule.MAX_PER_HOUR, due = 15.1))
+        // Never over a busy or ended trip, even when a prompt is due
+        assertFalse(warm(warms = TtsWarmRule.MAX_PER_HOUR, due = 1.0, busy = true))
+        assertFalse(warm(warms = TtsWarmRule.MAX_PER_HOUR, due = 1.0, trip = false))
+    }
+
+    @Test
+    fun warmRule_retryOnAFreshEngineOnlyForAColdEngine() {
+        assertTrue(TtsWarmRule.retryOnFreshEngine("timeout", 20 * 60_000L))
+        assertTrue(TtsWarmRule.retryOnFreshEngine("engine error", null))
+        assertFalse(TtsWarmRule.retryOnFreshEngine("timeout", 1_000L))
+        assertFalse(TtsWarmRule.retryOnFreshEngine("cancelled", null))
+        assertFalse(TtsWarmRule.retryOnFreshEngine(null, null))
+    }
+
     // ---- Duck decision per burst ----
 
     @Test
@@ -207,16 +246,52 @@ class PromptAudioTest {
     // ---- Render deadline ----
 
     @Test
-    fun urgentPromptsHaveTheShortDeadlineRoutineOnesTheLongOne() {
-        assertEquals(1200L, PromptDeadline.limitMs(PromptPriority.URGENT))
-        assertEquals(3000L, PromptDeadline.limitMs(PromptPriority.ROUTINE))
-        assertFalse(PromptDeadline.expired(1199, PromptPriority.URGENT))
-        assertTrue(PromptDeadline.expired(1200, PromptPriority.URGENT))
-        assertFalse(PromptDeadline.expired(1200, PromptPriority.ROUTINE))
-        assertFalse(PromptDeadline.expired(2999, PromptPriority.ROUTINE))
-        assertTrue(PromptDeadline.expired(3000, PromptPriority.ROUTINE))
-        assertEquals(700L, PromptDeadline.remainingMs(500, PromptPriority.URGENT))
-        assertEquals(0L, PromptDeadline.remainingMs(5000, PromptPriority.URGENT))
+    fun aLatePromptWaitsForItsRenderUpToTheHardCapWhateverItsPriority() {
+        // No short deadline per priority any more (it sent late prompts to the raw system voice): one hard cap, counted
+        // from the start of the synthesis of that prompt
+        assertEquals(8000L, PromptDeadline.HARD_CAP_MS)
+        assertFalse(PromptDeadline.expired(0))
+        assertFalse(PromptDeadline.expired(1200)) // the old urgent limit
+        assertFalse(PromptDeadline.expired(3000)) // the old routine limit
+        assertFalse(PromptDeadline.expired(6000)) // the old cold limit
+        assertFalse(PromptDeadline.expired(PromptDeadline.HARD_CAP_MS - 1))
+        assertTrue(PromptDeadline.expired(PromptDeadline.HARD_CAP_MS))
+        assertEquals(7500L, PromptDeadline.remainingMs(500))
+        assertEquals(0L, PromptDeadline.remainingMs(PromptDeadline.HARD_CAP_MS + 5000))
+        assertEquals("render-deadline", PromptDeadline.REASON)
+        assertEquals("render-failed", PromptDeadline.REASON_FAILED)
+    }
+
+    @Test
+    fun aPromptStillWithoutRenderIsOutOfDateSoonerWhenItIsUrgent() {
+        // Counted from the hand-over: "turn now" a few seconds late is wrong, a routine sentence may wait longer
+        assertEquals(3000L, PromptDeadline.staleCapMs(PromptPriority.URGENT))
+        assertEquals(10_000L, PromptDeadline.staleCapMs(PromptPriority.ROUTINE))
+        assertFalse(PromptDeadline.stale(PromptPriority.URGENT, 2999))
+        assertTrue(PromptDeadline.stale(PromptPriority.URGENT, 3000))
+        assertFalse(PromptDeadline.stale(PromptPriority.ROUTINE, 3000))
+        assertFalse(PromptDeadline.stale(PromptPriority.ROUTINE, 9999))
+        assertTrue(PromptDeadline.stale(PromptPriority.ROUTINE, 10_000))
+        assertEquals("stale", PromptDeadline.REASON_STALE)
+        // The music is not held down in silence longer than this while the next prompt is still rendered
+        assertEquals(1000L, PromptDeadline.BURST_WAIT_MS)
+    }
+
+    @Test
+    fun aPromptWhoseRenderFailedBecomesStartableSoTheSpeakerCanDropItAndTheNextOneGoesOn() {
+        // The queue hands a failed head to the speaker (which drops it instead of speaking it raw); the next prompt
+        // is then the head and plays when it is rendered
+        val q = PromptQueue<String>()
+        q.add(1, "failed", PromptPriority.ROUTINE)
+        q.add(2, "next", PromptPriority.ROUTINE)
+        assertNull(q.startable()) // still rendering: it waits, nothing else speaks it
+        q.rendered(1, false)
+        val head = q.startable()!!
+        assertEquals(PromptQueue.State.FAILED, head.state)
+        assertTrue(q.finish(head.id)) // dropped
+        assertNull(q.startable()) // the next one is not rendered yet
+        q.rendered(2, true)
+        assertEquals("next", q.startable()!!.item)
     }
 
     @Test
@@ -245,5 +320,54 @@ class PromptAudioTest {
         assertEquals("Navigation ready.", WarmUpPhrase.text(NavLanguage.ENGLISH))
         assertTrue(WarmUpPhrase.text(NavLanguage.GERMAN).isNotBlank())
         assertNotEquals(WarmUpPhrase.text(NavLanguage.ENGLISH), WarmUpPhrase.text(NavLanguage.GERMAN))
+    }
+
+    // ---- 2026-12-10: same-key replacement, INFO priority, late prompts, cache key ----
+
+    @Test
+    fun aNewPromptWithTheSameKeyReplacesTheQueuedOneAndKeepsThePlayingOne() {
+        val q = PromptQueue<String>()
+        q.add(1, "a", PromptPriority.ROUTINE, ready = true, key = "m1")
+        q.markPlaying(1)
+        // The same key while the first plays: nothing is dropped (the playing one stays), the new one waits
+        assertEquals(emptyList<Long>(), q.add(2, "b", PromptPriority.ROUTINE, ready = true, key = "m1").map { it.id })
+        // A third one replaces the waiting one, not the playing one
+        assertEquals(listOf(2L), q.add(3, "c", PromptPriority.ROUTINE, ready = true, key = "m1").map { it.id })
+        assertEquals(2, q.size)
+        assertEquals(PromptQueue.State.PLAYING, q.find(1)?.state)
+        // Another key or no key is left alone
+        assertEquals(emptyList<Long>(), q.add(4, "d", PromptPriority.ROUTINE, key = "m2").map { it.id })
+        assertEquals(emptyList<Long>(), q.add(5, "e", PromptPriority.ROUTINE).map { it.id })
+    }
+
+    @Test
+    fun infoIsCutByRoutineButRoutineIsNotCutByRoutineOrInfo() {
+        assertEquals(InterruptRule.Decision.INTERRUPT, InterruptRule.decide(listOf(PromptPriority.INFO), PromptPriority.ROUTINE))
+        assertEquals(InterruptRule.Decision.INTERRUPT, InterruptRule.decide(listOf(PromptPriority.INFO), PromptPriority.URGENT))
+        assertEquals(InterruptRule.Decision.QUEUE, InterruptRule.decide(listOf(PromptPriority.ROUTINE), PromptPriority.ROUTINE))
+        assertEquals(InterruptRule.Decision.QUEUE, InterruptRule.decide(listOf(PromptPriority.ROUTINE), PromptPriority.INFO))
+        assertEquals(InterruptRule.Decision.QUEUE, InterruptRule.decide(listOf(PromptPriority.INFO), PromptPriority.INFO))
+        val q = PromptQueue<String>()
+        q.add(1, "info", PromptPriority.INFO)
+        assertEquals(listOf(1L), q.add(2, "turn", PromptPriority.ROUTINE).map { it.id })
+    }
+
+    @Test
+    fun aRenderedPromptPastItsTimeIsLateOneInsideItIsNot() {
+        assertTrue(LatePrompt.isLate(3000L, 3000L))
+        assertTrue(LatePrompt.isLate(3000L, 9000L))
+        assertFalse(LatePrompt.isLate(3000L, 2999L))
+        assertFalse(LatePrompt.isLate(null, 60_000L))
+        assertEquals("late", LatePrompt.REASON)
+    }
+
+    @Test
+    fun theCacheKeyHoldsTheChainParameters() {
+        val a = PromptCacheKey.of("e", "v", NavLanguage.GERMAN, "Text", chainParams = 1)
+        assertEquals(a, PromptCacheKey.of("e", "v", NavLanguage.GERMAN, "Text", chainParams = 1))
+        assertNotEquals(a, PromptCacheKey.of("e", "v", NavLanguage.GERMAN, "Text", chainParams = 2))
+        // The default is the hash of the current parameters
+        val changed = com.smsoft.carnavigationhelper.audio.VoiceChainParams(targetActiveRmsDb = -18.0).hashCode()
+        assertNotEquals(PromptCacheKey.of("e", "v", NavLanguage.GERMAN, "Text"), PromptCacheKey.of("e", "v", NavLanguage.GERMAN, "Text", chainParams = changed))
     }
 }

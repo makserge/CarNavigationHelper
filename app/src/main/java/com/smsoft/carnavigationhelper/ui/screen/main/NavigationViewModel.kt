@@ -22,18 +22,22 @@ class NavigationViewModel @Inject constructor(
     private val preferences: UserPreferencesRepository,
     serviceLauncher: NavigationServiceLauncher,
     vehicleLinkKeeper: com.smsoft.carnavigationhelper.vehicle.VehicleLinkKeeper,
+    pollingGuard: com.smsoft.carnavigationhelper.vehicle.VehiclePollingGuard,
 ) : ViewModel() {
     val state = controller.state
     val picking = controller.picking
     val roadEvents = controller.events
     val speedMps = controller.speedMps
     val lastFix = controller.lastFix
+    val idleFix = controller.idleFix
+    fun setIdlePositionWanted(wanted: Boolean) = controller.setIdlePositionWanted(wanted)
     val showArrival: Flow<Boolean> = preferences.navShowArrivalFlow
     val voiceVolume: Flow<Int> = preferences.voiceVolumeFlow
     val buildings3d: Flow<Boolean> = preferences.buildings3dFlow
     val interfaceSize: Flow<Int> = preferences.interfaceSizeFlow
     val autoZoom: Flow<com.smsoft.carnavigationhelper.nav.AutoZoomConfig> = preferences.autoZoomFlow
     val limitKmh = controller.limitKmh
+    val tollNotices = controller.tollNotices
     val showSpeedLimit: Flow<Boolean> = preferences.showSpeedLimitFlow
 
     /** True while the screen should stay on: own navigation is active and "Keep screen on while navigating" is set. */
@@ -49,6 +53,8 @@ class NavigationViewModel @Inject constructor(
         serviceLauncher.ensureWatching()
         // Keeps the vehicle link up while the app is in use and a real adapter is selected
         vehicleLinkKeeper.start()
+        // An EV trip asks the adapter to poll (SOC, mileage, speed); a closed car drops every wish
+        pollingGuard.start()
     }
 
     fun stop() = controller.stop()

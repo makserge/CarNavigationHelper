@@ -7,11 +7,11 @@ import org.junit.Test
 
 class AnnounceDistancesTest {
     private fun maneuver() = Maneuver(
-        type = 1, instruction = "Turn.", verbalPre = "Turn onto Road.", verbalPost = null,
+        type = 1, instruction = "Turn.", verbalPre = "Turn onto Road.", verbalPost = null, verbalSuccinct = "Turn.",
         streetNames = emptyList(), lengthMeters = 1000.0, timeSeconds = 60.0, beginShapeIndex = 0, endShapeIndex = 1,
     )
 
-    private fun route() = Route(emptyList(), listOf(maneuver()), 3000.0, 180.0)
+    private fun route() = Route(emptyList(), listOf(maneuver(), maneuver()), 3000.0, 180.0)
 
     private fun kmh(v: Int) = v / 3.6f
 
@@ -79,21 +79,25 @@ class AnnounceDistancesTest {
 
     @Test
     fun aKnownRenderedLengthIsUsed() {
-        // 10 m/s, phrases of 6 s: now at 10 * (5.5 + 6 + 1) = 125 m, near at 200 m
+        // 10 m/s, phrases of 6 s (lead model 4 s now, 12 s near, latency 1.4 s): now at 10 * (4 + 6 + 1.4) = 114 m, near at 194 m
         val inside = VoicePrompter(route(), NavLanguage.ENGLISH) { 6.0 }
-        assertEquals("Turn.", inside.next(VoiceInput(0, 124.0, 10f, false, false)))
+        assertEquals("Turn.", inside.next(VoiceInput(0, 80.0, 10f, false, false)))
+        // Just outside: the near prompt of 6 s would run into the "now" prompt, so the short text comes at once as the last prompt instead of waiting silently
         val outside = VoicePrompter(route(), NavLanguage.ENGLISH) { 6.0 }
-        assertEquals("In 150 meters. Turn onto Road.", outside.next(VoiceInput(0, 126.0, 10f, false, false)))
+        assertTrue(outside.next(VoiceInput(0, 126.0, 10f, false, false))!!.contains("meters. Turn."))
+        // far away it is spoken: 6 s of phrase fit before the near stage
+        val far = VoicePrompter(route(), NavLanguage.ENGLISH) { 6.0 }
+        assertEquals("In 350 meters. Turn onto Road.", far.next(VoiceInput(0, 360.0, 10f, false, false)))
     }
 
     @Test
     fun theSpeedIsSmoothed() {
-        // A jump of the GPS speed from 10 to 30 m/s moves the thresholds only 30 % of the way: 16 m/s
+        // A jump of the GPS speed from 10 to 30 m/s moves the thresholds 60 % of the way up (30 % down)
         val p = VoicePrompter(route(), NavLanguage.ENGLISH) { 2.0 }
         assertNull(p.next(VoiceInput(0, 5000.0, 10f, false, false)))
-        // far = 16 * 33 = 528 m (at 30 m/s it would be 990 m)
-        assertNull(p.next(VoiceInput(0, 600.0, 30f, false, false)))
-        assertEquals("In 500 meters. Turn onto Road.", p.next(VoiceInput(0, 520.0, 16f, false, false)))
+        // 10v: a rising speed is followed at 60 %: 10 -> 30 gives 22 m/s, far = 22 * 33.4 = 735 m (at 30 m/s it would be 1000 m)
+        assertNull(p.next(VoiceInput(0, 800.0, 30f, false, false)))
+        assertTrue(p.next(VoiceInput(0, 700.0, 22f, false, false))!!.startsWith("In 7"))
     }
 
     @Test

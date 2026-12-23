@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.StateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import kotlinx.coroutines.cancel
 import org.junit.Test
 
 class VehicleTripEnergySourceTest {
@@ -222,5 +223,70 @@ class VehicleTripEnergySourceTest {
         put(sig(SignalIds.ODOMETER, 1010.0))
         val trip = r.finish()!!
         assertEquals(5000.0, trip.distanceM, 100.0) // GPS distance, not 10 km from the odometer
+    }
+
+    // ---- end of a trip while unfocused (2026-12-14): the last known SOC / odometer fill in, flagged with their age ----
+
+    @Test
+    fun endSnapshotWithLiveDataIsLiveAndNotFlagged() {
+        putAll()
+        val s = source.endSnapshot()!!
+        assertEquals(80.0, s.socPercent!!, 1e-9)
+        assertNull(s.estimatedAgeMs)
+    }
+
+    @Test
+    fun endSnapshotWithoutLiveDataUsesTheLastKnownSocAndOdometerWithTheirAge() {
+        putAll(soc = 64.0)
+        assertNotNull(source.snapshot())                               // a live read keeps the values
+        now += 5 * 60_000L                                             // CAN is silent now: everything is stale
+        assertNull(source.snapshot())
+        val s = source.endSnapshot()!!
+        assertEquals(64.0, s.socPercent!!, 1e-9)
+        assertEquals(1000.0, s.odometerKm!!, 1e-9)
+        assertEquals(5 * 60_000L, s.estimatedAgeMs)
+        assertNull(s.energyCounterKwh)                                  // the counter is never guessed
+        assertEquals(58.0, s.batteryKwh!!, 1e-9)
+    }
+
+    @Test
+    fun valuesCollectedFromTheLinkAreKeptWithoutAnySnapshot() {
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Unconfined)
+        try {
+            val src = VehicleTripEnergySource(link, clock, scope)
+            putAll(soc = 55.0)                                         // nobody asks for a snapshot here
+            now += 3 * 60_000L
+            val s = src.endSnapshot()!!
+            assertEquals(55.0, s.socPercent!!, 1e-9)
+            assertEquals(3 * 60_000L, s.estimatedAgeMs)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun endSnapshotNeverUsesMockAndNeverKeepsMockValues() {
+        link.dataIsMock.value = true
+        putAll()
+        assertNull(source.endSnapshot())
+        link.dataIsMock.value = false
+        now += 1_000_000
+        assertNull(source.endSnapshot())                                // nothing real was ever seen
+    }
+
+    @Test
+    fun aVeryOldKeptValueIsNotUsed() {
+        putAll()
+        source.snapshot()
+        now += VehicleTripEnergySource.MAX_ESTIMATE_AGE_MS + 1
+        assertNull(source.endSnapshot())
+    }
+
+    @Test
+    fun theStartSnapshotStaysLiveOnly() {
+        putAll()
+        source.snapshot()
+        now += 600_000
+        assertNull(source.snapshot())
     }
 }

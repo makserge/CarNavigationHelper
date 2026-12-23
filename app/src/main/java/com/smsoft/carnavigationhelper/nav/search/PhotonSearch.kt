@@ -39,9 +39,10 @@ object PhotonParser {
     private val json = Json { ignoreUnknownKeys = true }
 
     /** [lang] is "de", anything else is English. The position is only a bias and is left out when unknown. */
-    fun requestUrl(baseUrl: String, query: String, lang: String, near: RoutePoint?): String {
+    fun requestUrl(baseUrl: String, query: String, lang: String, near: RoutePoint?, osmTag: String? = null): String {
         val sb = StringBuilder(baseUrl.trim().trimEnd('/'))
         sb.append("/api/?q=").append(URLEncoder.encode(query.trim(), "UTF-8"))
+        if (osmTag != null) sb.append("&osm_tag=").append(URLEncoder.encode(osmTag, "UTF-8"))
         sb.append("&limit=").append(LIMIT)
         sb.append("&lang=").append(if (lang == "de") "de" else "en")
         // Only an approximate position (2 decimals, about 1 km) leaves the phone
@@ -102,8 +103,18 @@ class PhotonSearch(
     private val lang: suspend () -> String,
 ) : OnlineSearch {
     override suspend fun search(query: String, near: RoutePoint?): OnlineOutcome {
+        // A category word ("tankstelle", "charging") first asks for that OSM tag; no hit: the plain name search
+        val category = PoiCategory.parse(query)
+        if (category != null) {
+            val tagged = once(category.rest.ifEmpty { category.term }, near, category.tag)
+            if (!tagged.error && tagged.results.isNotEmpty()) return tagged
+        }
+        return once(query, near, null)
+    }
+
+    private suspend fun once(query: String, near: RoutePoint?, osmTag: String?): OnlineOutcome {
         val url = try {
-            PhotonParser.requestUrl(baseUrl(), query, lang(), near)
+            PhotonParser.requestUrl(baseUrl(), query, lang(), near, osmTag)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

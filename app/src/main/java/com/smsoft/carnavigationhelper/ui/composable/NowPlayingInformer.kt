@@ -1,5 +1,8 @@
 package com.smsoft.carnavigationhelper.ui.composable
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -17,6 +20,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -36,7 +41,7 @@ import com.smsoft.carnavigationhelper.ui.screen.main.NowPlayingUi
 
 /**
  * The song that is loaded in the player as one pill over the map: a music note and the title on one line. The pill
- * fills its slot, which is half of the screen width ([NavLayout.INFORMER_WIDTH_FRACTION]); a longer title scrolls
+ * fills its slot: half of the screen width without a trip, the maximum room while a trip runs ([com.smsoft.carnavigationhelper.nav.SongInformerWidth]); the slot width is animated by the caller; a longer title scrolls
  * sideways. No controls and no progress (nothing changes while a song plays, so nothing recomposes). The whole pill
  * is one tap target (at least 48 dp high) that opens the player.
  */
@@ -52,6 +57,11 @@ fun NowPlayingInformer(
     val colors = cardColors()
     val cd = stringResource(R.string.now_playing_cd, listOf(ui.title, ui.artist).filter { it.isNotEmpty() }.joinToString(", "))
     val hint = stringResource(R.string.now_playing_open_player)
+    // 10y: a title change of the bar (and its marquee) is logged so it can be told apart from map label flashing
+    val diagContext = androidx.compose.ui.platform.LocalContext.current
+    androidx.compose.runtime.LaunchedEffect(ui.title) {
+        com.smsoft.carnavigationhelper.ui.map.MapDiag.get(diagContext).event("now-playing title changed (len=${ui.title.length}, marquee runs when longer than the pill)")
+    }
     Box(modifier.fillMaxWidth(), contentAlignment = alignment) {
         // The tap target is the pill (as wide as the slot, at least 48 dp high)
         Box(
@@ -91,6 +101,24 @@ fun NowPlayingInformer(
         }
         }
     }
+}
+
+/** Length of the width change of the informer between "no trip" and "trip active". */
+const val SONG_WIDTH_TWEEN_MS = 300
+
+/**
+ * The width of the informer for [target] (from [com.smsoft.carnavigationhelper.nav.SongInformerWidth]), animated by a
+ * short tween when the target changes. A new composition starts at [from] (the width in the other trip state, already
+ * limited by the caller to what the neighbours leave), so the change at a trip start / end is smooth too; null = start
+ * at the target (no animation on first show).
+ */
+@Composable
+fun rememberAnimatedSongWidth(target: Float, from: Float? = null): Float {
+    val anim = remember { Animatable(from ?: target) }
+    LaunchedEffect(target) {
+        if (anim.value != target) anim.animateTo(target, tween(SONG_WIDTH_TWEEN_MS, easing = FastOutSlowInEasing))
+    }
+    return anim.value
 }
 
 /** "Artist - Title" in regular weight, the artist slightly softer (shared by the pill and the bar). */

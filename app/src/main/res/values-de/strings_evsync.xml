@@ -1,14 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="evsync_switch">E-Auto-Einstellungen mit Home Assistant abgleichen</string>
-    <string name="evsync_hint">Zuerst Sync-Serveradresse und Token festlegen.</string>
-    <string name="evsync_status">E-Auto-Einstellungen zuletzt abgeglichen: %1$s</string>
+    <string name="evsync_switch">E-Auto-Einstellungen abgleichen</string>
+    <string name="evsync_hint">Zuerst Adresse und Token eintragen.</string>
+    <string name="evsync_status">Zuletzt abgeglichen: %1$s</string>
     <string name="evsync_never">nie</string>
-    <string name="evsync_err_unauthorized">Abgleich der E-Auto-Einstellungen: Das Add-on hat das Token abgelehnt.</string>
-    <string name="evsync_err_network">Abgleich der E-Auto-Einstellungen: Das Add-on ist nicht erreichbar, neuer Versuch später.</string>
-    <string name="evsync_err_server">Abgleich der E-Auto-Einstellungen: Das Add-on meldet einen Fehler, neuer Versuch später.</string>
-    <string name="evsync_err_malformed">Abgleich der E-Auto-Einstellungen: Die Antwort des Add-ons ist nicht lesbar.</string>
-    <string name="evsync_err_not_supported">Abgleich der E-Auto-Einstellungen: Diese Add-on-Version unterstützt ihn nicht. Add-on auf 0.3.2 oder neuer aktualisieren.</string>
-    <string name="evsync_err_rejected">Abgleich der E-Auto-Einstellungen: Das Add-on hat die Einstellungen abgelehnt.</string>
-    <string name="evsync_err_retry">Abgleich der E-Auto-Einstellungen: Einstellungen wurden zwischenzeitlich geändert, neuer Versuch später.</string>
+    <string name="evsync_err_unauthorized">Das Add-on hat das Token abgelehnt.</string>
+    <string name="evsync_err_network">Add-on nicht erreichbar, neuer Versuch später.</string>
+    <string name="evsync_err_server">Add-on meldet einen Fehler, neuer Versuch später.</string>
+    <string name="evsync_err_malformed">Antwort des Add-ons nicht lesbar.</string>
+    <string name="evsync_err_not_supported">Braucht Add-on 0.3.2 oder neuer.</string>
+    <string name="evsync_err_rejected">Das Add-on hat die Einstellungen abgelehnt.</string>
+    <string name="evsync_err_retry">Einstellungen zwischenzeitlich geändert, neuer Versuch später.</string>
 </resources>

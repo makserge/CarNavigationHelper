@@ -182,7 +182,7 @@ class MapStyleLayersTest {
     fun housenumbersOnlyFromZoom17AndPoiWithoutIcons() {
         val ls = layers(style())
         val hn = ls.first { it.str("source-layer") == "housenumber" }
-        assertTrue(hn["minzoom"]!!.jsonPrimitive.content.toInt() >= 17)
+        assertTrue(hn["minzoom"]!!.jsonPrimitive.content.toInt() >= 18)
         val poi = ls.first { it.str("source-layer") == "poi" }
         assertTrue(poi["minzoom"]!!.jsonPrimitive.content.toInt() >= 16)
     }
@@ -219,6 +219,24 @@ class MapStyleLayersTest {
         assertTrue(a["minzoom"]!!.jsonPrimitive.content.toInt() >= 16)
         // the glyph lies in a bundled range (8192-8447)
         assertTrue(MapStyle.ONEWAY_GLYPH[0].code in 8192..8447)
+        // 21a: the arrows never take part in the label collision (they made street names and house numbers flash)
+        assertEquals("true", lay["text-allow-overlap"]!!.jsonPrimitive.content)
+        assertEquals("true", lay["text-ignore-placement"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun streetNamesHaveSmallPaddingAndMajorRoadsArePlacedFirst() {
+        val ls = layers(style())
+        val ids = ls.map { it.str("id")!! }
+        for (id in listOf("label-road-major-0", "label-road-secondary-0", "label-road-minor-0")) {
+            val l = ls.first { it.str("id") == id }
+            assertEquals(id, MapStyle.ROAD_NAME_PADDING.toString(), l["layout"]!!.jsonObject["text-padding"]!!.jsonPrimitive.content)
+        }
+        // the layer higher in the stack is placed first: major names above secondary above minor
+        assertTrue(ids.indexOf("label-road-minor-0") < ids.indexOf("label-road-secondary-0"))
+        assertTrue(ids.indexOf("label-road-secondary-0") < ids.indexOf("label-road-major-0"))
+        // street names above the house numbers: they win a collision
+        assertTrue(ids.indexOf("label-housenumber-0") < ids.indexOf("label-road-minor-0"))
     }
 
     @Test

@@ -42,6 +42,12 @@ object MapStyle {
     /** Glyph used for one-way arrows (U+203A, inside the bundled glyph range 8192-8447). */
     const val ONEWAY_GLYPH = "›"
 
+    /** House numbers show only from this zoom (the closest follow zoom at a junction), see the label layers. */
+    const val HOUSENUMBER_MINZOOM = 18
+
+    /** Room kept free around a street name (px); small so neighbouring names do not push each other out while the map turns. */
+    const val ROAD_NAME_PADDING = 2
+
     class Palette(
         val background: String,
         val wood: String,
@@ -275,7 +281,7 @@ object MapStyle {
         val textColor = byClass { it.text(dark) }
         return """{"id": "road-shield-$i", "type": "symbol", "source": "$SOURCE_PREFIX$i", "source-layer": "transportation_name",
              "minzoom": 9,
-             "filter": ["all", ["has", "ref"], ["!=", ["get", "ref"], ""], ["in", "class", ${strList(MapIcons.SHIELD_CLASSES)}]],
+             "filter": ["all", ["has", "ref"], ["!=", "ref", ""], ["in", "class", ${strList(MapIcons.SHIELD_CLASSES)}]],
              "layout": {"symbol-placement": "line", "symbol-spacing": 400,
                "icon-image": $image, "icon-text-fit": "both", "icon-text-fit-padding": [1, 4, 1, 4],
                "icon-rotation-alignment": "viewport", "text-rotation-alignment": "viewport",
@@ -419,29 +425,36 @@ object MapStyle {
             out += label("label-peak", "mountain_peak", hasName, sz(12 to 10, 15 to 12), 12, maxWidth = 6)
             if (!icons) out += label("label-poi", "poi", """["all", $hasName, ["in", "class", "hospital", "fuel", "college", "school"]]""",
                 sz(16 to 10, 19 to 12), 16, padding = 6)
-            out += label("label-housenumber", "housenumber", """["has", "housenumber"]""", sz(17 to 9, 20 to 12), 17,
+            // 21a: house numbers only from zoom 18 (the closest follow zoom at a junction). From 17 on, the dense numbers fought
+            // the street names for the room in every frame of the moving camera and flashed in the corners of the map.
+            out += label("label-housenumber", "housenumber", """["has", "housenumber"]""", sz(18 to 10, 20 to 12), HOUSENUMBER_MINZOOM,
                 field = """["get", "housenumber"]""", maxWidth = 4, padding = 2, haloWidth = 1.0)
 
-            // Road names along the line, bigger classes appear earlier
+            // Road names along the line, bigger classes appear earlier. The layer higher in the stack is placed first: the
+            // minor names are added first and the major ones last, so a main road keeps its name when names collide.
+            // 21a: a small padding (2, was 6) so neighbouring names do not push each other out while the map turns.
             val roadExtra = """, "symbol-placement": "line", "text-rotation-alignment": "map", "symbol-spacing": 300"""
             fun roadName(id: String, classes: String, size: String, mz: Int) =
                 label(id, "transportation_name", """["all", $hasName, $classes]""", size, mz, color = p.textRoad,
-                    padding = 6, extra = roadExtra)
-            out += roadName("label-road-major", """["in", "class", "motorway", "trunk", "primary"]""", sz(11 to 10, 17 to 13), 11)
-            out += roadName("label-road-secondary", """["in", "class", "secondary", "tertiary"]""", sz(13 to 10, 17 to 12), 13)
+                    padding = ROAD_NAME_PADDING, extra = roadExtra)
             out += roadName("label-road-minor", """["in", "class", "minor", "service"]""", sz(15 to 9, 18 to 12), 15)
+            out += roadName("label-road-secondary", """["in", "class", "secondary", "tertiary"]""", sz(13 to 10, 17 to 12), 13)
+            out += roadName("label-road-major", """["in", "class", "motorway", "trunk", "primary"]""", sz(11 to 10, 17 to 13), 11)
             // Route numbers ("shields" as plain haloed text, no icon) for roads that have a ref
             if (icons) out += shieldLayer(i, p, sc, dark)
             else out += label("label-road-ref", "transportation_name",
-                """["all", ["has", "ref"], ["!=", ["get", "ref"], ""], ["in", "class", "motorway", "trunk", "primary"]]""",
+                """["all", ["has", "ref"], ["!=", "ref", ""], ["in", "class", "motorway", "trunk", "primary"]]""",
                 sz(9 to 9, 16 to 12), 9, field = """["get", "ref"]""", color = p.textRoad, padding = 8,
                 haloWidth = 2.0, extra = """, "symbol-placement": "line", "symbol-spacing": 500""")
-            // One-way arrows with a text glyph along the line (no sprite)
+            // One-way arrows with a text glyph along the line (no sprite). 21a: they never take part in the collision of the
+            // labels (allow-overlap + ignore-placement): a glyph every 90 px won the room before street names and house numbers,
+            // and which of them won changed from frame to frame while the camera moved (the labels flashed)
             out += """{"id": "road-oneway-$i", "type": "symbol", "source": "$s", "source-layer": "transportation", "minzoom": 16,
                  "filter": ["all", ["==", "oneway", 1], ["in", "class", "motorway", "trunk", "primary", "secondary", "tertiary", "minor", "service"]],
                  "layout": {"symbol-placement": "line", "symbol-spacing": 90, "text-field": "$ONEWAY_GLYPH",
                    "text-font": ["$FONT"], "text-size": ${sz(16 to 14, 19 to 22)}, "text-keep-upright": false,
-                   "text-rotation-alignment": "map", "text-padding": 2, "text-allow-overlap": false},
+                   "text-rotation-alignment": "map", "text-padding": 2, "text-allow-overlap": true,
+                   "text-ignore-placement": true},
                  "paint": {"text-color": "${p.oneway}", "text-opacity": 0.9}}"""
         }
         return out

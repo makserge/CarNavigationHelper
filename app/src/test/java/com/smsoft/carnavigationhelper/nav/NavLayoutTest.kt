@@ -675,7 +675,7 @@ class NavLayoutTest {
         // right part of the bar
         assertEquals(RectDp(12f, 368f, 830f, 436f), slots.eta)
         assertEquals(RectDp(12f, 284f, 12f + 76f + 60f * 0.85f, 360f), slots.speed)
-        assertEquals(RectDp(484.2f, 378f, 830f, 426f), slots.informer)
+        assertEquals(RectDp(830f - (818f - 304f), 378f, 830f, 426f), slots.informer)
         // the car sits at 280 dp, the road pill under it
         assertEquals(278.08f, NavLayout.carCentreYDp(wide, s, slots.eta.top), 0.01f)
         assertEquals(RectDp(315f, 312.08f, 595f, 348.08f), slots.roadPill!!.let { it.copy(top = Math.round(it.top * 100) / 100f, bottom = Math.round(it.bottom * 100) / 100f) })
@@ -743,10 +743,11 @@ class NavLayoutTest {
         assertNull(big.informer)
         assertNotNull(big.noticePill); assertNotNull(big.thenRow)
         assertNoOverlap(named(big) + column(big), "portrait 150 %")
-        // wide: the song title is half of the screen up to 110 %; a bigger interface makes it narrower, so the menu
+        // wide: the song title takes the room the trip values leave (SongInformerWidth); a bigger interface makes it narrower, so the menu
         // button and the trip values keep their room, and it stays even at 150 %
         for (ui in listOf(0.85f, 1f, 1.1f)) {
-            assertEquals("at $ui", 455f * NavLayout.TRIP_SONG_SHARE, NavLayout.navSlots(wide, screen(carBox, ui = ui), everything).informer!!.width, 0.01f)
+            val sc = screen(carBox, ui = ui); val ns = NavLayout.navSlots(wide, sc, everything)
+            assertEquals("at $ui", ns.eta.width - NavLayout.etaStackedWidthDp(NavLayout.metrics(wide, sc)), ns.informer!!.width, 0.01f)
         }
         val narrowScreen = screen(carBox, ui = 1.5f)
         val narrow = NavLayout.navSlots(wide, narrowScreen, everything)
@@ -953,7 +954,7 @@ class NavLayoutTest {
         assertEquals(18, narrow.secondarySp)
 
         // The bar of the car box at every interface size: what is left beside the menu button, the paddings and the
-        // song title (half of the screen) holds all three values, the longest ones in two lines, never below the
+        // song title (the rest of the bar) holds all three values, the longest ones in two lines, never below the
         // smallest text size; the usual values stay in ONE line at the full size at 100 %
         for (ui in interfaceScales) for (insets in carInsets) for (texts in listOf(listOf("14:35", "43 min", "53.6 km"), listOf("11:59 PM", "12 h 05 min", "1234 km"))) {
             val s = screen(carBox, top = insets.first, bottom = insets.second, ui = ui)

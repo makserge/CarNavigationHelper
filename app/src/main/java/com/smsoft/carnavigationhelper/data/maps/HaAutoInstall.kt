@@ -394,7 +394,7 @@ object ReportMessages {
     const val DELETED_ON_DEVICE = "Deleted on the device"
 
     fun error(error: RegionDownloadError): String = when (error) {
-        RegionDownloadError.InvalidServerUrl -> "Invalid server address"
+        RegionDownloadError.InvalidServerUrl -> "Server address not usable"
         is RegionDownloadError.NotEnoughSpace -> "Not enough free space (" + (error.neededBytes + 1024 * 1024 - 1) / (1024 * 1024) + " MB needed)"
         is RegionDownloadError.Http -> "Server answered HTTP " + error.code
         RegionDownloadError.Network -> "Connection lost"

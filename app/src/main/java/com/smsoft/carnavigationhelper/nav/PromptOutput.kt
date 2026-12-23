@@ -1,31 +1,46 @@
 package com.smsoft.carnavigationhelper.nav
 
 /**
- * Where the rendered prompts leave the app (setting "Prompt output"). [NAV] is an AudioTrack on the navigation guidance
- * usage, the way a navigation app (Waze) plays its voice: the car sees a guidance stream. [BASS] is the old output: a
- * push stream of the app's BASS device (media usage), mixed with the music, with the wake pre-roll ([PathWake]).
+ * Where the rendered prompts leave the app: always [NAV], an AudioTrack on the navigation guidance usage, the way a
+ * navigation app (Waze) plays its voice: the car sees a guidance stream. (Until 2026-12-08 there was a second output,
+ * a push stream of the app's BASS device on the media usage, and a setting to choose it; announcements sounded
+ * different on it, so it is gone. A stored "bass" reads as [NAV].)
  */
 enum class PromptOutputMode(val key: String) {
-    NAV("nav"),
-    BASS("bass");
+    NAV("nav");
 
     companion object {
         val DEFAULT = NAV
 
-        /** The stored [key]; anything unknown (or missing) is the [DEFAULT]. */
+        /** The stored [key]; anything unknown (the old "bass", or missing) is the [DEFAULT]. */
         fun fromKey(key: String?): PromptOutputMode = entries.firstOrNull { it.key == key } ?: DEFAULT
     }
 }
 
 /**
- * One prompt on one output (a new sink per prompt; pure interface, the implementations are [AudioTrackPromptSink] and
- * [BassPromptSink]). All callbacks of [Listener] may come on any thread; [PromptPlayer] moves them to its own thread.
+ * One prompt on the navigation stream (a new sink per prompt; pure interface, the implementation is
+ * [AudioTrackPromptSink]). All callbacks of [Listener] may come on any thread; [PromptPlayer] moves them to its own thread.
  */
 interface PromptSink {
     val mode: PromptOutputMode
 
-    /** BASS_IsStarted() just before the stream started (BASS output only; null for any other). */
-    val startedBefore: Int? get() = null
+    /**
+     * What the output did about the loudness boost ([PromptLevel]) for this prompt, for the log: e.g. "on(+600mB)" or
+     * "failed"; null before [start] or when the output has no such effect.
+     */
+    val boostInfo: String? get() = null
+
+    /** The output device the track is routed to once it plays (e.g. "BUS"), null when not known. */
+    val routedDevice: String? get() = null
+
+    /** Test fields for the per-prompt line (null = not known): ms from play() to the first moved playback head... */
+    val startLagMs: Long? get() = null
+
+    /** The loudness effect (enabled, control) read again a moment after play(), "samples" when the boost is in the samples. */
+    val enhancerLater: String? get() = null
+
+    /** Underruns of the track so far (null = not known). */
+    val underruns: Int? get() = null
 
     /**
      * Takes the mono [samples] (floats at [sampleRate], lead-in and voice gain already in them) and starts to play them
@@ -61,131 +76,140 @@ interface PromptSink {
 /** What a [PromptPlayer] plays: [samples] at [sampleRate] with the stream volume. */
 class PromptRequest(val samples: FloatArray, val sampleRate: Int, val volume: Float)
 
-/** How a prompt that was started ended. [out] is the output that played the end of it. */
-data class PromptEnded(val out: PromptOutputMode, val completed: Boolean)
-
-/** The output a prompt started on, and why it is not the chosen one ([fallbackReason], null = the chosen one). */
-data class PromptStarted(val out: PromptOutputMode, val fallbackReason: String?)
+/** How a prompt that was started ended. [out] is the output that played it (always the navigation stream). */
+data class PromptEnded(val out: PromptOutputMode, val completed: Boolean, val underruns: Int? = null)
 
 /**
- * Plays one prompt at a time on the chosen output and falls back to the BASS output when the navigation stream does not
- * work (pure apart from the sinks [create] gives; unit-tested with fake sinks). Call from one thread (the main thread):
- * the callbacks of the sinks are moved there with [post].
+ * The output a prompt started on (always the navigation stream), and why it did not start at once ([retryReason], null =
+ * it plays; else the stream is tried once more after [PromptPlayer.RETRY_DELAY_MS]).
+ */
+data class PromptStarted(val out: PromptOutputMode, val retryReason: String?)
+
+/**
+ * Plays one prompt at a time on the navigation stream (pure apart from the sinks [create] gives; unit-tested with fake
+ * sinks). Call from one thread (the main thread): the callbacks of the sinks are moved there with [post].
  *
- * A navigation stream that cannot be set up, or that fails before anything was heard, is replaced by BASS for this
- * prompt and for the next ones ([navBroken] until the setting is changed): a prompt must not be lost because of the
- * output the setting asked for.
+ * There is no other destination. A navigation stream that cannot be set up, or that fails before anything was heard,
+ * is tried once more for the same prompt after [RETRY_DELAY_MS] ([postDelayed]); when that fails too the prompt ends
+ * as failed (it is dropped, with a log line). Nothing is remembered about a failure: the next prompt tries the
+ * navigation stream again.
  */
 class PromptPlayer(
-    private val create: (PromptOutputMode) -> PromptSink,
+    private val create: () -> PromptSink,
     private val post: (() -> Unit) -> Unit,
+    private val postDelayed: (Long, () -> Unit) -> Unit = { _, action -> post(action) },
     private val log: (String) -> Unit = {},
 ) {
-    @Volatile
-    var mode: PromptOutputMode = PromptOutputMode.DEFAULT
-        private set
-
-    @Volatile
-    private var navBroken: String? = null
-
     private class Active(
-        val generation: Int,
-        val sink: PromptSink,
-        val request: (PromptOutputMode) -> PromptRequest,
+        val request: () -> PromptRequest,
         val onEnd: (PromptEnded) -> Unit,
-    )
+    ) {
+        // Null while the prompt waits for its second try
+        var sink: PromptSink? = null
+        var built: PromptRequest? = null
+        var retried = false
+        var paused = false
+    }
 
     private var active: Active? = null
     private var counter = 0
 
-    /** Changes the setting (and gives the navigation stream another chance). A prompt that plays is not touched. */
-    fun setMode(mode: PromptOutputMode) {
-        this.mode = mode
-        navBroken = null
-    }
-
-    /** The output the next prompt goes to: the setting, unless the navigation stream failed meanwhile. */
-    fun effectiveMode(): PromptOutputMode = if (mode == PromptOutputMode.NAV && navBroken == null) PromptOutputMode.NAV else PromptOutputMode.BASS
-
+    /** True while a prompt plays or waits for its second try on the navigation stream. */
     val isPlaying: Boolean get() = active != null
 
-    /** Changes with every prompt that starts (and every fallback): tells a poll that its prompt is gone. */
+    /** Changes with every prompt that starts: tells a poll that its prompt is gone. */
     val generation: Int get() = counter
 
     /**
-     * Starts a prompt on [effectiveMode]; [requestFor] builds the samples for the output that is really used (the BASS
-     * output has the wake pre-roll, the navigation stream does not), and may be asked again for the other output when
-     * the first one fails. [onEnd] runs once, on the calling thread's [post], when the prompt ended by itself or failed
-     * for good; it does not run after [stop]. Returns null when no output could start it (the caller falls back to the
-     * system voice).
+     * Starts a prompt on the navigation stream; [request] builds the samples (once, when the stream is set up). [onEnd]
+     * runs once, on the calling thread's [post], when the prompt ended by itself or failed for good (also the second
+     * try); it does not run after [stop]. A stream that does not start is tried again after [RETRY_DELAY_MS]: the
+     * result says so ([PromptStarted.retryReason]), the prompt counts as playing meanwhile.
      */
-    fun play(requestFor: (PromptOutputMode) -> PromptRequest, onEnd: (PromptEnded) -> Unit): PromptStarted? {
+    fun play(request: () -> PromptRequest, onEnd: (PromptEnded) -> Unit): PromptStarted {
         stop(0)
-        val first = effectiveMode()
-        var reason: String? = navBroken?.takeIf { mode == PromptOutputMode.NAV }
-        if (tryStart(first, requestFor, onEnd)) return PromptStarted(first, reason)
-        if (first == PromptOutputMode.NAV) {
-            reason = "nav-init-failed"
-            navBroken = reason
-            log("navigation stream cannot start, the BASS output plays the prompt")
-            if (tryStart(PromptOutputMode.BASS, requestFor, onEnd)) return PromptStarted(PromptOutputMode.BASS, reason)
-        }
-        return null
+        counter++
+        val entry = Active(request, onEnd)
+        active = entry
+        if (startSink(entry)) return PromptStarted(PromptOutputMode.NAV, null)
+        log("navigation stream cannot start: trying again in ${RETRY_DELAY_MS}ms")
+        scheduleRetry(entry, REASON_INIT)
+        return PromptStarted(PromptOutputMode.NAV, REASON_INIT)
     }
 
-    private fun tryStart(out: PromptOutputMode, requestFor: (PromptOutputMode) -> PromptRequest, onEnd: (PromptEnded) -> Unit): Boolean {
+    private fun startSink(entry: Active): Boolean {
         val sink = try {
-            create(out)
+            create()
         } catch (e: Exception) {
-            log("$out output not created: $e")
+            log("navigation stream not created: $e")
             return false
         }
-        val generation = ++counter
-        val entry = Active(generation, sink, requestFor, onEnd)
         val listener = object : PromptSink.Listener {
-            override fun onCompleted() = post { if (active?.generation == generation) finish(entry, true) }
-            override fun onError(reason: String, playedFrames: Long) = post { if (active?.generation == generation) failed(entry, reason, playedFrames) }
+            override fun onCompleted() = post { if (active === entry && entry.sink === sink) finish(entry, true) }
+            override fun onError(reason: String, playedFrames: Long) = post { if (active === entry && entry.sink === sink) failed(entry, reason, playedFrames) }
         }
-        active = entry
+        entry.sink = sink
         val ok = try {
-            val r = requestFor(out)
+            val r = entry.built ?: entry.request().also { entry.built = it }
             sink.start(r.samples, r.sampleRate, r.volume, listener)
         } catch (e: Exception) {
-            log("$out output did not start: $e")
+            log("navigation stream did not start: $e")
             false
         }
         if (!ok) {
-            active = null
+            entry.sink = null
             try {
                 sink.release()
             } catch (_: Exception) {
             }
+        } else if (entry.paused) {
+            sink.pause()
         }
         return ok
     }
 
-    private fun finish(entry: Active, completed: Boolean) {
-        active = null
-        try {
-            entry.sink.release()
-        } catch (_: Exception) {
+    // The one second try of a prompt on the navigation stream; a prompt that was cut meanwhile is left alone
+    private fun scheduleRetry(entry: Active, reason: String) {
+        entry.retried = true
+        postDelayed(RETRY_DELAY_MS) {
+            if (active === entry) {
+                if (startSink(entry)) {
+                    log("navigation stream started on the second try ($reason)")
+                } else {
+                    log("navigation stream failed twice ($reason): the prompt is dropped, the next prompt tries the navigation stream again")
+                    finish(entry, false)
+                }
+            }
         }
-        entry.onEnd(PromptEnded(entry.sink.mode, completed))
     }
 
-    // The output failed while it played: nothing heard yet = the BASS output takes over, else the prompt ends here
+    private fun finish(entry: Active, completed: Boolean) {
+        active = null
+        val underruns = try {
+            entry.sink?.underruns
+        } catch (_: Exception) {
+            null
+        }
+        try {
+            entry.sink?.release()
+        } catch (_: Exception) {
+        }
+        entry.sink = null
+        entry.onEnd(PromptEnded(PromptOutputMode.NAV, completed, underruns))
+    }
+
+    // The stream failed while it played: nothing heard yet = one more try on the navigation stream, else the prompt ends here
     private fun failed(entry: Active, reason: String, playedFrames: Long) {
-        log("${entry.sink.mode} output failed after $playedFrames frames: $reason")
-        if (entry.sink.mode == PromptOutputMode.NAV) {
-            navBroken = "nav-error"
-            if (playedFrames <= 0L) {
-                active = null
-                try {
-                    entry.sink.release()
-                } catch (_: Exception) {
-                }
-                if (tryStart(PromptOutputMode.BASS, entry.request, entry.onEnd)) return
+        log("navigation stream failed after $playedFrames frames: $reason")
+        if (playedFrames <= 0L && !entry.retried) {
+            try {
+                entry.sink?.release()
+            } catch (_: Exception) {
             }
+            entry.sink = null
+            log("nothing was heard: trying the navigation stream again in ${RETRY_DELAY_MS}ms")
+            scheduleRetry(entry, REASON_ERROR)
+            return
         }
         finish(entry, false)
     }
@@ -193,7 +217,15 @@ class PromptPlayer(
     /** Frames played so far by the prompt that plays, -1 when none plays or the output does not know. */
     fun positionFrames(): Long = active?.sink?.positionFrames() ?: -1L
 
-    val startedBefore: Int? get() = active?.sink?.startedBefore
+    /** The loudness boost of the prompt that plays ([PromptSink.boostInfo]), null when none plays or it is not known. */
+    val boostInfo: String? get() = active?.sink?.boostInfo
+
+    /** The device the prompt that plays is routed to ([PromptSink.routedDevice]), null when none plays or it is not known. */
+    val routedDevice: String? get() = active?.sink?.routedDevice
+
+    val startLagMs: Long? get() = active?.sink?.startLagMs
+    val enhancerLater: String? get() = active?.sink?.enhancerLater
+    val underruns: Int? get() = active?.sink?.underruns
 
     fun setVolume(volume: Float) {
         try {
@@ -203,30 +235,43 @@ class PromptPlayer(
     }
 
     fun pause() {
+        active?.paused = true
         active?.sink?.pause()
     }
 
     fun resume() {
+        active?.paused = false
         active?.sink?.resume()
     }
 
     /**
      * Cuts the prompt that plays (urgent replacement, mute, end of the burst): it fades out over [fadeMs], its end
-     * callback does not come. Returns the frames it had played, -1 when none played or the output did not know.
+     * callback does not come (nor does its second try). Returns the frames it had played, -1 when none played or the
+     * output did not know.
      */
     fun stop(fadeMs: Int): Long {
         val entry = active ?: return -1L
         active = null
+        val sink = entry.sink ?: return -1L
+        entry.sink = null
         val frames = try {
-            entry.sink.positionFrames()
+            sink.positionFrames()
         } catch (_: Exception) {
             -1L
         }
         try {
-            entry.sink.cancel(fadeMs)
+            sink.cancel(fadeMs)
         } catch (_: Exception) {
         }
         return frames
+    }
+
+    companion object {
+        /** A navigation stream that did not start (or failed before anything was heard) is tried again after this long. */
+        const val RETRY_DELAY_MS = 300L
+
+        const val REASON_INIT = "nav-init-failed"
+        const val REASON_ERROR = "nav-error"
     }
 }
 
@@ -242,18 +287,58 @@ object NavStreamStart {
      * music ramps down, so a pad that is long enough replaces the lead-in). Otherwise a short silent lead-in of
      * [MIN_LEAD_MS]..[MAX_LEAD_MS] comes before the words, as it does with Waze.
      */
-    fun decide(begin: PromptStartRule.Start): PromptStartRule.Start {
-        val lead = if (begin.padMs >= MIN_LEAD_MS) 0 else begin.leadMs.coerceIn(MIN_LEAD_MS, MAX_LEAD_MS)
-        return PromptStartRule.Start(leadMs = lead, padMs = begin.padMs, waitForReady = false, wake = false)
+    fun decide(begin: PromptStartRule.Start, cold: Boolean = false, idle: Boolean = false): PromptStartRule.Start {
+        val pad = begin.padMs >= MIN_LEAD_MS
+        var lead = if (pad) 0 else begin.leadMs.coerceIn(MIN_LEAD_MS, MAX_LEAD_MS)
+        // A stream idle for a few seconds: the first frames of a new track are lost while the output path ramps up
+        // (the first syllable was cut). Not with the music pad (the output runs), not for prompts that follow each other.
+        if (idle && !pad) lead = maxOf(lead, IDLE_LEAD_MS)
+        // A cold stream: the head unit opens its guidance channel and ramps its level, the words come after more silence
+        // The duck pad already is silence in front of the words (the music ramps down meanwhile): it counts into the cold lead
+        // instead of adding to it (lead + pad = COLD_LEAD_MS at least, not both in full)
+        return PromptStartRule.Start(
+            leadMs = if (cold) maxOf(lead, COLD_LEAD_MS - begin.padMs.coerceAtLeast(0)) else lead,
+            padMs = begin.padMs, waitForReady = false, wake = false,
+        )
     }
+
+    /** Silence in front of the words when the navigation stream is cold ([isCold]). */
+    const val COLD_LEAD_MS = 400
+
+    /** Silence in front of the words when the stream was idle for [IDLE_AFTER_MS] (not yet cold). */
+    const val IDLE_LEAD_MS = 250
+
+    /** No prompt played on the navigation stream for this long: the output path may have gone to sleep. */
+    const val IDLE_AFTER_MS = 5_000L
+
+    /** True when the last prompt on the navigation stream ended [sinceLastMs] ago (null: none yet) and the path may sleep. */
+    fun isIdle(sinceLastMs: Long?): Boolean = sinceLastMs == null || sinceLastMs > IDLE_AFTER_MS
+
+    /** Wait after the focus grant before a cold navigation stream starts (nothing plays meanwhile). */
+    const val COLD_OPEN_MS = 500
+
+    /** The navigation stream counts as cold when no prompt played on it for this long (or none yet). */
+    const val COLD_AFTER_MS = 60_000L
+
+    /** True when the last prompt on the navigation stream ended [sinceLastMs] ago (null: none yet) and the stream went cold. */
+    fun isCold(sinceLastMs: Long?): Boolean = sinceLastMs == null || sinceLastMs > COLD_AFTER_MS
 
     /**
      * How much later than after the short lead-in the announce distances already allow for
-     * ([AnnouncementPlanner.LEAD_IN_MS]) the first word comes: only the duck pad next to the own music. The wake
-     * pre-roll is not part of the navigation stream.
+     * ([AnnouncementPlanner.LEAD_IN_MS]) the first word comes: the duck pad next to the own music, and on a cold
+     * stream the open wait and the longer lead-in. The wake pre-roll is not part of the navigation stream.
      */
-    fun extraStartDelayMs(ownMusic: Boolean): Int =
-        ((if (ownMusic) MusicDuck.PAD_MS else MIN_LEAD_MS) - AnnouncementPlanner.LEAD_IN_MS).coerceAtLeast(0)
+    fun extraStartDelayMs(ownMusic: Boolean, cold: Boolean = false, idle: Boolean = false, focusRequested: Boolean = true): Int {
+        val base = if (ownMusic) MusicDuck.PAD_MS else if (idle) IDLE_LEAD_MS else MIN_LEAD_MS
+        val warm = (base - AnnouncementPlanner.LEAD_IN_MS).coerceAtLeast(0)
+        if (!cold) return warm
+        // Cold: the open wait (only when the focus was requested, see [coldOpenWaitMs]) and the cold lead, of which the
+        // pad (own music) is already part: pad and lead together are [COLD_LEAD_MS] at least
+        return (maxOf(base, COLD_LEAD_MS) - AnnouncementPlanner.LEAD_IN_MS).coerceAtLeast(0) + coldOpenWaitMs(focusRequested)
+    }
+
+    /** The wait after the focus grant before a cold stream starts: only when a focus was requested (none next to the own music). */
+    fun coldOpenWaitMs(focusRequested: Boolean): Int = if (focusRequested) COLD_OPEN_MS else 0
 }
 
 /** When sound of a prompt left the output (for [OutputActivity]) (pure, unit-tested). */
@@ -295,5 +380,24 @@ object NavTrackFormat {
             val c = if (v.isNaN()) 0f else v.coerceIn(-1f, 1f)
             dst[i] = Math.round(c * 32767f).toShort()
         }
+    }
+}
+
+/**
+ * Level of the navigation prompts above what the samples carry (pure, unit-tested). The samples are limited to
+ * [com.smsoft.carnavigationhelper.audio.VoiceChain.CEILING], so the voice gain alone cannot make a prompt louder than a
+ * peak at -1 dBFS. A LoudnessEnhancer on the track's audio session adds this much on top (its own limiter stops clipping).
+ */
+object PromptLevel {
+    /** Boost at the top of the voice volume setting (100 %): +2 dB (2026-12-21: was +6 dB, prompts were far louder than the music). */
+    const val MAX_BOOST_MB = 200
+
+    /** Hard cap of any boost handed to the effect. */
+    const val HARD_CAP_MB = 900
+
+    /** Boost in millibel: 0 = mute stays mute, else always the full boost. The volume setting is the track volume only (it used to scale the boost too: 50 % was -9 dB, not -6 dB). */
+    fun boostMb(volume: Float): Int {
+        if (volume.isNaN() || volume <= 0f) return 0
+        return MAX_BOOST_MB.coerceIn(0, HARD_CAP_MB)
     }
 }

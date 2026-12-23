@@ -20,4 +20,10 @@ data class Trip(
     val shape: String? = null,
     val source: String = "car-app",
     val vehicle: String? = null,
+    /**
+     * The end SOC / odometer were not live at the end of the trip (app unfocused, no live data): they are the last known values.
+     * [endEstimateAgeS] is their age then. Sent as end_estimated / end_age_s (add-on 0.0.10 and later; older ones ignore them).
+     */
+    val endEstimated: Boolean = false,
+    val endEstimateAgeS: Long? = null,
 )

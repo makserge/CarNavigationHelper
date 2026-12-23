@@ -59,3 +59,51 @@ class SearchHistoryTest {
         assertTrue(SearchHistoryRules.decode(SearchHistoryRules.encode(listOf(e("X", 95.0)))).isEmpty())
     }
 }
+
+class EvTripRecentsTest {
+    private fun place(title: String, lat: Double) =
+        PlaceResult(id = 7L, title = title, subtitle = "Street 1", kind = "", point = com.smsoft.carnavigationhelper.nav.RoutePoint(lat, 8.0))
+
+    @Test
+    fun anEvTripDestinationEntersTheRecentsAtTheTop() {
+        var l = listOf(HistoryEntry("Old", "x", 40.0, 8.0, 1))
+        l = SearchHistoryRules.add(l, HistoryEntry.from(place("Berlin", 52.5), 5))
+        assertEquals(listOf("Berlin", "Old"), l.map { it.name })
+    }
+
+    @Test
+    fun aRecentEntryChosenForTheEvTripKeepsItsPlaceAndMovesUp() {
+        val a = HistoryEntry("A", "addr", 50.0, 8.0, 1)
+        val b = HistoryEntry("B", "addr", 51.0, 8.0, 2)
+        val chosen = a.toPlaceResult()
+        assertEquals(a.point, chosen.point)
+        val l = SearchHistoryRules.add(listOf(b, a), HistoryEntry.from(chosen, 9))
+        assertEquals(listOf("A", "B"), l.map { it.name })
+        assertEquals(9L, l[0].timestampMs)
+    }
+
+    @Test
+    fun theSearchShowsTheRecentsWhileTheFieldIsEmpty() {
+        assertTrue(com.smsoft.carnavigationhelper.ui.composable.SearchPanelRules.showHistory("", 3, false))
+        assertTrue(!com.smsoft.carnavigationhelper.ui.composable.SearchPanelRules.showHistory("ber", 3, false))
+    }
+
+    @Test
+    fun theOnlineHintShowsOnlyWhenOfflineFoundNothingAndOnlineIsOff() {
+        val rules = com.smsoft.carnavigationhelper.ui.composable.SearchPanelRules
+        val nothing = PlaceSearchUiState(query = "Hamburg", noMatch = true)
+        assertTrue(rules.showOnlineHint(nothing, onlineEnabled = false))
+        assertTrue(rules.showOnlineHint(PlaceSearchUiState(noData = true), onlineEnabled = false))
+        // online already on (an online error has its own message), still searching, or results found: no hint
+        assertTrue(!rules.showOnlineHint(nothing, onlineEnabled = true))
+        assertTrue(!rules.showOnlineHint(PlaceSearchUiState(query = "Hamburg", onlineError = true), onlineEnabled = true))
+        assertTrue(!rules.showOnlineHint(nothing.copy(searching = true), onlineEnabled = false))
+        assertTrue(!rules.showOnlineHint(PlaceSearchUiState(query = "Hamburg"), onlineEnabled = false))
+        assertTrue(!rules.showOnlineHint(PlaceSearchUiState(query = "", noMatch = true), onlineEnabled = false))
+    }
+
+    @Test
+    fun theOnlineSearchStaysOffByDefault() {
+        assertTrue(!com.smsoft.carnavigationhelper.repository.UserPreferencesRepository.DEFAULT_ONLINE_SEARCH_ENABLED)
+    }
+}

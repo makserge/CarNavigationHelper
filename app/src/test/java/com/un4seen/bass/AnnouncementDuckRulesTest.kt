@@ -11,7 +11,7 @@ class AnnouncementDuckRulesTest {
     @Test
     fun aPromptLowersTheMusicOnlyByTheSetting() {
         assertEquals(0.16f, PlaybackRules.targetVolume(0.8f, true, 20), 1e-6f)
-        assertEquals(0.16f, PlaybackRules.targetVolume(0.8f, true), 1e-6f)
+        assertEquals(0.24f, PlaybackRules.targetVolume(0.8f, true), 1e-6f)
         assertEquals(0.8f, PlaybackRules.targetVolume(0.8f, true, 100), 1e-6f)
         assertEquals(0.64f, PlaybackRules.targetVolume(0.8f, true, 80), 1e-6f)
         assertEquals(0.8f, PlaybackRules.targetVolume(0.8f, false, 50), 0f)

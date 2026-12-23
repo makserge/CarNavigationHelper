@@ -7,6 +7,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
@@ -19,17 +20,33 @@ object ValhallaRouteParser {
     private val noRouteCodes = setOf(171, 442, 443)
     private const val METERS_PER_MILE = 1609.344
 
+    /** How far the road at the start may point away from the car's heading (degrees) to be taken as the start road. */
+    const val HEADING_TOLERANCE_DEG = 45
+
     /**
      * [avoid] adds Valhalla's `exclude_polygons` (rings of [lon, lat]) or `exclude_locations`. Whether the engine of the
      * app honours them is only known from a real route; the request itself is checked by unit tests.
+     * [fromHeading] (degrees clockwise from north, the direction the car is driving) is put on the start location only, so
+     * the route starts on the road and in the direction the car is driving instead of turning it back onto the road it left.
      */
-    fun requestJson(from: RoutePoint, to: RoutePoint, language: NavLanguage, avoid: com.smsoft.carnavigationhelper.nav.events.Avoid? = null): String =
+    fun requestJson(from: RoutePoint, to: RoutePoint, language: NavLanguage, avoid: com.smsoft.carnavigationhelper.nav.events.Avoid? = null, options: RouteOptions = RouteOptions.DEFAULT, knownGoodOnly: Boolean = false, relaxUnpaved: Boolean = false, fromHeading: Float? = null): String =
         buildJsonObject {
             put("locations", buildJsonArray {
-                add(buildJsonObject { put("lat", from.lat); put("lon", from.lon) })
+                add(buildJsonObject {
+                    put("lat", from.lat); put("lon", from.lon)
+                    if (fromHeading != null && fromHeading.isFinite()) {
+                        put("heading", ((Math.round(fromHeading.toDouble()) % 360 + 360) % 360).toInt())
+                        put("heading_tolerance", HEADING_TOLERANCE_DEG)
+                    }
+                })
                 add(buildJsonObject { put("lat", to.lat); put("lon", to.lon) })
             })
             put("costing", "auto")
+            // Lane guidance per maneuver (top level option; inside directions_options it is ignored)
+            put("turn_lanes", true)
+            // Route type and the avoid settings; [knownGoodOnly] is the retry after Valhalla rejected an option
+            // [relaxUnpaved] is the retry after "no route" with unpaved roads allowed again
+            put("costing_options", buildJsonObject { put("auto", if (knownGoodOnly) options.knownGoodCosting() else options.autoCosting(relaxUnpaved)) })
             if (avoid != null && avoid.polygons.isNotEmpty()) {
                 put("exclude_polygons", buildJsonArray {
                     for (ring in avoid.polygons) add(buildJsonArray { for (p in ring) add(buildJsonArray { add(JsonPrimitive(p.lon)); add(JsonPrimitive(p.lat)) }) })
@@ -106,11 +123,19 @@ object ValhallaRouteParser {
                     exitNumber = signTexts(o, "exit_number_elements").firstOrNull(),
                     exitBranch = signTexts(o, "exit_branch_elements").firstOrNull(),
                     exitName = signTexts(o, "exit_name_elements").firstOrNull(),
+                    verbalAlert = o.string("verbal_transition_alert_instruction")?.takeIf { it.isNotBlank() },
+                    verbalSuccinct = o.string("verbal_succinct_transition_instruction")?.takeIf { it.isNotBlank() },
+                    verbalMultiCue = o.bool("verbal_multi_cue"),
+                    lanes = LaneGuidance.parse(o["lanes"]),
                 )
             }
         }
         if (shape.size < 2 || maneuvers.isEmpty()) return RouteResult.NoRoute
-        return RouteResult.Ok(Route(shape, maneuvers, distance, duration))
+        val summary = trip["summary"] as? JsonObject
+        return RouteResult.Ok(Route(
+            shape, maneuvers, distance, duration,
+            hasToll = summary.bool("has_toll"), hasHighway = summary.bool("has_highway"), hasFerry = summary.bool("has_ferry"),
+        ))
     }
 
     // Texts of one list of the sign of an exit or ramp: sign.<key>[].text
@@ -121,6 +146,7 @@ object ValhallaRouteParser {
             .filter { it.isNotBlank() }
     }
 
+    private fun JsonObject?.bool(key: String): Boolean = (this?.get(key) as? JsonPrimitive)?.booleanOrNull ?: false
     private fun JsonObject.int(key: String): Int? = (this[key] as? JsonPrimitive)?.intOrNull
     private fun JsonObject.double(key: String): Double? = (this[key] as? JsonPrimitive)?.doubleOrNull
     private fun JsonObject.string(key: String): String? =

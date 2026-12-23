@@ -6,7 +6,6 @@ import com.smsoft.carnavigationhelper.R
 import com.smsoft.carnavigationhelper.vehicle.AdapterState
 import com.smsoft.carnavigationhelper.vehicle.AgeText
 import com.smsoft.carnavigationhelper.vehicle.CarState
-import com.smsoft.carnavigationhelper.vehicle.ChargeState
 import com.smsoft.carnavigationhelper.vehicle.ErrorCodes
 import com.smsoft.carnavigationhelper.vehicle.LinkIssue
 import com.smsoft.carnavigationhelper.vehicle.LinkProblem
@@ -38,7 +37,9 @@ fun issueText(i: LinkIssue): String = when (i.problem) {
             LinkProblem.AUTH_FAILED -> R.string.vehicle_issue_auth_failed
             LinkProblem.PROTOCOL_MISMATCH -> R.string.vehicle_issue_protocol_mismatch
             LinkProblem.APP_UPDATE_REQUIRED -> R.string.vehicle_issue_app_update
+            LinkProblem.ADAPTER_UPDATE_REQUIRED -> R.string.vehicle_issue_adapter_update
             LinkProblem.CONNECT_TIMEOUT -> R.string.vehicle_issue_connect_timeout
+            LinkProblem.ADAPTER_NO_ANSWER -> R.string.vehicle_issue_no_answer
             LinkProblem.SERVICE_MISSING -> R.string.vehicle_issue_service_missing
             LinkProblem.ADAPTER_ASLEEP -> R.string.vehicle_issue_adapter_asleep
             LinkProblem.CELL_BLOCK_UNSUPPORTED -> R.string.vehicle_issue_cell_unsupported
@@ -72,19 +73,6 @@ fun carStateText(raw: Int): String = stringResource(
         CarState.CHARGING_DC -> R.string.vehicle_car_charging_dc
         CarState.GOING_TO_SLEEP -> R.string.vehicle_car_going_to_sleep
         CarState.UNKNOWN, null -> R.string.vehicle_car_unknown
-    },
-)
-
-@Composable
-fun chargeStateText(value: Int?): String = stringResource(
-    when (value?.let { ChargeState.fromValue(it) }) {
-        ChargeState.UNPLUGGED -> R.string.vehicle_charge_unplugged
-        ChargeState.PLUGGED_IDLE -> R.string.vehicle_charge_plugged_idle
-        ChargeState.AC -> R.string.vehicle_charge_ac
-        ChargeState.DC -> R.string.vehicle_charge_dc
-        ChargeState.COMPLETE -> R.string.vehicle_charge_complete
-        ChargeState.FAULT -> R.string.vehicle_charge_fault
-        null -> R.string.vehicle_charge_unknown
     },
 )
 

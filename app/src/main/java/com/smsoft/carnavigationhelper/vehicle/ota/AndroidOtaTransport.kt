@@ -72,6 +72,13 @@ class AndroidOtaTransport(
             return giveUp(c, problemOf(mtuStatus), mtuStatus)
         }
 
+        // The phone caches the GATT table per bond: after a reflash that added a characteristic the OTA handles moved and the
+        // cached ones would hit the wrong attributes. An update is rare, so the cache is always dropped first (hidden API,
+        // ignored where it is unavailable)
+        try {
+            gatt.javaClass.getMethod("refresh").invoke(gatt)
+        } catch (_: Exception) {
+        }
         if (!guard { gatt.discoverServices() }) return giveUp(c, OtaProblem.CONNECT_FAILED)
         val discovered = withTimeoutOrNull(opTimeoutMs) { c.servicesDone.await() } ?: return giveUp(c, OtaProblem.CONNECT_FAILED)
         if (discovered != GattStatus.SUCCESS) return giveUp(c, problemOf(discovered), discovered)

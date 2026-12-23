@@ -45,7 +45,8 @@ import javax.inject.Inject
 class MainViewModel @Inject constructor(
     private val userPreferencesRepository: UserPreferencesRepository,
     private val coroutineScope: CoroutineScope,
-    private val navigationController: NavigationController
+    private val navigationController: NavigationController,
+    private val vehicleLink: com.smsoft.carnavigationhelper.vehicle.VehicleLink,
 ) : ViewModel() {
 
     private val homePosition: Flow<GeoPoint?>
@@ -63,6 +64,13 @@ class MainViewModel @Inject constructor(
     private val gpsOffPrivate = MutableStateFlow(false)
     val gpsOff = gpsOffPrivate.asStateFlow()
     private var fixSeen = false
+
+    /** The home place is set: "Go home" can be offered in the problem dialog. */
+    val homeSet = homePosition
+        .map { StartCountdownRules.isSet(it) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    private var problemTimeout: kotlinx.coroutines.Job? = null
 
     private val countdownTimerDelay: Flow<Int>
         get() = userPreferencesRepository.countdownTimerDelayFlow
@@ -151,13 +159,27 @@ class MainViewModel @Inject constructor(
 
     /** "Cancel" of the start dialog: no automatic trip. */
     fun cancelAutomaticStart() {
+        problemTimeout?.cancel()
+        problemTimeout = null
         StartCountdownState.send(StartCountdown.Event.UserTouched)
         problemPrivate.value = null
         cancelCountDownTimer()
     }
 
+    /** "Go home" of the problem dialog: no automatic trip, a route to the home place instead. */
+    fun goHome() {
+        cancelAutomaticStart()
+        startRouteToHome()
+    }
+
     private fun failStart(problem: StartCountdownRules.StartProblem) {
         problemPrivate.value = problem
+        // The dialog closes by itself after a minute, like a touch on "Close"
+        problemTimeout?.cancel()
+        problemTimeout = viewModelScope.launch {
+            kotlinx.coroutines.delay(StartCountdownRules.PROBLEM_TIMEOUT_MS)
+            if (problemPrivate.value == problem) cancelAutomaticStart()
+        }
         isCountdownArmed = false
         stopFixUpdates()
         // A cold GPS or a box not yet in view of the sky is no reason to give up for good
@@ -183,6 +205,8 @@ class MainViewModel @Inject constructor(
 
     fun closeApp(activity: Activity?) {
         cancelCountDownTimer()
+        // Closing the app stops any polling of the car at once (every screen / trip wish is dropped, OFF goes to the adapter)
+        vehicleLink.carClosed()
         activity?.let {
             val app = it.applicationContext
             it.finish()

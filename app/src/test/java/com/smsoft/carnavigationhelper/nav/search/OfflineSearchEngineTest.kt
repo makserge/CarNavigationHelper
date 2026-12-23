@@ -85,4 +85,17 @@ class OfflineSearchEngineTest {
         assertEquals(48.0, engine.search("maienstr", RoutePoint(48.0, 11.0)).first().point.lat, 0.1)
         assertEquals(49.31, engine.search("maienstr", RoutePoint(49.3, 12.08)).first().point.lat, 0.1)
     }
+
+    @Test fun farTownIsFoundAlthoughManyNearStreetsMatch() {
+        val many = (1..8).map { row("Hamburger Strasse $it", "street", 49.0 + it * 0.001, 12.0, city = "Nahort") } +
+            row("Hamburg", "place", 53.55, 10.0, imp = 90)
+        val e = OfflineSearchEngine(object : RowSource {
+            private fun inBox(r: PlaceRow, b: SearchArea.Box?) = b == null || (r.lat in b.minLat..b.maxLat && r.lon in b.minLon..b.maxLon)
+            private fun fts(match: String, r: PlaceRow) = QueryBuilder.tokens(r.name).any { w -> match.split(' ').all { w.startsWith(it.removeSuffix("*")) } }
+            override fun strict(match: String, box: SearchArea.Box?) = many.filter { fts(match, it) && inBox(it, box) }
+            override fun places(match: String) = many.filter { it.kind == "place" && fts(match, it) }
+            override fun candidates(match: String, box: SearchArea.Box?) = many.filter { fts(match, it) && inBox(it, box) }
+        })
+        assertEquals("Hamburg", e.search("hamburg", RoutePoint(49.0, 12.0)).first().title)
+    }
 }

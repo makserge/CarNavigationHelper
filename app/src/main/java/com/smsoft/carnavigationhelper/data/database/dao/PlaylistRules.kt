@@ -13,6 +13,22 @@ data class SongKeep(
 
 // Pure decisions of PlayerPlaylistDao.replaceAll, kept apart so they can be unit-tested without Room
 object PlaylistRules {
+    // Whether two lists of the playable songs are the same for the queue and the list on the screen. The loudness is
+    // left out: it is written after every measured song (every 1.5 s or so), the queue does not follow it (the player
+    // keeps its own measurements), and the list would otherwise be sent on to every collector each time
+    fun sameForQueue(a: List<Song>, b: List<Song>): Boolean {
+        if (a === b) return true
+        if (a.size != b.size) return false
+        for (i in a.indices) {
+            val x = a[i]
+            val y = b[i]
+            if (x.id != y.id || x.contentUri != y.contentUri || x.title != y.title || x.artist != y.artist ||
+                x.fileName != y.fileName || x.duration != y.duration || x.fileSize != y.fileSize
+            ) return false
+        }
+        return true
+    }
+
     // A scanned song takes over the id, the blacklist flag and the measured loudness of the old row with the same
     // contentUri. The id is the player's mediaId, so the running session, Next/dislike (which blacklist by id) and the
     // loudness measurements keep working after a rescan, and blacklisted songs stay blacklisted.

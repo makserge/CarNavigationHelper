@@ -27,7 +27,9 @@ class HttpAutobahnClient(private val baseUrl: String = AutobahnParser.BASE_URL) 
             return null
         }
         val body = download(url) ?: return null
-        return AutobahnParser.parse(body, type)
+        // Parsing reads the time windows of every event out of its free text (regexes, a date loop per day of
+        // long works): hundreds of milliseconds on the box, so not on the caller's (main) thread
+        return withContext(Dispatchers.Default) { AutobahnParser.parse(body, type) }
     }
 
     private suspend fun download(url: String): String? = withContext(Dispatchers.IO) {
@@ -78,6 +80,6 @@ class FixtureAutobahnClient(private val dir: java.io.File?, private val fallback
     override suspend fun fetch(road: String, type: RoadEventType): List<RoadEvent>? {
         val file = dir?.let { java.io.File(it, "$road-${type.path}.json") }
         val body = if (file != null) withContext(Dispatchers.IO) { if (file.isFile) file.readText() else null } else null
-        return if (body != null) AutobahnParser.parse(body, type) else fallback.fetch(road, type)
+        return if (body != null) withContext(Dispatchers.Default) { AutobahnParser.parse(body, type) } else fallback.fetch(road, type)
     }
 }

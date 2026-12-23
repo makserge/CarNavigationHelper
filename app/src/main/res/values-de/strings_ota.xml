@@ -3,20 +3,20 @@
     <!-- Adapter-Firmware-Update per Funk (OTA_PROTOCOL.md CONTRACT v3) -->
     <string name="ota_title">Adapter-Firmware</string>
     <string name="ota_row_title">Adapter-Firmware</string>
-    <string name="ota_row_hint">Den CAN-Adapter per Bluetooth mit einem signierten Paket aktualisieren.</string>
-    <string name="ota_intro">Aktualisiert die Firmware des CAN-Adapters per Bluetooth. Nur Pakete, die mit Ihrem eigenen Schlüssel signiert sind, werden angenommen: Der Adapter prüft die Signatur und lehnt alles andere ab. Niemals während der Fahrt aktualisieren.</string>
+    <string name="ota_row_hint">Update per Bluetooth</string>
+    <string name="ota_intro">Nur mit dem eigenen Schlüssel signierte Pakete werden angenommen. Nie während der Fahrt aktualisieren.</string>
 
     <string name="ota_adapter_title">Adapter</string>
     <string name="ota_check">Adapter prüfen</string>
     <string name="ota_checking">Adapter wird gelesen...</string>
-    <string name="ota_not_checked">Der Adapter wurde noch nicht gelesen. Adapter prüfen tippen.</string>
+    <string name="ota_not_checked">Noch nicht gelesen. „Adapter prüfen“ tippen.</string>
     <string name="ota_running_version">Laufende Version: %1$s</string>
     <string name="ota_board">Platine: %1$s</string>
     <string name="ota_window_open">Update-Fenster: offen, noch etwa %1$d Min.</string>
     <string name="ota_window_closed">Update-Fenster: geschlossen</string>
     <string name="ota_on_trial">Die laufende Version ist auf Probe und hat sich noch nicht bestätigt.</string>
     <string name="ota_window_help_title">Update-Fenster am Adapter öffnen</string>
-    <string name="ota_window_help">Das Update funktioniert nur bei offenem Update-Fenster, und das lässt sich nur am Adapter selbst öffnen. Den Adapter einstecken, innerhalb von 60 Sekunden nach dem Einschalten wieder abziehen und ein zweites Mal einstecken. Der zweite Start öffnet das Fenster für 15 Minuten. Nicht ein drittes Mal wiederholen: Ein dritter kurzer Start löscht die Kopplung. Adapter mit Taste: Taste 3 Sekunden halten. Danach Adapter prüfen tippen.</string>
+    <string name="ota_window_help">Das Update funktioniert nur bei offenem Update-Fenster, und das lässt sich nur am Adapter selbst öffnen.\n1. Den Adapter einstecken.\n2. Innerhalb von 60 Sekunden nach dem Einschalten wieder abziehen.\n3. Ein zweites Mal einstecken. Der zweite Start öffnet das Fenster für 15 Minuten.\nNicht ein drittes Mal wiederholen: Ein dritter kurzer Start löscht die Kopplung.\nAdapter mit Taste: Taste 3 Sekunden halten.\nDanach Adapter prüfen tippen.</string>
 
     <string name="ota_packages_title">Pakete</string>
     <string name="ota_no_packages">Kein Paket gefunden. Eine .cnota-Datei in einen der Ordner unten kopieren, dann Neu suchen tippen.</string>
@@ -41,22 +41,22 @@
     <string name="ota_pkgbad_size_mismatch">Die Dateigröße passt nicht zum Header</string>
     <string name="ota_pkgbad_tx">Kann auf dem CAN-Bus senden: wird nie per Funk installiert</string>
     <string name="ota_pkgbad_flags">Unbekannte Flags im Header</string>
-    <string name="ota_pkgbad_fields">Ungültige Header-Felder</string>
+    <string name="ota_pkgbad_fields">Header-Felder nicht verwendbar</string>
     <string name="ota_pkgbad_hash">Das Image passt nicht zu seiner Prüfsumme (beschädigte Kopie)</string>
     <string name="ota_pkgbad_unreadable">Die Datei kann nicht gelesen werden</string>
 
     <string name="ota_safety_title">Vor dem Start</string>
     <string name="ota_safety_text">Nicht fahren, das Auto nicht starten und die Navigation nicht benutzen, bis das Update fertig ist. Der Adapter muss eingesteckt bleiben. Schlägt das Update während der Übertragung fehl, läuft die alte Firmware weiter.</string>
     <string name="ota_confirm">Das Auto steht, die Zündung ist aus, und ich fahre nicht, bis das Update fertig ist</string>
-    <string name="ota_no_vehicle_data">Der Adapter liefert keine Fahrzeugdaten, daher weiß die App nur durch Ihre Bestätigung, dass das Auto steht.</string>
+    <string name="ota_no_vehicle_data">Der Adapter liefert keine Fahrzeugdaten, daher weiß die App nur durch die eigene Bestätigung, dass das Auto steht.</string>
     <string name="ota_do_not_drive">Nicht fahren, bis das Update fertig ist.</string>
     <string name="ota_start">Update starten</string>
     <string name="ota_cancel">Abbrechen</string>
     <string name="ota_ok">OK</string>
     <string name="ota_ready">Bereit zum Start.</string>
 
-    <string name="ota_blocker_mock">Zuerst den echten Fahrzeug-Adapter wählen und koppeln (Einstellungen, Fahrzeug).</string>
-    <string name="ota_blocker_not_paired">Kein Adapter gekoppelt. Zuerst unter Einstellungen, Fahrzeug koppeln.</string>
+    <string name="ota_blocker_mock">Zuerst den echten Fahrzeug-Adapter wählen und koppeln, im Tab Fahrzeugadapter.</string>
+    <string name="ota_blocker_not_paired">Kein Adapter gekoppelt. Zuerst im Tab Fahrzeugadapter koppeln.</string>
     <string name="ota_blocker_navigating">Nicht, solange eine Navigation oder eine E-Auto-Fahrt läuft.</string>
     <string name="ota_blocker_car_active">Die Fahrzeugsignale sagen, dass das Auto fährt oder lädt.</string>
     <string name="ota_blocker_not_checked">Zuerst Adapter prüfen tippen.</string>
@@ -92,7 +92,7 @@
     <string name="ota_result_old_kept">Der Adapter behält seine alte Firmware.</string>
 
     <string name="ota_problem_window_closed">Das Update-Fenster ist geschlossen oder abgelaufen. Am Adapter erneut öffnen (einstecken, innerhalb von 60 s abziehen und erneut einstecken, oder die Taste 3 s halten) und neu starten.</string>
-    <string name="ota_problem_link_not_secure">Die Bluetooth-Verbindung ist nicht gesichert. Den Adapter unter Einstellungen, Fahrzeug neu koppeln.</string>
+    <string name="ota_problem_link_not_secure">Die Bluetooth-Verbindung ist nicht gesichert. Den Adapter im Tab Fahrzeugadapter neu koppeln.</string>
     <string name="ota_problem_bus_active">Das Auto ist wach oder der Adapter sieht Verkehr auf dem CAN-Bus (Gateway offen oder Abfrage aktiv). Zündung aus, Auto abschließen, eine Minute warten und das Fenster erneut öffnen.</string>
     <string name="ota_problem_v12_running">Die Batteriespannung sagt, dass das Auto läuft oder lädt (13 V oder mehr). Nur bei ausgeschaltetem, nicht ladendem Auto aktualisieren.</string>
     <string name="ota_problem_v12_low">Die 12-V-Batteriespannung passt nicht zu einem abgestellten, ausgeschalteten Auto: Nötig sind 12,2 bis 13,0 V (der Adapter hat das Auto gesehen, ein niedrigerer oder fehlender Messwert wird abgelehnt). Motor und Ladegerät nicht laufen lassen; das Update erneut starten, nachdem das Auto eine Weile aus war.</string>
@@ -114,7 +114,7 @@
     <string name="ota_problem_device_aborted">Der Adapter hat das Update beendet (Code %1$s). Prüfen, ob das Auto aus ist, und neu starten.</string>
     <string name="ota_problem_bad_state">Der Adapter ist in einem Zustand, der das nicht erlaubt (Code %1$s). Neu starten und das Fenster erneut öffnen.</string>
     <string name="ota_problem_device_error">Der Adapter meldet Fehler %1$s.</string>
-    <string name="ota_problem_not_paired">Kein Adapter gekoppelt. Zuerst unter Einstellungen, Fahrzeug koppeln.</string>
+    <string name="ota_problem_not_paired">Kein Adapter gekoppelt. Zuerst im Tab Fahrzeugadapter koppeln.</string>
     <string name="ota_problem_bluetooth_off">Bluetooth ist aus.</string>
     <string name="ota_problem_permission">Die Bluetooth-Berechtigung fehlt.</string>
     <string name="ota_problem_connect_failed">Keine Verbindung zum Adapter. Steckt er und ist er in der Nähe?</string>

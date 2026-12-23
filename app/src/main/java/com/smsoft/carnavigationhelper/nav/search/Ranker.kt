@@ -14,11 +14,32 @@ object Ranker {
         else -> 0.0
     }
 
-    /** Up to 40 points, 20 at 10 km, falling towards 0 far away. Without a position 0. */
+    /**
+     * Up to 40 points, 20 at 10 km, falling towards 0 far away. Without a position 0. Towns are searched far away
+     * as often as near, so a "place" row only gets [PLACE_DISTANCE_FACTOR] of it (a street next to the car must not
+     * beat the town the user typed).
+     */
     fun distanceScore(row: PlaceRow, near: RoutePoint?): Double {
         if (near == null) return 0.0
         val km = near.distanceTo(RoutePoint(row.lat, row.lon)) / 1000.0
-        return 40.0 / (1.0 + km / 10.0)
+        val score = 40.0 / (1.0 + km / 10.0)
+        return if (row.kind == "place") score * PLACE_DISTANCE_FACTOR else score
+    }
+
+    const val PLACE_DISTANCE_FACTOR = 0.3
+
+    /** The name is exactly the typed words ("hamburg" for the row "Hamburg"). */
+    fun isWholeName(name: String, queryTokens: List<String>): Boolean =
+        queryTokens.isNotEmpty() && QueryBuilder.tokens(name) == queryTokens
+
+    /** Extra points for a name that is exactly what was typed: a town +40, a POI +15, other rows 0. */
+    fun wholeNameBonus(row: PlaceRow, queryTokens: List<String>): Double {
+        if (!isWholeName(row.name, queryTokens)) return 0.0
+        return when (row.kind) {
+            "place" -> 40.0
+            "poi" -> 15.0
+            else -> 0.0
+        }
     }
 
     fun nameScore(row: PlaceRow, queryTokens: List<String>): Double {
@@ -38,7 +59,8 @@ object Ranker {
     }
 
     fun score(row: PlaceRow, queryTokens: List<String>, near: RoutePoint?): Double =
-        row.importance.toDouble() + nameScore(row, queryTokens) + kindScore(row.kind) + distanceScore(row, near)
+        row.importance.toDouble() + nameScore(row, queryTokens) + wholeNameBonus(row, queryTokens) + kindScore(row.kind) +
+            distanceScore(row, near)
 
     /** The [limit] best rows, best first. Equal scores keep the order of [rows] (stable sort). */
     fun rank(rows: List<PlaceRow>, query: String, near: RoutePoint?, limit: Int = LIMIT): List<PlaceResult> {

@@ -1,15 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- Hintergrund-Download von Regionspaketen (Karten) -->
-    <string name="maps_dl_mobile_title">Karten über mobile Daten laden</string>
-    <string name="maps_dl_mobile_hint">Aus: Karten werden nur über WLAN oder ein anderes ungemessenes Netz geladen. Downloads laufen im Hintergrund weiter und werden von selbst fortgesetzt.</string>
-    <string name="maps_dl_waiting_wifi">Warten auf WLAN. Der Download startet von selbst.</string>
-    <string name="maps_dl_waiting_network">Warten auf eine Netzwerkverbindung. Der Download wird von selbst fortgesetzt.</string>
-    <string name="maps_dl_interrupted">Unterbrochen — wird fortgesetzt, sobald das Auto wach und online ist</string>
+    <string name="maps_dl_mobile_title">Karten über mobile Daten</string>
+    <string name="maps_dl_mobile_hint">Aus: nur WLAN</string>
+    <string name="maps_dl_waiting_wifi">Wartet auf WLAN</string>
+    <string name="maps_dl_waiting_network">Wartet auf Netzwerk</string>
+    <string name="maps_dl_interrupted">Unterbrochen, geht online weiter</string>
     <string name="maps_dl_queued_position">In der Warteschlange (Position %1$d)</string>
     <string name="maps_dl_notif_more">%1$d weitere in der Warteschlange</string>
     <string name="maps_battery_title">Box beim Installieren wach halten</string>
-    <string name="maps_battery_text">Die App unterliegt noch der Akkuoptimierung, daher kann die Box bei einer langen Regionsinstallation einschlafen. Erlaube den Hintergrundbetrieb, damit die Installation weiterläuft.</string>
+    <string name="maps_battery_text">Die Akkuoptimierung kann eine lange Installation stoppen. Hintergrundbetrieb erlauben.</string>
     <string name="maps_battery_button">Einstellungen öffnen</string>
     <string name="maps_battery_later">Nicht jetzt</string>
     <string name="maps_dl_progress">%1$s von %2$s</string>

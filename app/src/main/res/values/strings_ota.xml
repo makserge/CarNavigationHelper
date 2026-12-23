@@ -3,20 +3,20 @@
     <!-- Adapter firmware update over the air (OTA_PROTOCOL.md CONTRACT v3) -->
     <string name="ota_title">Adapter firmware</string>
     <string name="ota_row_title">Adapter firmware</string>
-    <string name="ota_row_hint">Update the CAN adapter over Bluetooth with a signed package.</string>
-    <string name="ota_intro">Updates the firmware of the CAN adapter over Bluetooth. Only packages signed with your own key are accepted: the adapter checks the signature and refuses anything else. Never update while the car is driving.</string>
+    <string name="ota_row_hint">Update over Bluetooth</string>
+    <string name="ota_intro">Only packages signed with your own key are accepted. Never update while driving.</string>
 
     <string name="ota_adapter_title">Adapter</string>
     <string name="ota_check">Check adapter</string>
     <string name="ota_checking">Reading the adapter...</string>
-    <string name="ota_not_checked">The adapter has not been read yet. Tap Check adapter.</string>
+    <string name="ota_not_checked">Not read yet. Tap Check adapter.</string>
     <string name="ota_running_version">Running version: %1$s</string>
     <string name="ota_board">Board: %1$s</string>
     <string name="ota_window_open">Update window: open, about %1$d min left</string>
     <string name="ota_window_closed">Update window: closed</string>
     <string name="ota_on_trial">The running version is on trial and has not confirmed itself yet.</string>
     <string name="ota_window_help_title">Open the update window on the adapter</string>
-    <string name="ota_window_help">The update works only while the update window is open, and it can only be opened on the adapter itself. Plug the adapter in, unplug it again within 60 seconds of powering up, then plug it in a second time. The second start opens the window for 15 minutes. Do not repeat it a third time: a third short power-up deletes the pairing. An adapter with a button: hold the button for 3 seconds. Then tap Check adapter.</string>
+    <string name="ota_window_help">The update works only while the update window is open, and it can only be opened on the adapter itself.\n1. Plug the adapter in.\n2. Unplug it again within 60 seconds of powering up.\n3. Plug it in a second time. The second start opens the window for 15 minutes.\nDo not repeat it a third time: a third short power-up deletes the pairing.\nAn adapter with a button: hold the button for 3 seconds.\nThen tap Check adapter.</string>
 
     <string name="ota_packages_title">Packages</string>
     <string name="ota_no_packages">No package found. Copy a .cnota file into one of the folders below, then tap Rescan.</string>
@@ -41,7 +41,7 @@
     <string name="ota_pkgbad_size_mismatch">The file size does not match its header</string>
     <string name="ota_pkgbad_tx">Can transmit on the CAN bus: never installed over the air</string>
     <string name="ota_pkgbad_flags">Unknown flags in the header</string>
-    <string name="ota_pkgbad_fields">Invalid header fields</string>
+    <string name="ota_pkgbad_fields">Header fields not usable</string>
     <string name="ota_pkgbad_hash">The image does not match its checksum (damaged copy)</string>
     <string name="ota_pkgbad_unreadable">The file can not be read</string>
 
@@ -55,8 +55,8 @@
     <string name="ota_ok">OK</string>
     <string name="ota_ready">Ready to start.</string>
 
-    <string name="ota_blocker_mock">Select the real vehicle adapter and pair it first (Settings, Vehicle).</string>
-    <string name="ota_blocker_not_paired">No adapter is paired. Pair it in Settings, Vehicle first.</string>
+    <string name="ota_blocker_mock">Select the real vehicle adapter and pair it first on the Vehicle adapter tab.</string>
+    <string name="ota_blocker_not_paired">No adapter is paired. Pair it first on the Vehicle adapter tab.</string>
     <string name="ota_blocker_navigating">Not while a navigation or an EV trip is running.</string>
     <string name="ota_blocker_car_active">The vehicle signals say the car is driving or charging.</string>
     <string name="ota_blocker_not_checked">Tap Check adapter first.</string>
@@ -92,7 +92,7 @@
     <string name="ota_result_old_kept">The adapter keeps its old firmware.</string>
 
     <string name="ota_problem_window_closed">The update window is closed or has expired. Open it again on the adapter (plug in, unplug within 60 s and plug in again, or hold the button for 3 s) and start again.</string>
-    <string name="ota_problem_link_not_secure">The Bluetooth link is not secure. Pair the adapter again in Settings, Vehicle.</string>
+    <string name="ota_problem_link_not_secure">The Bluetooth link is not secure. Pair the adapter again on the Vehicle adapter tab.</string>
     <string name="ota_problem_bus_active">The car is awake or the adapter sees CAN bus traffic (gate open or polling). Switch the ignition off, lock the car, wait a minute and open the window again.</string>
     <string name="ota_problem_v12_running">The battery voltage says the car is running or charging (13 V or more). Update only with the car switched off and not charging.</string>
     <string name="ota_problem_v12_low">The 12 V battery voltage does not look like a car that is parked and switched off: between 12.2 and 13.0 V is needed (the adapter has seen the car, so a reading below that, or none, is refused). Do not run the engine or a charger; start the update again after the car has been off for a while.</string>
@@ -114,7 +114,7 @@
     <string name="ota_problem_device_aborted">The adapter ended the update (code %1$s). Check that the car is off and start again.</string>
     <string name="ota_problem_bad_state">The adapter is in a state that does not allow this (code %1$s). Restart it and open the window again.</string>
     <string name="ota_problem_device_error">The adapter reported error %1$s.</string>
-    <string name="ota_problem_not_paired">No adapter is paired. Pair it in Settings, Vehicle first.</string>
+    <string name="ota_problem_not_paired">No adapter is paired. Pair it first on the Vehicle adapter tab.</string>
     <string name="ota_problem_bluetooth_off">Bluetooth is off.</string>
     <string name="ota_problem_permission">The Bluetooth permission is missing.</string>
     <string name="ota_problem_connect_failed">Could not connect to the adapter. Is it plugged in and close by?</string>

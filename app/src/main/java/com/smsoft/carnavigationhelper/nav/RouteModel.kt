@@ -55,6 +55,14 @@ data class Maneuver(
     val exitBranch: String? = null,
     /** Name on the exit sign, null when unknown. */
     val exitName: String? = null,
+    /** Valhalla's short alert ("verbal_transition_alert_instruction", "Turn left."), null when the engine gave none. */
+    val verbalAlert: String? = null,
+    /** Valhalla's succinct text ("verbal_succinct_transition_instruction", "Turn left."), null when the engine gave none. */
+    val verbalSuccinct: String? = null,
+    /** The text of this maneuver already says the next one ("then turn right", "verbal_multi_cue"). */
+    val verbalMultiCue: Boolean = false,
+    /** Lanes of the road before this maneuver (Valhalla `turn_lanes`), left to right; empty when the engine gave none. */
+    val lanes: List<Lane> = emptyList(),
 )
 
 /** A route from a start to a destination. Length and time are totals for all maneuvers. */
@@ -65,6 +73,10 @@ data class Route(
     val durationSeconds: Double,
     /** Posted speed limits along [shape] in meters, empty when unknown. */
     val speedLimits: List<SpeedLimitSegment> = emptyList(),
+    /** From the Valhalla summary: the route uses toll roads, motorways, ferries. */
+    val hasToll: Boolean = false,
+    val hasHighway: Boolean = false,
+    val hasFerry: Boolean = false,
 )
 
 sealed interface RouteResult {
@@ -82,6 +94,13 @@ sealed interface RouteResult {
 /** Calculates routes. The first implementation is Valhalla, offline on the phone. */
 interface RoutingEngine {
     suspend fun route(from: RoutePoint, to: RoutePoint, language: NavLanguage): RouteResult
+
+    /**
+     * A route that starts in the direction [heading] (degrees clockwise from north) the car is driving; null = no heading.
+     * Engines that cannot use a heading ignore it.
+     */
+    suspend fun route(from: RoutePoint, to: RoutePoint, language: NavLanguage, heading: Float?): RouteResult =
+        route(from, to, language)
 
     /**
      * A route that avoids [avoid] (a closed stretch). Engines that cannot do it answer Failed, never the unchanged route.

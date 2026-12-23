@@ -61,7 +61,7 @@ class PlayerFixesRulesTest {
     @Test
     fun targetVolumeIsUserVolumeOrDucked() {
         assertEquals(0.8f, PlaybackRules.targetVolume(0.8f, false), 0.0001f)
-        assertEquals(0.16f, PlaybackRules.targetVolume(0.8f, true), 0.0001f)
+        assertEquals(0.24f, PlaybackRules.targetVolume(0.8f, true), 0.0001f)
     }
 
     // ---- PLAYER-8: an end report of a replaced stream is ignored

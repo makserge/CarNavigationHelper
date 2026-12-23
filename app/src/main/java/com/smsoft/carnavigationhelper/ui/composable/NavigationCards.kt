@@ -51,6 +51,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -81,6 +82,9 @@ import androidx.compose.ui.unit.sp
 import com.smsoft.carnavigationhelper.R
 import com.smsoft.carnavigationhelper.nav.ArrowKind
 import com.smsoft.carnavigationhelper.nav.ExitSigns
+import com.smsoft.carnavigationhelper.nav.Lane
+import com.smsoft.carnavigationhelper.nav.LaneDirection
+import com.smsoft.carnavigationhelper.nav.LaneGuidance
 import com.smsoft.carnavigationhelper.nav.LayoutMode
 import com.smsoft.carnavigationhelper.nav.Maneuver
 import com.smsoft.carnavigationhelper.nav.ManeuverArrow
@@ -102,6 +106,7 @@ import com.smsoft.carnavigationhelper.nav.ev.EvNotice
 import com.smsoft.carnavigationhelper.nav.ev.EvPhase
 import com.smsoft.carnavigationhelper.nav.ev.EvSpeech
 import com.smsoft.carnavigationhelper.nav.ev.EvTripState
+import com.smsoft.carnavigationhelper.nav.ev.isReplanPill
 import com.smsoft.carnavigationhelper.nav.events.ClosureStatus
 import com.smsoft.carnavigationhelper.nav.events.RoadEventType
 import com.smsoft.carnavigationhelper.nav.events.EventMarkerIcon
@@ -276,6 +281,8 @@ fun TurnCard(
     streetLines: Int = 1,
     /** The maneuver right after this one, null for no "then" row. */
     following: ManeuverArrow.Following? = null,
+    /** Lanes of the road before the maneuver (already filtered by [LaneGuidance.visible]); null for no lane row. */
+    lanes: List<Lane>? = null,
 ) {
     val colors = turnCardColors()
     val s = metrics.scale
@@ -340,6 +347,10 @@ fun TurnCard(
                         }
                     }
                 }
+            }
+            if (lanes != null) {
+                Box(Modifier.fillMaxWidth().height(1.dp).background(colors.strip))
+                LaneRow(lanes, metrics, Modifier.height((NavLayout.laneRowHeightDp(metrics) - 1f).dp))
             }
             if (following != null) {
                 Box(Modifier.fillMaxWidth().height(1.dp).background(colors.strip))
@@ -526,9 +537,7 @@ private fun NoticePill(ui: NoticeUi, metrics: NavMetrics, modifier: Modifier = M
 }
 
 private fun evReplanNotice(ev: EvTripState?): EvNotice? =
-    ev?.takeIf { it.phase == EvPhase.NAVIGATING }?.notices?.firstOrNull {
-        it == EvNotice.REPLANNED_SOC || it == EvNotice.REPLANNED_ROUTE || it == EvNotice.REPLAN_FAILED
-    }
+    ev?.takeIf { it.phase == EvPhase.NAVIGATING }?.notices?.firstOrNull { it.isReplanPill }
 
 /** True when the EV trip has a line to show: the next charging stop, a replan notice or the stop itself. */
 private fun evHasLine(ev: EvTripState?): Boolean =
@@ -623,6 +632,7 @@ fun NavigationOverlay(
     events: List<RouteEvent>,
     muted: Boolean,
     onToggleMute: () -> Unit,
+    onMarkQuiet: () -> Unit = {},
     onPlayer: () -> Unit,
     onCollapse: () -> Unit,
     /** The loaded track, null when the informer is off or nothing is loaded. */
@@ -666,9 +676,11 @@ fun NavigationOverlay(
     // shows while the camera follows the car
     val roadName = state.route.maneuvers.getOrNull(nav.maneuverIndex - 1)?.streetNames?.firstOrNull { it.isNotBlank() }
         ?.takeIf { !nav.offRoute && !followPaused }
+    val laneHint = LaneGuidance.visible(state.maneuver, nav.distanceToManeuverMeters, nav.offRoute)
     val slots = NavLayout.navSlots(
         mode, screen,
         NavWants(
+            lanes = laneHint != null,
             then = following != null, notice = notice != null, informer = nowPlaying != null,
             streetLines = if (nav.offRoute) 1 else turnStreetLines(state.maneuver, metrics),
             roadName = roadName != null,
@@ -687,7 +699,10 @@ fun NavigationOverlay(
         if (showTurnColumn) {
             Slot(slots.turnCard) {
                 if (nav.offRoute) ReroutingCard(metrics)
-                else TurnCard(nav, state.maneuver, metrics, streetLines = slots.streetLines, following = following.takeIf { slots.thenRow != null })
+                else TurnCard(
+                    nav, state.maneuver, metrics, streetLines = slots.streetLines, following = following.takeIf { slots.thenRow != null },
+                    lanes = laneHint.takeIf { slots.laneRow != null },
+                )
             }
             val noticeSlot = slots.noticePill
             if (noticeSlot != null && notice != null) Slot(noticeSlot) { NoticePill(notice, metrics) }
@@ -700,7 +715,10 @@ fun NavigationOverlay(
             if (nowPlaying != null) {
                 // The touch area is at least 48 dp high, the pill inside keeps its height
                 val grow = ((NavLayout.MAP_MIN_TOUCH_DP - rect.height) / 2f).coerceAtLeast(0f)
-                Slot(RectDp(rect.left, rect.top - grow, rect.right, rect.bottom + grow), contentAlignment = Alignment.Center) {
+                // Width change at the trip start: from the idle width (never wider than the room), centred in the room
+                val w = rememberAnimatedSongWidth(rect.width, minOf(metrics.informerMaxWidthDp, rect.width))
+                val cx = (rect.left + rect.right) / 2f
+                Slot(RectDp(cx - w / 2f, rect.top - grow, cx + w / 2f, rect.bottom + grow), contentAlignment = Alignment.Center) {
                     NowPlayingInformer(nowPlaying, metrics, onPlayer)
                 }
             }
@@ -726,7 +744,8 @@ fun NavigationOverlay(
                 EtaBar(
                     nav, showArrival, metrics, widthDp = slots.eta.width,
                     onOpen = { menu = MenuMode.MENU },
-                    song = nowPlaying.takeIf { wide }, songWidthDp = slots.informer?.width ?: 0f, onPlayer = onPlayer,
+                    song = nowPlaying.takeIf { wide }, songWidthDp = slots.informer?.width ?: 0f, songFromDp = metrics.informerMaxWidthDp,
+                    onPlayer = onPlayer,
                 )
             }
         }
@@ -760,6 +779,7 @@ fun NavigationOverlay(
             showEventLine = menuEventLine,
             muted = muted,
             onToggleMute = onToggleMute,
+            onMarkQuiet = onMarkQuiet,
             onPlayer = onPlayer,
             onCollapse = onCollapse,
             columnButtons = slots.buttonCount,
@@ -804,6 +824,8 @@ private fun EtaBar(
     onOpen: () -> Unit,
     song: NowPlayingUi? = null,
     songWidthDp: Float = 0f,
+    /** Width of the song part without a trip; the part grows from it to [songWidthDp] when the bar appears. */
+    songFromDp: Float = songWidthDp,
     onPlayer: () -> Unit = {},
 ) {
     val colors = cardColors()
@@ -814,11 +836,13 @@ private fun EtaBar(
     val button = (metrics.etaHeightDp - 2 * pad).coerceAtLeast(32f)
     val gap = 9f * s
     val showSong = song != null && songWidthDp > 0f
-    // The song part is the slot of the layout: half of the screen width, up to the right end of the bar
-    val songPart = if (showSong) songWidthDp else 0f
+    // The song part is the slot of the layout: all the room the trip elements leave (SongInformerWidth), up to the right end of the bar
+    val songTarget = if (showSong) songWidthDp else 0f
+    // The text sizes are fitted to the final width; only the song part animates (the trip values are clipped meanwhile)
+    val songPart = if (showSong) rememberAnimatedSongWidth(songTarget, minOf(songFromDp, songTarget)) else 0f
     val fit = NavLayout.fitEta(
         texts.values,
-        widthDp - songPart - pad - button - 2 * gap - pad,
+        widthDp - songTarget - pad - button - 2 * gap - pad,
         metrics.etaPrimaryTextDp.roundToInt(), metrics.etaSecondaryTextDp.roundToInt(), gap,
         minSp = (NavLayout.MAP_MIN_TEXT_SP * metrics.scale * metrics.textFactor).roundToInt(),
     )
@@ -834,6 +858,7 @@ private fun EtaBar(
                 Modifier
                     .weight(1f)
                     .fillMaxHeight()
+                    .clipToBounds()
                     .clickable(role = Role.Button, onClick = onOpen)
                     .semantics(mergeDescendants = true) { contentDescription = cd }
                     .padding(start = pad.dp, end = pad.dp),
@@ -1022,6 +1047,7 @@ private fun NavMenuPanel(
     showEventLine: Boolean,
     muted: Boolean,
     onToggleMute: () -> Unit,
+    onMarkQuiet: () -> Unit = {},
     onPlayer: () -> Unit,
     onCollapse: () -> Unit,
     /** How many of settings, player and minimise the button column shows (three unless the screen is too low). */
@@ -1167,6 +1193,11 @@ private fun NavMenuPanel(
                                 )
                             }
                         }
+                        // Audio test (2026-12-10): marks the last prompt as too quiet in the audio log
+                        MenuTile(
+                            Icons.Default.Warning, stringResource(R.string.mark_quiet), stringResource(R.string.mark_quiet), metrics,
+                            onClick = { onMarkQuiet() }, modifier = Modifier.fillMaxWidth(),
+                        )
                         // Settings, player and minimise are in the button column at the right edge. Only on a screen
                         // too low for all three the missing ones are here, so they stay reachable (column order:
                         // settings, player, minimise)
@@ -1714,4 +1745,88 @@ private fun DrawScope.drawArrow(kind: ArrowKind, exitCount: Int, color: Color, b
             head(o(50f, 34f), 0f, -1f)
         }
     }
+}
+
+
+/**
+ * The lane row of the turn card: one cell per lane, left to right, arrows of the lane's directions. The recommended lane has a lighter cell and white
+ * arrows (the arrow the route follows in white, the others dimmed), an allowed lane white arrows at 70 %, a wrong lane grey arrows. The card is black by day
+ * and by night, so one palette serves both. Cells shrink to fit and the row is not drawn when they would be under 24 dp.
+ */
+@Composable
+private fun LaneRow(lanes: List<Lane>, metrics: NavMetrics, modifier: Modifier = Modifier) {
+    val colors = turnCardColors()
+    val s = metrics.scale
+    val cd = stringResource(R.string.navui_lanes_cd, LaneGuidance.usable(lanes).joinToString(", "), lanes.size)
+    androidx.compose.foundation.layout.BoxWithConstraints(modifier.fillMaxWidth().clearAndSetSemantics { contentDescription = cd }, contentAlignment = Alignment.Center) {
+        val cell = NavLayout.laneCellDp(lanes.size, maxWidth.value - 16f * s, s) ?: return@BoxWithConstraints
+        Row(horizontalArrangement = Arrangement.spacedBy((4f * s).dp), verticalAlignment = Alignment.CenterVertically) {
+            for (lane in lanes) {
+                val bg = if (lane.recommended) colors.strip else Color.Transparent
+                Canvas(Modifier.size(cell.dp, (NavLayout.laneRowHeightDp(metrics) - 6f * s).dp).background(bg, RoundedCornerShape((6f * s).dp))) {
+                    drawLaneArrows(lane, Color.White)
+                }
+            }
+        }
+    }
+}
+
+private val LaneWrongGrey = Color(0xFF6B7480)
+
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawLaneArrows(lane: Lane, white: Color) {
+    val base = when {
+        lane.recommended -> white
+        lane.allowed -> white.copy(alpha = 0.7f)
+        else -> LaneWrongGrey
+    }
+    val stroke = (size.width * 0.09f).coerceAtLeast(2f)
+    val dirs = lane.directions.filter { it != LaneDirection.NONE }
+    // The route's arrow last, so it is on top; the other arrows of a recommended lane are dimmed
+    for (d in dirs.sortedBy { if (it == lane.useDirection) 1 else 0 }) {
+        val color = if (lane.recommended && lane.useDirection != null && d != lane.useDirection) white.copy(alpha = 0.45f) else base
+        drawLaneArrow(d, color, stroke, size.width, size.height)
+    }
+}
+
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawLaneArrow(d: LaneDirection, color: Color, stroke: Float, w: Float, h: Float) {
+    val cx = w / 2f
+    val bottom = h * 0.86f
+    val mid = h * 0.52f
+    val len = h * 0.36f
+    val path = androidx.compose.ui.graphics.Path()
+    val tipX: Float
+    val tipY: Float
+    val angle: Double
+    if (d == LaneDirection.REVERSE) {
+        // A U: up on the right, over, down on the left
+        path.moveTo(cx + w * 0.14f, bottom)
+        path.lineTo(cx + w * 0.14f, h * 0.36f)
+        path.quadraticTo(cx + w * 0.14f, h * 0.16f, cx, h * 0.16f)
+        path.quadraticTo(cx - w * 0.14f, h * 0.16f, cx - w * 0.14f, h * 0.36f)
+        tipX = cx - w * 0.14f; tipY = h * 0.46f; angle = 180.0
+    } else {
+        val a = Math.toRadians(d.angleDeg.toDouble())
+        path.moveTo(cx, bottom)
+        if (d == LaneDirection.THROUGH) {
+            tipX = cx; tipY = h * 0.14f
+            path.lineTo(tipX, tipY)
+        } else {
+            path.lineTo(cx, mid)
+            tipX = cx + (Math.sin(a) * len).toFloat(); tipY = mid - (Math.cos(a) * len).toFloat()
+            path.lineTo(tipX, tipY)
+        }
+        angle = d.angleDeg.toDouble()
+    }
+    drawPath(path, color, style = androidx.compose.ui.graphics.drawscope.Stroke(width = stroke, cap = androidx.compose.ui.graphics.StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round))
+    // Arrow head at the tip, pointing along [angle] (0 = up)
+    val r = Math.toRadians(angle)
+    val hl = stroke * 2.6f
+    val dx = Math.sin(r).toFloat(); val dy = -Math.cos(r).toFloat()
+    val head = androidx.compose.ui.graphics.Path().apply {
+        moveTo(tipX + dx * hl * 0.6f, tipY + dy * hl * 0.6f)
+        lineTo(tipX - dx * hl * 0.4f - dy * hl * 0.6f, tipY - dy * hl * 0.4f + dx * hl * 0.6f)
+        lineTo(tipX - dx * hl * 0.4f + dy * hl * 0.6f, tipY - dy * hl * 0.4f - dx * hl * 0.6f)
+        close()
+    }
+    drawPath(head, color)
 }

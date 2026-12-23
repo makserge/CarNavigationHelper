@@ -1,7 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="trips_upload_switch">Upload trips to Home Assistant</string>
-    <string name="trips_upload_hint">Set the sync server address and token first.</string>
-    <string name="trips_status">Trips waiting: %1$d. Last upload: %2$s</string>
+    <string name="trips_upload_switch">Upload trips</string>
+    <string name="trips_upload_hint">Set address and token first.</string>
+    <string name="trips_status">Waiting: %1$d · last upload: %2$s</string>
     <string name="trips_never">never</string>
+    <string name="vehicle_export_switch">Send vehicle values to Home Assistant</string>
+    <string name="vehicle_export_what">Battery, power, speed and temperatures, sampled while the car data is live and uploaded on the home Wi-Fi. Needs add-on 0.0.11 or later.</string>
+    <string name="vehicle_export_status">Queued rows: %1$d · last upload: %2$s</string>
+    <string name="vehicle_export_unauthorized">The add-on refused the token.</string>
+    <string name="vehicle_export_not_supported">The add-on has no vehicle API yet: update it.</string>
+    <string name="vehicle_export_retry">The last upload failed, it is tried again.</string>
 </resources>

@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="settings_buildings_3d">3D-Gebäude anzeigen</string>
-    <string name="use_current_location_home">Aktuellen Standort als Zuhause nutzen</string>
-    <string name="use_current_location_work">Aktuellen Standort als Arbeit nutzen</string>
-    <string name="location_permission_needed">Für den aktuellen Standort wird die Standortberechtigung benötigt.</string>
+    <string name="settings_buildings_3d">3D-Gebäude</string>
+    <string name="use_current_location_home">Zuhause hier setzen</string>
+    <string name="use_current_location_work">Arbeit hier setzen</string>
+    <string name="location_permission_needed">Standortberechtigung nötig.</string>
     <string name="location_unavailable">Noch kein Standort verfügbar. Bitte im Freien erneut versuchen.</string>
-    <string name="home_work_not_set">Zuhause und Arbeit oben festlegen, dann erscheinen die Schaltflächen „Nach Hause“ und „Zur Arbeit“. Bis dahin bleiben sie verborgen und der Start-Countdown läuft nicht.</string>
+    <string name="home_work_not_set">Ohne Zuhause und Arbeit bleiben „Nach Hause“, „Zur Arbeit“ und der Start-Countdown aus.</string>
 </resources>

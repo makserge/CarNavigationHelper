@@ -76,6 +76,16 @@ class AnnounceDiagLog private constructor(context: Context) {
         write(AnnounceDiag.event(timeText(), text))
     }
 
+    /** "That one was quiet": the owner marks it while driving (button of the navigation menu); the line sits next to the prompt lines. */
+    fun markQuiet() {
+        val vol = try {
+            "${audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)}/${audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)}"
+        } catch (_: Exception) {
+            "-"
+        }
+        event("MARK quiet: the last prompt was too quiet (boxVol=$vol)")
+    }
+
     fun prompt(d: PromptDiag) {
         logSessionOnce()
         write(AnnounceDiag.line(d))
@@ -100,6 +110,9 @@ class AnnounceDiagLog private constructor(context: Context) {
         if (sessionLogged) return
         sessionLogged = true
         val stamp = timeText()
+        // The wall clock of the box can be wrong at start: the monotonic stamp orders lines across sessions
+        val elapsed = android.os.SystemClock.elapsedRealtime()
+        val app = appVersion()
         try {
             // getprop is a process start: off the caller's thread
             writer.execute {
@@ -109,13 +122,20 @@ class AnnounceDiagLog private constructor(context: Context) {
                         AnnounceDiag.event(
                             stamp,
                             "session model=${android.os.Build.MODEL} sdk=${android.os.Build.VERSION.SDK_INT} dev=${devicesText().ifEmpty { "-" }} " +
-                                "flingerStandby=${standby ?: "?"}ms nonStop=${BassOutput.nonStopApplied ?: "-"} format=${DiagFormat.VERSION}",
+                                "flingerStandby=${standby ?: "?"}ms nonStop=${BassOutput.nonStopApplied ?: "-"} format=${DiagFormat.VERSION} app=$app elapsed=${elapsed}ms",
                         ),
                     )
                 }
             }
         } catch (_: Exception) {
         }
+    }
+
+    // BuildConfig is off: the version comes from the package manager
+    private fun appVersion(): String = try {
+        appContext.packageManager.getPackageInfo(appContext.packageName, 0).versionName.orEmpty().ifEmpty { "?" }
+    } catch (_: Exception) {
+        "?"
     }
 
     private fun readProp(name: String): String? = try {

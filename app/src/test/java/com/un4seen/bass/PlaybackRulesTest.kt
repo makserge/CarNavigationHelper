@@ -326,4 +326,39 @@ class PlaybackRulesTest {
         guard.update(true)
         assertEquals(2, registrations)
     }
+
+    @Test
+    fun aDuckIsClearedWhenTheFocusIsGivenBack() {
+        // No AUDIOFOCUS_GAIN follows an abandon: the flag must not stay set until the next prompt ends
+        assertFalse(PlaybackRules.duckAfterAbandon(true))
+        assertFalse(PlaybackRules.duckAfterAbandon(false))
+    }
+
+    // ---- Which songs are measured ahead
+
+    @Test
+    fun withoutShuffleTheLoadedSongAndTheNextOnesOfTheQueueAreMeasured() {
+        assertEquals(listOf(5, 6, 7, 8), PlaybackRules.measureOrder(5, 100, shuffle = false, shuffleNextIndex = null, ahead = 3))
+        // The shuffle index means nothing without shuffle
+        assertEquals(listOf(5, 6, 7, 8), PlaybackRules.measureOrder(5, 100, shuffle = false, shuffleNextIndex = 42, ahead = 3))
+        assertEquals(listOf(98, 99), PlaybackRules.measureOrder(98, 100, shuffle = false, shuffleNextIndex = null, ahead = 3))
+        assertEquals(listOf(99), PlaybackRules.measureOrder(99, 100, shuffle = false, shuffleNextIndex = null, ahead = 3))
+    }
+
+    @Test
+    fun withShuffleTheSongThatReallyPlaysNextComesRightAfterTheLoadedOne() {
+        assertEquals(listOf(5, 42), PlaybackRules.measureOrder(5, 100, shuffle = true, shuffleNextIndex = 42, ahead = 3))
+        assertEquals(listOf(5, 0), PlaybackRules.measureOrder(5, 100, shuffle = true, shuffleNextIndex = 0, ahead = 3))
+        // The end of the play order, or an index that is not in the queue
+        assertEquals(listOf(5), PlaybackRules.measureOrder(5, 100, shuffle = true, shuffleNextIndex = null, ahead = 3))
+        assertEquals(listOf(5), PlaybackRules.measureOrder(5, 100, shuffle = true, shuffleNextIndex = 100, ahead = 3))
+        assertEquals(listOf(5), PlaybackRules.measureOrder(5, 100, shuffle = true, shuffleNextIndex = 5, ahead = 3))
+    }
+
+    @Test
+    fun nothingIsMeasuredWithoutALoadedSong() {
+        assertEquals(emptyList<Int>(), PlaybackRules.measureOrder(0, 0, shuffle = false, shuffleNextIndex = null, ahead = 3))
+        assertEquals(emptyList<Int>(), PlaybackRules.measureOrder(7, 3, shuffle = true, shuffleNextIndex = 1, ahead = 3))
+        assertEquals(emptyList<Int>(), PlaybackRules.measureOrder(-1, 3, shuffle = false, shuffleNextIndex = null, ahead = 3))
+    }
 }

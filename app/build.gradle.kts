@@ -14,8 +14,9 @@ android {
         applicationId = "com.smsoft.carnavigationhelper"
         minSdk = libs.versions.min.sdk.get().toInt()
         targetSdk = libs.versions.target.sdk.get().toInt()
-        versionCode = 1
-        versionName = "1.0"
+        // Raised with every test build so the box shows which one is installed (Android app info and the About page)
+        versionCode = 2026122101
+        versionName = "2026-12-21a"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

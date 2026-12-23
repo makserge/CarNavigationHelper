@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -18,7 +20,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.RestartAlt
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -41,6 +45,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineHeightStyle
@@ -51,10 +56,12 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.smsoft.carnavigationhelper.R
 import com.smsoft.carnavigationhelper.audio.Equalizer
+import android.media.AudioManager
+import android.os.SystemClock
+import androidx.compose.runtime.LaunchedEffect
 import com.smsoft.carnavigationhelper.audio.MusicSound
 import com.smsoft.carnavigationhelper.audio.MusicSoundRules
 import com.smsoft.carnavigationhelper.nav.MusicDuck
-import com.smsoft.carnavigationhelper.nav.PromptOutputMode
 import com.smsoft.carnavigationhelper.nav.VoiceGain
 import com.smsoft.carnavigationhelper.ui.screen.settings.LocalSettingsPaneHeight
 import com.smsoft.carnavigationhelper.ui.screen.settings.SettingsTabs
@@ -65,12 +72,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.core.content.FileProvider
-import com.smsoft.carnavigationhelper.audio.AudioPathTestRunner
-import com.smsoft.carnavigationhelper.audio.PathTestPlan
 import com.smsoft.carnavigationhelper.diag.AnnounceDiagLog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 
@@ -87,17 +93,22 @@ internal fun MusicSoundSection(viewModel: SettingsViewModel) {
         Math.round((balanceDrag ?: balanceStored.toFloat()) / MusicSoundRules.BALANCE_STEP) * MusicSoundRules.BALANCE_STEP
     )
 
+    // The box's media volume, refreshed twice a second
+    val context = LocalContext.current
+    var boxVolume by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    LaunchedEffect(Unit) {
+        val audioManager = context.getSystemService(AudioManager::class.java)
+        while (true) {
+            boxVolume = audioManager?.let { it.getStreamVolume(AudioManager.STREAM_MUSIC) to it.getStreamMaxVolume(AudioManager.STREAM_MUSIC) }
+            delay(500)
+        }
+    }
+
     SettingsHeader(stringResource(R.string.audio_music_title))
-    Text(
-        stringResource(R.string.audio_music_description),
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-        Column(Modifier.weight(1f)) {
-            SliderSetting(
+    // Side by side only on a wide screen (car); a phone gets them one under the other at full width
+    val gainSlider: @Composable () -> Unit = {
+            SliderRow(
                 title = stringResource(R.string.audio_gain_title),
-                description = stringResource(R.string.audio_gain_description),
                 valueText = stringResource(R.string.audio_db_value, Equalizer.formatDb(gainShown).removePrefix("+")),
                 value = gainShown.toFloat(),
                 range = MusicSoundRules.MIN_GAIN_DB.toFloat()..MusicSoundRules.MAX_GAIN_DB.toFloat(),
@@ -108,11 +119,14 @@ internal fun MusicSoundSection(viewModel: SettingsViewModel) {
                     if (v != null) scope.launch { viewModel.setMusicGainDb(v.toDouble()); gainDrag = null }
                 },
             )
-        }
-        Column(Modifier.weight(1f)) {
-            SliderSetting(
+            val volume = boxVolume
+            if (volume != null && volume.first < volume.second) {
+                SettingsDescription(stringResource(R.string.audio_box_volume_hint, volume.first, volume.second))
+            }
+    }
+    val balanceSlider: @Composable () -> Unit = {
+            SliderRow(
                 title = stringResource(R.string.audio_balance_title),
-                description = stringResource(R.string.audio_balance_description),
                 valueText = when {
                     balanceShown < 0 -> stringResource(R.string.audio_balance_left, -balanceShown)
                     balanceShown > 0 -> stringResource(R.string.audio_balance_right, balanceShown)
@@ -129,7 +143,15 @@ internal fun MusicSoundSection(viewModel: SettingsViewModel) {
                     if (v != null) scope.launch { viewModel.setMusicBalance(Math.round(v)); balanceDrag = null }
                 },
             )
+    }
+    if (isWideSettings()) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+            Column(Modifier.weight(1f)) { gainSlider() }
+            Column(Modifier.weight(1f)) { balanceSlider() }
         }
+    } else {
+        gainSlider()
+        balanceSlider()
     }
     EqualizerSection(viewModel, sound)
 }
@@ -142,7 +164,8 @@ private fun EqualizerSection(viewModel: SettingsViewModel, sound: MusicSound) {
     val bands = dragged ?: sound.bandsDb
     val selectedPreset = Equalizer.presetOf(bands)
 
-    // The title and the on/off switch share one line, so the whole equaliser fits the 448 dp high car screen
+    // The heading and the on/off switch share one line, so the whole equaliser fits the 448 dp high car screen.
+    // The switch text is only the content description
     val switchCd = stringResource(R.string.audio_eq_switch)
     Row(
         Modifier.fillMaxWidth().height(SettingsTabs.MIN_ROW_DP.dp),
@@ -150,44 +173,48 @@ private fun EqualizerSection(viewModel: SettingsViewModel, sound: MusicSound) {
     ) {
         Text(
             stringResource(R.string.audio_eq_title),
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.weight(1f).padding(end = SettingsDimens.TextEnd).semantics { heading() },
             style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.primary,
         )
-        Text(switchCd, modifier = Modifier.padding(end = 16.dp))
         Switch(
             modifier = Modifier.semantics { contentDescription = switchCd },
             checked = sound.eqEnabled,
             onCheckedChange = { scope.launch { viewModel.setMusicEqEnabled(it) } },
         )
     }
+    // Preset: one menu button (the current preset or "Custom"), Reset beside it: one row on every screen
+    var menuOpen by remember { mutableStateOf(false) }
     Row(
-        Modifier.fillMaxWidth().height(SettingsTabs.MIN_ROW_DP.dp).horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        Modifier.fillMaxWidth().padding(vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Equalizer.Preset.entries.forEach { preset ->
-            FilterChip(
-                modifier = Modifier.heightIn(min = 56.dp),
-                selected = preset == selectedPreset,
+        Box(Modifier.weight(1f)) {
+            SettingsButton(
+                text = stringResource(selectedPreset?.let(::presetTitle) ?: R.string.audio_eq_preset_custom),
+                icon = Icons.Default.ArrowDropDown,
                 enabled = sound.eqEnabled,
-                onClick = { scope.launch { viewModel.setMusicEqBands(preset.bands) } },
-                label = { Text(stringResource(presetTitle(preset))) },
-                // The chosen preset is filled as the selected tab is: clear on the day and on the night colours
-                colors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = MaterialTheme.colorScheme.primary,
-                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
-                ),
+                modifier = Modifier.fillMaxWidth(),
+                onClick = { menuOpen = true },
             )
+            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                Equalizer.Preset.entries.forEach { preset ->
+                    DropdownMenuItem(
+                        text = { Text(stringResource(presetTitle(preset)), style = MaterialTheme.typography.bodyLarge) },
+                        modifier = Modifier.heightIn(min = 56.dp),
+                        onClick = { menuOpen = false; scope.launch { viewModel.setMusicEqBands(preset.bands) } },
+                    )
+                }
+            }
         }
         val resetCd = stringResource(R.string.audio_reset_cd)
-        OutlinedButton(
-            modifier = Modifier.heightIn(min = 56.dp).semantics { contentDescription = resetCd },
+        SettingsButton(
+            text = stringResource(R.string.audio_reset),
+            icon = Icons.Default.RestartAlt,
+            modifier = Modifier.semantics { contentDescription = resetCd },
             onClick = { scope.launch { viewModel.resetMusicSound() } },
-        ) {
-            Icon(Icons.Default.RestartAlt, contentDescription = null)
-            Text(stringResource(R.string.audio_reset), modifier = Modifier.padding(start = 8.dp))
-        }
+        )
     }
     // The visible height of the pane; outside of a pane the screen less the pane title
     val paneHeight = LocalSettingsPaneHeight.current.takeIf { it.isSpecified }?.value
@@ -200,20 +227,26 @@ private fun EqualizerSection(viewModel: SettingsViewModel, sound: MusicSound) {
         lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None),
     )
     BoxWithConstraints(Modifier.fillMaxWidth().padding(top = SettingsTabs.EQ_GAP_DP.dp)) {
-        val columnWidth = SettingsTabs.eqColumnWidthDp(maxWidth.value, Equalizer.BAND_COUNT).dp
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
-            Equalizer.FREQUENCIES_HZ.forEachIndexed { i, freq ->
-                val value = bands.getOrElse(i) { 0.0 }
-                val label = Equalizer.label(freq)
+        val narrow = maxWidth < 500.dp
+        // Phone: five sliders, each moves two neighbouring bands together (62, 250, 1k, 4k, 16k)
+        val bandStyle = labelStyle
+        val groups = if (narrow) 5 else Equalizer.BAND_COUNT
+        val per = Equalizer.BAND_COUNT / groups
+        val columnWidth = if (narrow) maxWidth / groups else SettingsTabs.eqColumnWidthDp(maxWidth.value, Equalizer.BAND_COUNT).dp
+        Row(if (narrow) Modifier.fillMaxWidth() else Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+            for (g in 0 until groups) {
+                val idx = (g * per until (g + 1) * per).toList()
+                val value = idx.map { bands.getOrElse(it) { 0.0 } }.average()
+                val label = Equalizer.label(Equalizer.FREQUENCIES_HZ[idx.last()])
                 Column(Modifier.width(columnWidth), horizontalAlignment = Alignment.CenterHorizontally) {
                     // Which band it is, then its value: both above the slider, in sight with it
                     Box(Modifier.height(labelHeight), contentAlignment = Alignment.Center) {
-                        Text(label, style = labelStyle, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                        Text(label, style = bandStyle, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                     }
                     Box(Modifier.height(labelHeight), contentAlignment = Alignment.Center) {
                         Text(
                             Equalizer.formatDb(value),
-                            style = labelStyle,
+                            style = bandStyle,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             color = if (sound.eqEnabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -225,7 +258,7 @@ private fun EqualizerSection(viewModel: SettingsViewModel, sound: MusicSound) {
                         trackHeight = trackHeight,
                         cd = stringResource(R.string.audio_eq_band_cd, label, Equalizer.formatDb(value)),
                         onChange = { v ->
-                            dragged = Equalizer.normalize(bands).toMutableList().also { it[i] = v }
+                            dragged = Equalizer.normalize(bands).toMutableList().also { list -> idx.forEach { list[it] = v } }
                         },
                         onFinished = {
                             val done = dragged
@@ -240,9 +273,17 @@ private fun EqualizerSection(viewModel: SettingsViewModel, sound: MusicSound) {
 
 private fun presetTitle(preset: Equalizer.Preset): Int = when (preset) {
     Equalizer.Preset.FLAT -> R.string.audio_eq_preset_flat
-    Equalizer.Preset.BASS_BOOST -> R.string.audio_eq_preset_bass
-    Equalizer.Preset.VOCAL -> R.string.audio_eq_preset_vocal
-    Equalizer.Preset.LOUDNESS -> R.string.audio_eq_preset_loudness
+    Equalizer.Preset.CLASSICAL -> R.string.audio_eq_preset_classical
+    Equalizer.Preset.DANCE -> R.string.audio_eq_preset_dance
+    Equalizer.Preset.FOLK -> R.string.audio_eq_preset_folk
+    Equalizer.Preset.HEAVY_METAL -> R.string.audio_eq_preset_metal
+    Equalizer.Preset.HIP_HOP -> R.string.audio_eq_preset_hiphop
+    Equalizer.Preset.JAZZ -> R.string.audio_eq_preset_jazz
+    Equalizer.Preset.POP -> R.string.audio_eq_preset_pop
+    Equalizer.Preset.ROCK -> R.string.audio_eq_preset_rock
+    Equalizer.Preset.FULL_BASS -> R.string.audio_eq_preset_full_bass
+    Equalizer.Preset.FULL_TREBLE -> R.string.audio_eq_preset_full_treble
+    Equalizer.Preset.FULL_BASS_TREBLE -> R.string.audio_eq_preset_full_bass_treble
 }
 
 // A vertical slider for one band: -12 dB at the bottom, +12 dB at the top, the bar grows from the 0 dB line. A drag
@@ -263,10 +304,10 @@ private fun VerticalBandSlider(
     val zero = MaterialTheme.colorScheme.onSurfaceVariant
     val range = Equalizer.MAX_DB - Equalizer.MIN_DB
     // The thumb never leaves the box: the usable height is the box minus the thumb
-    val thumbRadius = 14.dp
+    val thumbRadius = 11.dp
     Box(
         Modifier
-            .width(SettingsTabs.MIN_ROW_DP.dp)
+            .fillMaxWidth()
             .height(trackHeight)
             .semantics { contentDescription = cd }
             .pointerInput(enabled) {
@@ -306,7 +347,7 @@ private fun VerticalBandSlider(
             drawRoundRect(track, Offset(cx - w / 2, pad), Size(w, usable), CornerRadius(w / 2, w / 2))
             val y0 = yOf(0.0)
             val yv = yOf(value)
-            drawLine(zero, Offset(cx - 14.dp.toPx(), y0), Offset(cx + 14.dp.toPx(), y0), strokeWidth = 2.dp.toPx())
+            drawLine(zero, Offset(cx - 11.dp.toPx(), y0), Offset(cx + 11.dp.toPx(), y0), strokeWidth = 2.dp.toPx())
             val top = minOf(y0, yv)
             drawRoundRect(active, Offset(cx - w / 2, top), Size(w, kotlin.math.abs(yv - y0)), CornerRadius(w / 2, w / 2))
             drawCircle(active, radius = pad, center = Offset(cx, yv))
@@ -321,7 +362,7 @@ internal fun VoiceGainSection(viewModel: SettingsViewModel) {
     val stored by viewModel.voiceGainDb.collectAsStateWithLifecycle(initialValue = VoiceGain.DEFAULT_DB)
     var dragged by remember { mutableStateOf<Float?>(null) }
     val shown = VoiceGain.clamp((dragged ?: stored.toFloat()).toDouble())
-    SliderSetting(
+    SliderRow(
         title = stringResource(R.string.voice_gain_title),
         description = stringResource(R.string.voice_gain_description),
         valueText = stringResource(R.string.audio_db_value, Equalizer.formatDb(shown).removePrefix("+")),
@@ -343,7 +384,7 @@ internal fun AudioLagSection(viewModel: SettingsViewModel) {
     val stored by viewModel.audioLagMs.collectAsStateWithLifecycle(initialValue = com.smsoft.carnavigationhelper.nav.AudioLag.DEFAULT_MS)
     var dragged by remember { mutableStateOf<Float?>(null) }
     val shown = com.smsoft.carnavigationhelper.nav.AudioLag.clamp((dragged ?: stored.toFloat()).toInt())
-    SliderSetting(
+    SliderRow(
         title = stringResource(R.string.audio_lag_title),
         description = stringResource(R.string.audio_lag_description),
         valueText = stringResource(R.string.audio_lag_value, shown),
@@ -365,8 +406,7 @@ internal fun MusicDuckSection(viewModel: SettingsViewModel) {
     val stored by viewModel.musicDuckPercent.collectAsStateWithLifecycle(initialValue = MusicDuck.DEFAULT_PERCENT)
     var dragged by remember { mutableStateOf<Float?>(null) }
     val shown = MusicDuck.clamp(Math.round((dragged ?: stored.toFloat()) / MusicDuck.STEP_PERCENT) * MusicDuck.STEP_PERCENT)
-    SettingsHeader(stringResource(R.string.audio_duck_title))
-    SliderSetting(
+    SliderRow(
         title = stringResource(R.string.audio_duck_title),
         description = stringResource(R.string.audio_duck_description),
         valueText = stringResource(R.string.audio_duck_value, shown),
@@ -381,68 +421,21 @@ internal fun MusicDuckSection(viewModel: SettingsViewModel) {
     )
 }
 
-/**
- * "Prompt output": the navigation stream (default: the prompts play as the guidance voice of a navigation app) or the
- * old BASS output (media stream with the wake pre-roll). Takes effect with the next prompt.
- */
-@Composable
-internal fun PromptOutputSection(viewModel: SettingsViewModel) {
-    val scope = rememberCoroutineScope()
-    val mode by viewModel.promptOutput.collectAsStateWithLifecycle(initialValue = PromptOutputMode.DEFAULT)
-    SettingsHeader(stringResource(R.string.prompt_output_title))
-    Text(
-        stringResource(R.string.prompt_output_description),
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-    Row(
-        Modifier.fillMaxWidth().height(SettingsTabs.MIN_ROW_DP.dp).horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        PromptOutputMode.entries.forEach { option ->
-            FilterChip(
-                modifier = Modifier.heightIn(min = 56.dp),
-                selected = option == mode,
-                onClick = { scope.launch { viewModel.setPromptOutput(option) } },
-                label = {
-                    Text(
-                        stringResource(
-                            when (option) {
-                                PromptOutputMode.NAV -> R.string.prompt_output_nav
-                                PromptOutputMode.BASS -> R.string.prompt_output_bass
-                            },
-                        ),
-                    )
-                },
-                colors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = MaterialTheme.colorScheme.primary,
-                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
-                ),
-            )
-        }
-    }
-}
-
-/** "Keep audio path awake during navigation": the switch (default on) with the hint for a car that stays on the box. */
+/** "Keep audio path awake": the switch (default on) with the hint for a car that stays on the box. */
 @Composable
 internal fun KeepPathAwakeSection(viewModel: SettingsViewModel) {
     val scope = rememberCoroutineScope()
     val enabled by viewModel.keepPathAwake.collectAsStateWithLifecycle(initialValue = true)
-    // The switch row carries the title itself (no header above it with the same text)
-    Box(Modifier.padding(top = 16.dp)) {
-        SwitchRow(
-            title = stringResource(R.string.keep_path_title),
-            checked = enabled,
-            description = stringResource(R.string.keep_path_description),
-            onChange = { scope.launch { viewModel.setKeepPathAwake(it) } },
-        )
-    }
+    SwitchRow(
+        title = stringResource(R.string.keep_path_title),
+        checked = enabled,
+        description = stringResource(R.string.keep_path_description),
+        onChange = { scope.launch { viewModel.setKeepPathAwake(it) } },
+    )
 }
 
 /**
- * "Audio diagnostics": the last lines of the audio log, share / save a copy / clear, and the "audio path test" (10 beeps
- * after a chosen pause, with or without the keep-alive). Everything on one screen, no new page.
+ * "Audio diagnostics": the last lines of the audio log, share / save a copy / clear. Everything on one screen, no new page.
  */
 @Composable
 internal fun AudioDiagnosticsSection() {
@@ -458,161 +451,53 @@ internal fun AudioDiagnosticsSection() {
     }
 
     SettingsHeader(stringResource(R.string.audio_diag_title))
-    Text(
-        stringResource(R.string.audio_diag_description),
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-    Row(
-        Modifier.fillMaxWidth().padding(top = 8.dp).horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        OutlinedButton(
-            modifier = Modifier.heightIn(min = 56.dp),
+    SettingsDescription(stringResource(R.string.audio_diag_description))
+    ActionButtons {
+        SettingsButton(
+            text = stringResource(if (shown) R.string.audio_diag_hide else R.string.audio_diag_show),
             onClick = {
                 shown = !shown
                 if (shown) reload()
             },
-        ) { Text(stringResource(if (shown) R.string.audio_diag_hide else R.string.audio_diag_show)) }
+        )
         if (shown) {
-            OutlinedButton(modifier = Modifier.heightIn(min = 56.dp), onClick = { reload() }) {
-                Text(stringResource(R.string.audio_diag_refresh))
-            }
+            SettingsButton(text = stringResource(R.string.audio_diag_refresh), onClick = { reload() })
         }
-        OutlinedButton(
-            modifier = Modifier.heightIn(min = 56.dp),
+        SettingsButton(
+            text = stringResource(R.string.audio_diag_share),
             onClick = {
                 scope.launch {
                     val ok = withContext(Dispatchers.IO) { shareDiagnostics(context, diag) }
                     if (!ok) message = context.getString(R.string.audio_diag_failed)
                 }
             },
-        ) { Text(stringResource(R.string.audio_diag_share)) }
-        OutlinedButton(
-            modifier = Modifier.heightIn(min = 56.dp),
+        )
+        SettingsButton(
+            text = stringResource(R.string.audio_diag_save),
             onClick = {
                 scope.launch {
                     val path = withContext(Dispatchers.IO) { saveDiagnosticsCopy(context, diag) }
                     message = if (path != null) context.getString(R.string.audio_diag_saved, path) else context.getString(R.string.audio_diag_failed)
                 }
             },
-        ) { Text(stringResource(R.string.audio_diag_save)) }
-        OutlinedButton(
-            modifier = Modifier.heightIn(min = 56.dp),
+        )
+        SettingsButton(
+            text = stringResource(R.string.audio_diag_clear),
             onClick = {
                 lines = emptyList()
                 message = null
                 // Deletes the log and the exported copies: off the main thread
                 scope.launch { withContext(Dispatchers.IO) { diag.clear() } }
             },
-        ) { Text(stringResource(R.string.audio_diag_clear)) }
+        )
     }
-    message?.let { Text(it, modifier = Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodyMedium) }
+    message?.let { StatusLine(it) }
     if (shown) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .padding(top = 8.dp)
-                .heightIn(max = 220.dp)
-                .verticalScroll(rememberScrollState()),
-        ) {
-            if (lines.isEmpty()) {
-                Text(stringResource(R.string.audio_diag_empty), style = MaterialTheme.typography.bodyMedium)
-            } else {
-                lines.forEach { line ->
-                    Text(
-                        line,
-                        modifier = Modifier.padding(bottom = 4.dp),
-                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                    )
-                }
-            }
+        if (lines.isEmpty()) {
+            StatusLine(stringResource(R.string.audio_diag_empty))
+        } else {
+            LogBox(lines, Modifier.padding(top = SettingsDimens.RowGap))
         }
-    }
-    AudioPathTestSection(diag)
-}
-
-@Composable
-private fun AudioPathTestSection(diag: AnnounceDiagLog) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var idleMs by remember { mutableStateOf(PathTestPlan.IDLE_OPTIONS_MS[2]) }
-    var withKeeper by remember { mutableStateOf(true) }
-    var withWake by remember { mutableStateOf(false) }
-    var job by remember { mutableStateOf<Job?>(null) }
-    var status by remember { mutableStateOf<AudioPathTestRunner.Status?>(null) }
-    val running = job?.isActive == true
-
-    SettingsHeader(stringResource(R.string.audio_test_title))
-    Text(
-        stringResource(R.string.audio_test_description),
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-    Text(stringResource(R.string.audio_test_idle), modifier = Modifier.padding(top = 8.dp))
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = 56.dp).horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        PathTestPlan.IDLE_OPTIONS_MS.forEach { option ->
-            FilterChip(
-                modifier = Modifier.heightIn(min = 56.dp),
-                selected = option == idleMs,
-                enabled = !running,
-                onClick = { idleMs = option },
-                label = {
-                    val seconds = (option / 1000).toInt()
-                    Text(if (seconds < 60) stringResource(R.string.audio_test_seconds, seconds) else stringResource(R.string.audio_test_minutes, seconds / 60))
-                },
-                colors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = MaterialTheme.colorScheme.primary,
-                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
-                ),
-            )
-        }
-    }
-    SwitchRow(
-        title = stringResource(R.string.audio_test_keeper),
-        checked = withKeeper,
-        onChange = { if (!running) withKeeper = it },
-    )
-    SwitchRow(
-        title = stringResource(R.string.audio_test_wake),
-        checked = withWake,
-        onChange = { if (!running) withWake = it },
-    )
-    Row(
-        Modifier.fillMaxWidth().padding(top = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        OutlinedButton(
-            modifier = Modifier.heightIn(min = 56.dp),
-            onClick = {
-                if (running) {
-                    job?.cancel()
-                    status = null
-                } else {
-                    job = scope.launch {
-                        try {
-                            AudioPathTestRunner(context).run(idleMs, withKeeper, withWake) { status = it }
-                        } catch (e: CancellationException) {
-                            throw e
-                        }
-                    }
-                }
-            },
-        ) { Text(stringResource(if (running) R.string.audio_test_cancel else R.string.audio_test_start)) }
-        val text = when (val st = status) {
-            is AudioPathTestRunner.Status.Waiting -> stringResource(R.string.audio_test_waiting, st.secondsLeft)
-            AudioPathTestRunner.Status.Playing -> stringResource(R.string.audio_test_playing)
-            AudioPathTestRunner.Status.Done -> stringResource(R.string.audio_test_done)
-            AudioPathTestRunner.Status.Failed -> stringResource(R.string.audio_test_failed)
-            null -> null
-        }
-        if (text != null) Text(text, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
     }
 }
 
@@ -643,4 +528,81 @@ private fun saveDiagnosticsCopy(context: Context, diag: AnnounceDiagLog): String
     file.absolutePath
 } catch (_: Exception) {
     null
+}
+
+/** "Audio focus for prompts": always / follow the plan (default: none next to the own music) / never. */
+@Composable
+internal fun FocusModeSection(viewModel: SettingsViewModel) {
+    val scope = rememberCoroutineScope()
+    val mode by viewModel.focusMode.collectAsStateWithLifecycle(initialValue = com.smsoft.carnavigationhelper.nav.FocusMode.DEFAULT)
+    SettingsHeader(stringResource(R.string.focus_mode_title))
+    SettingsDescription(stringResource(R.string.focus_mode_description))
+    val always = stringResource(R.string.focus_mode_always)
+    val plan = stringResource(R.string.focus_mode_plan)
+    val never = stringResource(R.string.focus_mode_never)
+    ChoiceChips(
+        options = com.smsoft.carnavigationhelper.nav.FocusMode.entries,
+        selected = mode,
+        label = {
+            when (it) {
+                com.smsoft.carnavigationhelper.nav.FocusMode.ALWAYS -> always
+                com.smsoft.carnavigationhelper.nav.FocusMode.PLAN -> plan
+                com.smsoft.carnavigationhelper.nav.FocusMode.NEVER -> never
+            }
+        },
+        onSelect = { scope.launch { viewModel.setFocusMode(it) } },
+    )
+}
+
+/** Experiment, off by default: an inaudible stream on the guidance channel while navigating. */
+@Composable
+internal fun GuidanceKeepAliveSection(viewModel: SettingsViewModel) {
+    val scope = rememberCoroutineScope()
+    val enabled by viewModel.guidanceKeepAlive.collectAsStateWithLifecycle(initialValue = false)
+    SwitchRow(
+        title = stringResource(R.string.guidance_keep_title),
+        checked = enabled,
+        description = stringResource(R.string.guidance_keep_description),
+        onChange = { scope.launch { viewModel.setGuidanceKeepAlive(it) } },
+    )
+}
+
+/** Test switches of the quiet-prompt experiments (all off = today's behaviour) and the parked test. */
+@Composable
+internal fun AudioTestSection(viewModel: SettingsViewModel) {
+    val scope = rememberCoroutineScope()
+    val flags by viewModel.audioTestFlags.collectAsStateWithLifecycle(initialValue = com.smsoft.carnavigationhelper.nav.AudioTestFlags())
+    SettingsHeader(stringResource(R.string.audio_test_title))
+    SettingsDescription(stringResource(R.string.audio_test_description))
+    FocusModeSection(viewModel)
+    GuidanceKeepAliveSection(viewModel)
+    SwitchRow(
+        title = stringResource(R.string.test_keep_loud_title),
+        checked = flags.keepAliveLoud,
+        description = stringResource(R.string.test_keep_loud_description),
+        onChange = { scope.launch { viewModel.setAudioTestFlags(flags.copy(keepAliveLoud = it)) } },
+    )
+    SwitchRow(
+        title = stringResource(R.string.test_no_cold_title),
+        checked = flags.skipColdNextToMusic,
+        description = stringResource(R.string.test_no_cold_description),
+        onChange = { scope.launch { viewModel.setAudioTestFlags(flags.copy(skipColdNextToMusic = it)) } },
+    )
+    SwitchRow(
+        title = stringResource(R.string.test_enh_samples_title),
+        checked = flags.enhancerInSamples,
+        description = stringResource(R.string.test_enh_samples_description),
+        onChange = { scope.launch { viewModel.setAudioTestFlags(flags.copy(enhancerInSamples = it)) } },
+    )
+    SettingsDescription(stringResource(R.string.parked_test_description))
+    ActionButtons {
+        SettingsButton(
+            text = stringResource(R.string.parked_test_start),
+            onClick = { scope.launch { viewModel.startParkedTest() } },
+        )
+        SettingsButton(
+            text = stringResource(R.string.parked_test_stop),
+            onClick = { viewModel.stopParkedTest() },
+        )
+    }
 }

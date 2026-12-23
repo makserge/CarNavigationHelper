@@ -46,8 +46,11 @@ object NavigationModule {
         scope.launch { preferences.audioLagMsFlow.collect { com.smsoft.carnavigationhelper.nav.AudioLag.currentMs = it } }
         // Keep the audio path awake during a trip (the keep-alive stream; the BASS device itself may stop between trips)
         scope.launch { preferences.keepPathAwakeFlow.collect { speaker.setKeepPathAwake(it) } }
-        // Where the prompts play: navigation stream or the old BASS output
-        scope.launch { preferences.promptOutputFlow.collect { speaker.setPromptOutput(it) } }
+        // The focus setting and the guidance keep-alive experiment
+        scope.launch { preferences.focusModeFlow.collect { speaker.setFocusMode(it) } }
+        scope.launch { preferences.guidanceKeepAliveFlow.collect { speaker.setGuidanceKeepAlive(it) } }
+        scope.launch { preferences.audioTestFlagsFlow.collect { speaker.setAudioTestFlags(it) } }
+        // The prompts always play on the navigation stream: there is no "prompt output" setting to apply any more
         // Engine and voice per language
         scope.launch { preferences.voiceSelectionFlow.collect { speaker.setVoiceSelection(it) } }
         // Engine and render path warm up at app start (a throwaway phrase, no sound), in the language and with the voice
@@ -64,7 +67,8 @@ object NavigationModule {
     /** The ONE routing engine of the process: the navigation and the EV trip share it (one native Valhalla actor, serialised calls). */
     @Provides
     @Singleton
-    fun provideRoutingEngine(@ApplicationContext context: Context): RoutingEngine = ValhallaRoutingEngine(context)
+    fun provideRoutingEngine(@ApplicationContext context: Context, preferences: UserPreferencesRepository): RoutingEngine =
+        ValhallaRoutingEngine(context, options = { kotlinx.coroutines.runBlocking { preferences.routeOptionsFlow.first() } })
 
     @Provides
     @Singleton
@@ -77,14 +81,17 @@ object NavigationModule {
     ): NavigationController {
         val locations: LocationSource = FusedLocationSource(context)
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + CoroutineExceptionHandler { _, e -> android.util.Log.e("CarNav", "Unhandled error in a navigation coroutine", e) })
-        return NavigationController(
+        val controller = NavigationController(
             engine = engine,
             speaker = speaker,
             locations = locations,
             language = { NavLanguage.fromTag(preferences.navLanguageFlow.first()) },
             scope = scope,
             trips = trips,
-            speedLimits = engine as? SpeedLimitProvider ?: NoSpeedLimits,
+            routeMemory = com.smsoft.carnavigationhelper.nav.RouteMemoryStore.inFilesDir(context.filesDir),
+            ticks = com.smsoft.carnavigationhelper.nav.navTicks(),
+            avoidTolls = { preferences.routeOptionsFlow.first().avoidTolls },
+            speedLimits = (engine as? SpeedLimitProvider)?.let { com.smsoft.carnavigationhelper.nav.HintedSpeedLimits(it, com.smsoft.carnavigationhelper.nav.SqliteSpeedHints(context)) } ?: NoSpeedLimits,
             roadEvents = RoadEventTracker(
                 sources = com.smsoft.carnavigationhelper.nav.events.RoadSources.default(
                     autobahn = HttpAutobahnClient().let { http ->
@@ -101,5 +108,28 @@ object NavigationModule {
                 scope = scope,
             ),
         )
+        // 17a diagnostics: while a route is calculated or followed, every time the main thread does not answer for 200 ms
+        // or more is one line in the announce log, with what it was busy with (see StallWatch)
+        val stalls = com.smsoft.carnavigationhelper.diag.StallWatch { line ->
+            android.util.Log.w("MainStall", line)
+            com.smsoft.carnavigationhelper.diag.AnnounceDiagLog.get(context).event(line)
+        }
+        // 2026-12-18: also the first 60 s after process start (the double map build at start-up showed no stall line)
+        var tripActive = false
+        var startupWindow = true
+        stalls.start()
+        scope.launch {
+            kotlinx.coroutines.delay(60_000)
+            startupWindow = false
+            if (!tripActive) stalls.stop()
+        }
+        scope.launch {
+            controller.state.collect { s ->
+                val active = s is com.smsoft.carnavigationhelper.nav.NavigationState.Navigating || s is com.smsoft.carnavigationhelper.nav.NavigationState.Routing
+                tripActive = active
+                if (active) stalls.start() else if (!startupWindow) stalls.stop()
+            }
+        }
+        return controller
     }
 }

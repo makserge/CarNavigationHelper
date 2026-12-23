@@ -1,6 +1,7 @@
 package com.smsoft.carnavigationhelper.nav.ev
 
 import kotlin.math.max
+import kotlin.math.min
 
 /** How much the user likes an operator (decision 2026-11-12). */
 enum class OperatorMode { PREFER, NEUTRAL, AVOID, EXCLUDE }
@@ -45,9 +46,49 @@ data class OperatorPreferences(
     val restrictToUsable: Boolean = false,
 ) {
     private val byKey: Map<String, OperatorSetting> = settings.mapKeys { normalize(it.key) }
+    private val keyTokens: List<Pair<List<String>, OperatorSetting>> =
+        settings.map { (k, v) -> brandTokens(k) to v }.filter { it.first.isNotEmpty() }
     private val cardKeys: Set<String> = ownedCards.map { normalize(it) }.toSet()
+    private val cardTokens: List<List<String>> = ownedCards.map { brandTokens(it) }.filter { it.isNotEmpty() }
 
-    fun setting(operator: String?): OperatorSetting? = operator?.let { byKey[normalize(it)] }
+    // The same charger operator is asked for many times per plan (accept, mode, cost): one lookup each
+    private val settingMemo = java.util.concurrent.ConcurrentHashMap<String, Any>()
+    private val subscribedMemo = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+
+    /**
+     * The setting of [operator]: the exact name (after [normalize]) first, else the setting of the same brand: its name words are the
+     * start of the operator's words or the other way round ("EnBW" and "EnBW mobility+ AG"). The longest common start wins.
+     */
+    fun setting(operator: String?): OperatorSetting? {
+        if (operator == null) return null
+        val hit = settingMemo.getOrPut(operator) { lookup(operator) ?: NO_SETTING }
+        return hit as? OperatorSetting
+    }
+
+    private fun lookup(operator: String): OperatorSetting? {
+        byKey[normalize(operator)]?.let { return it }
+        val t = brandTokens(operator)
+        if (t.isEmpty()) return null
+        var best: OperatorSetting? = null
+        var bestLen = 0
+        for ((k, s) in keyTokens) {
+            if (!sameBrand(t, k)) continue
+            val len = min(t.size, k.size)
+            if (len > bestLen) { best = s; bestLen = len }
+        }
+        return best
+    }
+
+    /** True when the user owns a card or subscription named like this operator (the same brand matching as [setting]). */
+    fun isSubscribed(operator: String?): Boolean {
+        if (operator == null || cardTokens.isEmpty()) return false
+        return subscribedMemo.getOrPut(operator) {
+            if (normalize(operator) in cardKeys) true else {
+                val t = brandTokens(operator)
+                t.isNotEmpty() && cardTokens.any { sameBrand(t, it) }
+            }
+        }
+    }
 
     fun isUsable(operator: String?): Boolean {
         if (!restrictToUsable) return true
@@ -55,7 +96,9 @@ data class OperatorPreferences(
         val s = setting(operator)
         val required = s?.requiredCards.orEmpty().map { normalize(it) }
         if (required.isNotEmpty()) return required.any { it in cardKeys }
-        return normalize(operator) in cardKeys || s?.tariff != null
+        // An operator the user marked as preferred is one they can pay at
+        if (s?.mode == OperatorMode.PREFER) return true
+        return isSubscribed(operator) || s?.tariff != null
     }
 
     /** The mode that counts for planning: unusable operators are EXCLUDE. */
@@ -66,13 +109,41 @@ data class OperatorPreferences(
         return explicit
     }
 
+    /** What the planner weighs: [effectiveMode], and a neutral operator the user has a card or subscription for counts as preferred. */
+    fun planningMode(operator: String?): OperatorMode {
+        val m = effectiveMode(operator)
+        return if (m == OperatorMode.NEUTRAL && isSubscribed(operator)) OperatorMode.PREFER else m
+    }
+
     fun tariffFor(operator: String?): Tariff? = setting(operator)?.tariff
 
     companion object {
         val NONE = OperatorPreferences()
+        private val NO_SETTING = Any()
 
         /** Lower case letters and digits only, so "EnBW mobility+" and "enbw Mobility" match. */
         fun normalize(name: String): String = name.lowercase().filter { it.isLetterOrDigit() }
+
+        // Legal forms and filler that differ between the spellings of one operator
+        private val FILLER = setOf("gmbh", "mbh", "ag", "kg", "ohg", "se", "co", "und", "and", "ltd", "bv", "sa", "srl", "inc", "ev", "the")
+
+        // A one-word name this general is not a brand: it must match exactly
+        private val GENERIC = setOf("stadtwerke", "energie", "energy", "charging", "ladestation", "ladestationen", "parking", "hotel", "e", "park")
+
+        private val SPLIT = Regex("[^\\p{L}\\p{N}]+")
+
+        /** The brand words of an operator name: lower case, dots inside a word dropped ("E.ON" is "eon"), legal forms removed. */
+        internal fun brandTokens(name: String): List<String> =
+            name.lowercase().replace(".", "").split(SPLIT).filter { it.isNotEmpty() && it !in FILLER }
+
+        /** Same brand: one word list is the start of the other (a one-word generic name only matches exactly). */
+        internal fun sameBrand(a: List<String>, b: List<String>): Boolean {
+            val n = min(a.size, b.size)
+            if (n == 0) return false
+            for (i in 0 until n) if (a[i] != b[i]) return false
+            if (a.size != b.size && n == 1 && a[0] in GENERIC) return false
+            return a[0].length >= 2
+        }
     }
 }
 
@@ -104,11 +175,14 @@ class CostFunction(private val config: EvConfig = EvConfig()) {
         if (own != null) {
             return StopCost(own * gridKwh + perMin * chargeMinutes + sessionOp, false, PriceSource.OPERATOR_TARIFF)
         }
-        val onCharger = charger.price?.perKwh
-        if (onCharger != null) {
-            val p = charger.price
-            val minute = (p?.perMinute ?: 0.0) * chargeMinutes
-            return StopCost(onCharger * gridKwh + minute + (p?.perSession ?: 0.0) + sessionOp, false, PriceSource.CHARGER_PRICE)
+        // The price known on the charger: an energy price, or only a time price (also a price)
+        val p = charger.price
+        val siteKwh = p?.perKwh?.takeIf { it.isFinite() && it >= 0.0 }
+        val siteMinute = p?.perMinute?.takeIf { it.isFinite() && it > 0.0 }
+        if (p != null && (siteKwh != null || siteMinute != null)) {
+            // The site's time price wins; without one the operator tariff's time price still applies
+            val minuteRate = siteMinute ?: perMin
+            return StopCost((siteKwh ?: 0.0) * gridKwh + minuteRate * chargeMinutes + p.perSession + sessionOp, false, PriceSource.CHARGER_PRICE)
         }
         val def = prefs.defaultTariff
         val defPrice = if (dc) def?.dcPerKwh else def?.acPerKwh

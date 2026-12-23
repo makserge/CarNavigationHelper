@@ -13,6 +13,14 @@ interface PlayerPlaylistDao {
     @Query("SELECT * FROM ${Song.TABLE_NAME} WHERE isBlacklisted = 0 ORDER BY id")
     fun getAll(): Flow<List<Song>>
 
+    // The list of the screen and the queue: the playable songs without the image column (a blob, unused) and with the flag
+    // as a constant, so a row is a few bytes smaller and fewer CursorWindow refills are needed at 15,000 rows
+    @Query(
+        "SELECT id, fileName, artist, title, duration, contentUri, fileSize, loudness, peak, 0 AS isBlacklisted " +
+            "FROM ${Song.TABLE_NAME} WHERE isBlacklisted = 0 ORDER BY id"
+    )
+    fun getPlaylist(): Flow<List<Song>>
+
     @Query("SELECT * FROM ${Song.TABLE_NAME} WHERE isBlacklisted = 1 ORDER BY artist, title")
     fun getBlacklisted(): Flow<List<Song>>
 

@@ -124,4 +124,62 @@ class OperatorCostTest {
         assertFalse(prefs.isUsable("X"))
         assertTrue(prefs.copy(ownedCards = setOf("card")).isUsable("X"))
     }
+
+    @Test
+    fun charger_price_keeps_the_operators_per_minute_fee_when_the_site_has_no_time_price() {
+        val prefs = OperatorPreferences(settings = mapOf("Foo" to OperatorSetting(tariff = Tariff(perMinute = 0.10, sessionFee = 0.5))))
+        val priced = EvFixtures.charger("p", 1.0, operator = "Foo", price = PriceInfo(perKwh = 0.45, perSession = 1.0))
+        val c = cost.stopCost(priced, true, 10.0, 20.0, prefs)
+        assertEquals(0.45 * 10.0 + 0.10 * 20.0 + 1.0 + 0.5, c.amount, 1e-9)
+        assertEquals(PriceSource.CHARGER_PRICE, c.source)
+        assertFalse(c.priceEstimated)
+    }
+
+    @Test
+    fun the_site_time_price_wins_over_the_operators_when_both_exist() {
+        val prefs = OperatorPreferences(settings = mapOf("Foo" to OperatorSetting(tariff = Tariff(perMinute = 0.10))))
+        val priced = EvFixtures.charger("p", 1.0, operator = "Foo", price = PriceInfo(perKwh = 0.40, perMinute = 0.05))
+        assertEquals(0.40 * 10.0 + 0.05 * 20.0, cost.stopCost(priced, true, 10.0, 20.0, prefs).amount, 1e-9)
+    }
+
+    @Test
+    fun a_charger_price_with_only_a_per_minute_rate_is_used_not_ignored() {
+        val prefs = OperatorPreferences(defaultTariff = DefaultTariff(acPerKwh = 0.40, dcPerKwh = 0.60))
+        val timed = EvFixtures.charger("t", 1.0, kw = 11.0, operator = "Foo", dc = false, price = PriceInfo(perMinute = 0.08, perSession = 0.5))
+        val c = cost.stopCost(timed, false, 10.0, 60.0, prefs)
+        assertEquals(0.08 * 60.0 + 0.5, c.amount, 1e-9)
+        assertEquals(PriceSource.CHARGER_PRICE, c.source)
+        assertFalse(c.priceEstimated)
+        // an operator tariff without energy price adds its time fee only when the site has none
+        val own = prefs.copy(settings = mapOf("Foo" to OperatorSetting(tariff = Tariff(perMinute = 0.02))))
+        assertEquals(0.08 * 60.0 + 0.5, cost.stopCost(timed, false, 10.0, 60.0, own).amount, 1e-9)
+    }
+
+    @Test
+    fun a_price_without_kwh_and_without_a_time_rate_does_not_count_as_a_price() {
+        val sessionOnly = EvFixtures.charger("s", 1.0, operator = "Foo", price = PriceInfo(perSession = 2.0))
+        val c = cost.stopCost(sessionOnly, true, 10.0, 5.0, OperatorPreferences.NONE)
+        assertEquals(PriceSource.BUILTIN_FALLBACK, c.source)
+        assertTrue(c.priceEstimated)
+        // the built-in 0.59 EUR/kWh default is unchanged
+        assertEquals(0.59, EvConfig().fallbackDcEurPerKwh, 0.0)
+    }
+
+    @Test
+    fun the_operators_time_fee_applies_on_every_fallback_level() {
+        val prefs = OperatorPreferences(settings = mapOf("Ionity" to OperatorSetting(tariff = Tariff(perMinute = 0.10))), defaultTariff = DefaultTariff(dcPerKwh = 0.5))
+        assertEquals(0.5 * 10.0 + 0.10 * 20.0, cost.stopCost(dcCharger, true, 10.0, 20.0, prefs).amount, 1e-9)
+        val builtin = prefs.copy(defaultTariff = null)
+        assertEquals(0.59 * 10.0 + 0.10 * 20.0, cost.stopCost(dcCharger, true, 10.0, 20.0, builtin).amount, 1e-9)
+    }
+
+    @Test
+    fun the_maximum_charge_choices_normalize_to_the_allowed_percent() {
+        assertEquals(80, MaxCharge.normalize(null))
+        assertEquals(90, MaxCharge.normalize(90))
+        assertEquals(100, MaxCharge.normalize(97))
+        assertEquals(70, MaxCharge.normalize(10))
+        assertEquals(0.8, MaxCharge.fraction(null), 1e-9)
+        assertEquals(1.0, MaxCharge.fraction(100), 1e-9)
+    }
 }

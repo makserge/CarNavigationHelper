@@ -33,6 +33,9 @@ object TripSerializer {
         trip.shape?.let { put("shape", it) }
         put("source", trip.source.ifEmpty { SOURCE })
         trip.vehicle?.let { put("vehicle", it) }
+        // Add-on 0.0.10 and later: the end SOC / odometer were not live (last known values). Older add-ons ignore unknown fields
+        put("end_estimated", trip.endEstimated)
+        trip.endEstimateAgeS?.let { put("end_age_s", it) }
     }
 
     fun toJsonArray(trips: List<JsonElement>): String = JsonArray(trips).toString()
@@ -56,9 +59,10 @@ object TripSerializer {
         if (trip.avgConsumptionKwhPer100Km?.let { bad(it, -200.0..1000.0) } == true) return "consumption out of range"
         if (trip.extTempC?.let { bad(it, -90.0..70.0) } == true) return "ext_temp_c out of range"
         val shape = trip.shape
-        if (shape != null && (shape.length > 500_000 || shape.any { it.code !in 63..126 })) return "shape invalid"
+        if (shape != null && (shape.length > 500_000 || shape.any { it.code !in 63..126 })) return "shape not usable"
         if (trip.source.length !in 1..64) return "source length"
         if ((trip.vehicle?.length ?: 0) > 64) return "vehicle too long"
+        if (trip.endEstimateAgeS?.let { it !in 0L..604_800L } == true) return "end_age_s out of range"
         return null
     }
 }

@@ -25,7 +25,7 @@ object LoudnessAnalyzer {
 
     private const val TARGET_LUFS = -18.0
     // Assumed for a song that is not measured yet, typical for modern masters
-    private const val DEFAULT_LUFS = -11.0
+    const val DEFAULT_LUFS = -11.0
     private const val MIN_GAIN_DB = -24.0
     private const val MAX_GAIN_DB = 12.0
 

@@ -93,7 +93,7 @@ class VehicleCodecTest {
     fun catalogueHasUniqueIdsAndNames() {
         assertEquals(SignalCatalogue.all.size, SignalCatalogue.all.map { it.id }.toSet().size)
         assertEquals(SignalCatalogue.all.size, SignalCatalogue.all.map { it.name }.toSet().size)
-        assertEquals(25, SignalCatalogue.all.size)
+        assertEquals(38, SignalCatalogue.all.size)
         assertTrue(SignalCatalogue.all.all { it.id in 1..0xEF })
     }
 
@@ -265,9 +265,9 @@ class VehicleCodecTest {
 
     @Test
     fun deviceInfoDecodes() {
-        val d = DeviceInfoCodec.parse(hexToBytes("01 00 00  00 01 02  07 00  01 02 03 04 05 06  02  01  0F 00 00 00"))!!
+        val d = DeviceInfoCodec.parse(hexToBytes("01 01 01  00 01 02  07 00  01 02 03 04 05 06  02  01  0F 00 00 00"))!!
         assertEquals(1, d.protoMajor)
-        assertEquals(0, d.protoMinor)
+        assertEquals(1, d.protoMinor)
         assertEquals("0.1.2+7", d.fwVersion)
         assertEquals("010203040506", d.hwId)
         assertEquals(2, d.hwRev)
@@ -277,20 +277,80 @@ class VehicleCodecTest {
         assertEquals(Compat.OK, ProtocolCompat.check(d))
     }
 
+    // Capability bit 4 = on-demand DTC read (secure firmware 2026-12-02); the other bits keep their meaning
+    @Test
+    fun deviceInfoDtcReadBit() {
+        val dtc = DeviceInfoCodec.parse(hexToBytes("01 01 01  00 01 02  07 00  01 02 03 04 05 06  02  00  11 00 00 00"))!!
+        assertTrue(dtc.hasDtcRead)
+        assertTrue(dtc.hasCellBlock)
+        val old = DeviceInfoCodec.parse(hexToBytes("01 01 01  00 01 02  07 00  01 02 03 04 05 06  02  00  0F 00 00 00"))!!
+        assertFalse(old.hasDtcRead)
+        assertEquals(1L shl 4, VehicleProtocol.CAP_DTC_READ)
+    }
+
+    @Test
+    fun releaseBondCommandBytesParseAndCapability() {
+        assertEquals(listOf(0x23, 0xA5), ControlCommand.ReleaseBond.toBytes().map { it.toInt() and 0xFF })
+        assertEquals(ControlCommand.ReleaseBond, ControlCommand.parse(hexToBytes("23 A5")))
+        assertEquals(null, ControlCommand.parse(hexToBytes("23")))
+        assertEquals(null, ControlCommand.parse(hexToBytes("23 00")))
+        assertEquals(null, ControlCommand.parse(hexToBytes("23 A5 00")))
+        assertEquals(ControlErrors.BAD_ARGUMENT, ControlCommand.errorFor(hexToBytes("23 00")))
+        assertEquals(ControlErrors.UNKNOWN_OPCODE_OR_LENGTH, ControlCommand.errorFor(hexToBytes("23")))
+        val with = DeviceInfoCodec.parse(hexToBytes("01 01 01  00 01 02  07 00  01 02 03 04 05 06  02  00  2F 00 00 00"))!!
+        val without = DeviceInfoCodec.parse(hexToBytes("01 01 01  00 01 02  07 00  01 02 03 04 05 06  02  00  1F 00 00 00"))!!
+        assertTrue(with.hasBondRelease)
+        assertFalse(without.hasBondRelease)
+        assertEquals(1L shl 5, VehicleProtocol.CAP_BOND_RELEASE)
+    }
+
+    @Test
+    fun requestDtcCommandBytesAndParse() {
+        assertEquals("04 02", ControlCommand.RequestDtc(2).toBytes().toHex())
+        assertEquals(ControlCommand.RequestDtc(1), ControlCommand.parse(hexToBytes("04 01")))
+        assertEquals(null, ControlCommand.parse(hexToBytes("04 03")))
+        assertEquals(null, ControlCommand.parse(hexToBytes("04")))
+        assertEquals(ControlErrors.BAD_ARGUMENT, ControlCommand.errorFor(hexToBytes("04 09")))
+    }
+
+    @Test
+    fun dtcResultParsing() {
+        // BMS with one record 00A624, status 0x08 (confirmed); real value of the car, DTC_FINDINGS.md
+        val ok = DtcCodec.parse(hexToBytes("00 00  59 02 0C  00 A6 24 08"))!!
+        assertTrue(ok.ok)
+        assertEquals(0, ok.ecu)
+        assertEquals(listOf(DtcRecord("00A624", 0x08)), ok.records)
+        assertTrue(ok.records[0].confirmed)
+        assertFalse(ok.records[0].pending)
+        // no fault: header only
+        assertEquals(emptyList<DtcRecord>(), DtcCodec.parse(hexToBytes("01 00  59 02 0C"))!!.records)
+        // failure with the NRC, or 0 for a timeout
+        val bad = DtcCodec.parse(hexToBytes("02 01 31"))!!
+        assertFalse(bad.ok)
+        assertEquals(0x31, bad.nrc)
+        // garbage
+        assertEquals(null, DtcCodec.parse(hexToBytes("05 00  59 02 0C")))
+        assertEquals(null, DtcCodec.parse(hexToBytes("00 00  59 02 0C  00 A6")))
+        assertEquals(null, DtcCodec.parse(hexToBytes("00 02 00")))
+    }
+
     @Test
     fun deviceInfoCompatibilityRules() {
         fun info(major: Int, minAppMinor: Int) = DeviceInfoCodec.parse(
-            hexToBytes("%02X 00 %02X  00 01 02  07 00  01 02 03 04 05 06  02  00  00 00 00 00".format(major, minAppMinor)),
+            hexToBytes("%02X 01 %02X  00 01 02  07 00  01 02 03 04 05 06  02  00  00 00 00 00".format(major, minAppMinor)),
         )!!
         assertEquals(Compat.MAJOR_MISMATCH, ProtocolCompat.check(info(2, 0)))
-        assertEquals(Compat.APP_UPDATE_REQUIRED, ProtocolCompat.check(info(1, 1)))
-        assertEquals(Compat.OK, ProtocolCompat.check(info(1, 1), appMinor = 1))
+        assertEquals(Compat.APP_UPDATE_REQUIRED, ProtocolCompat.check(info(1, 2)))
+        assertEquals(Compat.OK, ProtocolCompat.check(info(1, 1)))
+        assertEquals(Compat.OK, ProtocolCompat.check(info(1, 2), appMinor = 2))
+        // An adapter of the old minor 0 (before the web switch and the bond replacement): update the adapter
+        assertEquals(Compat.ADAPTER_UPDATE_REQUIRED, ProtocolCompat.check(info(1, 1), minAdapterMinor = 2))
         assertFalse(info(1, 0).hasCellBlock)
     }
 
     @Test
     fun deviceInfoTruncatedIsNullAndRoundTrips() {
-        val bytes = hexToBytes("01 00 00  00 01 02  07 00  01 02 03 04 05 06  02  01  0F 00 00 00")
+        val bytes = hexToBytes("01 01 01  00 01 02  07 00  01 02 03 04 05 06  02  01  0F 00 00 00")
         for (n in 0 until 20) assertNull(DeviceInfoCodec.parse(bytes.copyOf(n)))
         assertArrayEquals(bytes, DeviceInfoCodec.build(DeviceInfoCodec.parse(bytes)!!))
     }
@@ -323,8 +383,8 @@ class VehicleCodecTest {
     }
 
     @Test
-    fun onlySevenOpcodesExistAndNoOtherByteStringParses() {
-        // INV-11 on the app side: nothing but the seven opcodes can be expressed
+    fun onlyElevenOpcodesExistAndNoOtherByteStringParses() {
+        // INV-11 on the app side: nothing but the eleven opcodes can be expressed
         val accepted = HashSet<String>()
         fun probe(b: ByteArray) {
             if (ControlCommand.parse(b) != null) accepted += b.toHex()
@@ -338,10 +398,13 @@ class VehicleCodecTest {
             }
         }
         for (a in 0..255) for (len in 4..8) probe(ByteArray(len) { if (it == 0) a.toByte() else 1 })
-        assertEquals(setOf("02", "03", "20", "21", "22"), accepted.filter { it.length == 2 }.toSet())
+        assertEquals(setOf("02", "03", "05", "20", "21", "22"), accepted.filter { it.length == 2 }.toSet())
         assertEquals(4, accepted.count { it.length == 5 && it.startsWith("01") }) // profiles 0..3
         assertEquals(4 * 256, accepted.count { it.length == 8 && it.startsWith("10") }) // speed 1,2,4,8 x 256 scenarios
-        assertEquals(5 + 4 + 4 * 256, accepted.size)
+        assertEquals(3, accepted.count { it.length == 5 && it.startsWith("04") }) // DTC read of ECU 0..2
+        assertEquals(1, accepted.count { it.length == 5 && it.startsWith("23") }) // release bond: only [23 A5]
+        assertEquals(3, accepted.count { it.length == 5 && it.startsWith("24") }) // web switch: modes 0..2 only
+        assertEquals(6 + 4 + 3 + 1 + 3 + 4 * 256, accepted.size)
     }
 
     // ---- Cell Block ----

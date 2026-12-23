@@ -10,13 +10,15 @@
     <string name="search_no_results">Nichts gefunden</string>
     <string name="search_online_mark">online</string>
     <string name="search_online_error">Online-Suche fehlgeschlagen</string>
-    <string name="online_search_title">Online-Adresssuche</string>
-    <string name="online_search_switch">Online-Suche nutzen, wenn die Offline-Suche nichts findet</string>
+    <string name="search_online_hint">Offline nicht gefunden. Die Online-Suche sendet den eingegebenen Text und die auf etwa 1 km gerundete Position an den Photon-Server.</string>
+    <string name="search_online_turn_on">Online-Suche einschalten</string>
+    <string name="online_search_title">Online-Suche</string>
+    <string name="online_search_switch">Nutzen, wenn offline nichts findet</string>
     <string name="online_search_url_label">Suchserver</string>
     <string name="online_search_invalid">Eine http://- oder https://-Adresse eingeben</string>
-    <string name="online_search_privacy">Wenn eingeschaltet, werden der in der Suche eingegebene Text und die ungefähre Position (auf etwa 1 km gerundet) an diesen Server gesendet, aber nur, wenn die Offline-Suche nichts findet. Ausgeschaltet bleibt alles auf dem Handy.</string>
+    <string name="online_search_privacy">Sendet den Suchtext und die auf 1 km gerundete Position an diesen Server.</string>
     <string name="road_events_switch">Verkehrsmeldungen</string>
-    <string name="road_events_privacy">Nur Straßennamen wie A93 (Autobahn-API) und Städtenamen (infranode.dev) werden gesendet, nie die Position. Abgedeckt sind Autobahnen (A) und zehn deutsche Städte: Baustellen auf Bundes- und Landstraßen sonst sind nicht verfügbar und werden nicht angesagt.</string>
+    <string name="road_events_privacy">Sendet nur Straßen- und Städtenamen, nie die Position. Deckt Autobahnen und zehn deutsche Städte ab.</string>
     <string name="road_event_roadworks">Baustelle in %1$s</string>
     <string name="road_event_warning">Warnung in %1$s</string>
     <string name="road_event_closure">Sperrung in %1$s</string>
@@ -33,7 +35,7 @@
     <string name="maps_kind_routing">Routing</string>
     <string name="maps_kind_places">Adressen</string>
     <string name="maps_pack_delete_message">Alle heruntergeladenen Dateien von %1$s löschen (Karte, Routing, Adressen)?</string>
-    <string name="maps_routing_limit">Das Routing nutzt jeweils eine Region (die größte installierte Routingdatei). Routen können noch keine Regionsgrenzen überqueren.</string>
-    <string name="road_sources_title">Regionale Datenquellen</string>
-    <string name="road_sources_hint">Die Quellen einer Route werden nach dem Gebiet der Route gewählt. Hier lässt sich eine Quelle abschalten.</string>
+    <string name="maps_routing_limit">Routing nutzt je eine Region; Routen über Regionsgrenzen gehen noch nicht.</string>
+    <string name="road_sources_title">Quellen</string>
+    <string name="road_sources_hint">Auswahl nach dem Gebiet der Route</string>
 </resources>

@@ -1,6 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="settings_show_speed_limit">Show speed limit</string>
+    <string name="settings_show_speed_limit">Speed limit sign</string>
     <string name="limits_sign_cd">Speed limit %1$d kilometers per hour</string>
     <string name="limits_exit_number">Exit %1$s</string>
+    <string name="settings_route_title">Route</string>
+    <string name="settings_route_fastest">Fastest</string>
+    <string name="settings_route_balanced">Balanced</string>
+    <string name="settings_route_shortest">Shortest</string>
+    <string name="settings_route_avoid_tolls">Avoid toll roads</string>
+    <string name="settings_route_avoid_tolls_hint">Tolls can not be ruled out completely; you get a notice when the route still has some</string>
+    <string name="settings_route_avoid_unpaved">Avoid field and unpaved roads</string>
+    <string name="settings_route_prefer_numbered">Prefer numbered roads</string>
+    <string name="settings_route_prefer_numbered_hint">Small roads without a road number are avoided on the way when it costs little time; not for the shortest route</string>
+    <string name="settings_route_avoid_ferries">Avoid ferries</string>
+    <string name="settings_route_avoid_motorways">Avoid motorways</string>
+    <string name="nav_notice_toll">Route has toll roads</string>
 </resources>

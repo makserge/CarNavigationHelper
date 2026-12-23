@@ -5,11 +5,14 @@ import java.util.Locale
 
 /** How a prompt reaches the car. */
 enum class AnnouncementRoute {
-    /** Rendered, played by the app's BASS output while its own music plays: the music is lowered in the app. */
+    /** Rendered, played on the navigation stream while the app's own music plays: the music is lowered in the app. */
     MIX_WITH_MUSIC,
-    /** Rendered, played by the app's BASS output alone (no own music): the output has to start first (lead-in). */
+    /** Rendered, played on the navigation stream alone (no own music). */
     MIX_ALONE,
-    /** The speech engine plays the prompt itself (the fallback when rendering failed or came too late). */
+    /**
+     * The speech engine plays the prompt itself. Not used by the speaker any more (2026-12-08: every prompt is rendered
+     * and goes to the navigation stream; one that cannot be rendered is dropped); kept for the planner and old log lines.
+     */
     SYSTEM_VOICE,
 }
 
@@ -83,7 +86,10 @@ object AnnouncementPlanner {
 /** The cache key of a rendered prompt (pure, unit-tested): everything that changes the sound is in it. */
 object PromptCacheKey {
     /** Spaces collapsed, so the same sentence with other whitespace is found again. */
-    fun normalizeText(text: String): String = text.trim().replace(Regex("\\s+"), " ")
+    fun normalizeText(text: String): String = text.trim().replace(SPACES, " ")
+
+    // Compiled once: the prompter asks for the length of a phrase a hundred times per position (it compiled the pattern each time)
+    private val SPACES = Regex("\\s+")
 
     fun of(
         engine: String?,
@@ -91,9 +97,12 @@ object PromptCacheKey {
         language: NavLanguage,
         text: String,
         chainVersion: Int = com.smsoft.carnavigationhelper.audio.VoiceChain.VERSION,
+        /** The parameters of the chain: a changed value without a version bump must not reuse the old files. */
+        chainParams: Int = com.smsoft.carnavigationhelper.audio.VoiceChainParams().hashCode(),
     ): String {
         val raw = listOf(
             "v$chainVersion",
+            "p$chainParams",
             engine.orEmpty(),
             voice.orEmpty(),
             language.tag,
@@ -128,13 +137,12 @@ object PromptCacheEviction {
 
 /**
  * The open prompts in speaking order (pure, unit-tested). A prompt is added while it is still rendered; only the
- * first one may play, and only once it is ready (rendered, or failed: then the caller speaks it with the system
- * voice). A routine prompt waits behind the open ones; a more urgent one drops them all ([InterruptRule]).
+ * first one may play, and only once it is ready (rendered, or failed: then the caller drops it). A routine prompt waits behind the open ones; a more urgent one drops them all ([InterruptRule]).
  */
 class PromptQueue<T> {
     enum class State { RENDERING, READY, FAILED, PLAYING }
 
-    class Entry<T>(val id: Long, val item: T, val priority: PromptPriority) {
+    class Entry<T>(val id: Long, val item: T, val priority: PromptPriority, val key: String? = null) {
         var state: State = State.RENDERING
             internal set
     }
@@ -148,9 +156,16 @@ class PromptQueue<T> {
     val priorities: List<PromptPriority> get() = entries.map { it.priority }
 
     /** Adds a prompt; returns the entries it drops (the open ones, when it is more urgent than all of them). */
-    fun add(id: Long, item: T, priority: PromptPriority, ready: Boolean = false): List<Entry<T>> {
-        val dropped = if (InterruptRule.decide(priorities, priority) == InterruptRule.Decision.INTERRUPT) clear() else emptyList()
-        entries.add(Entry(id, item, priority).also { if (ready) it.state = State.READY })
+    fun add(id: Long, item: T, priority: PromptPriority, ready: Boolean = false, key: String? = null): List<Entry<T>> {
+        val dropped = ArrayList<Entry<T>>()
+        if (InterruptRule.decide(priorities, priority) == InterruptRule.Decision.INTERRUPT) dropped += clear()
+        // A newer prompt about the same thing replaces the one that still waits (the one that plays is left alone)
+        if (key != null) {
+            val same = entries.filter { it.key == key && it.state != State.PLAYING }
+            entries.removeAll(same.toSet())
+            dropped += same
+        }
+        entries.add(Entry(id, item, priority, key).also { if (ready) it.state = State.READY })
         return dropped
     }
 
@@ -196,9 +211,9 @@ object AnnounceLog {
         durationMs: Long,
         priority: PromptPriority,
         text: String,
-        /** Why the system voice speaks a prompt that was meant to be mixed (null: not a fallback), e.g. "render-deadline". */
+        /** Why a prompt did not go its normal way (null: it did), e.g. "render-deadline" for one that was dropped. */
         fallbackReason: String? = null,
-        /** The output that plays the prompt: "nav" (navigation stream) or "bass" (old output); null for the system voice. */
+        /** The output that plays the prompt: "nav" (navigation stream); null when nothing plays it. */
         out: String? = null,
     ): String {
         val music = if (musicBefore == null || musicAfter == null) "music=off" else
@@ -220,22 +235,48 @@ object AnnounceLog {
 }
 
 /**
- * How long a prompt may wait for its render before the system voice speaks it instead (pure, unit-tested). An urgent
- * prompt (the "now" stage) is late quickly, a routine one can wait longer for the render. The render goes on after the
- * fallback, so the cache has the prompt next time.
+ * How long a prompt waits for its render (pure, unit-tested). A prompt is never spoken by the raw system voice: it
+ * waits until its render is there, and only after [HARD_CAP_MS] it is dropped (with a log line), whatever its priority.
+ * The clock starts when the engine really starts to synthesize that prompt, not when it was handed to the speaker: the
+ * time behind another synthesis (a prefetch, the warm-up) or behind the engine start does not count. (Until 2026-12-08
+ * a late prompt, 1.2 s urgent / 3 s routine / 6 s cold after it was handed over, went to the system voice instead.)
+ * A prompt that would be spoken too late to be true is dropped as well ([stale], counted from the hand-over).
  */
 object PromptDeadline {
-    const val URGENT_MS = 1200L
-    const val ROUTINE_MS = 3000L
+    /** A render that is not there this long after its synthesis started is given up: the prompt is dropped. */
+    const val HARD_CAP_MS = 8000L
     const val REASON = "render-deadline"
 
-    fun limitMs(priority: PromptPriority): Long = if (priority == PromptPriority.URGENT) URGENT_MS else ROUTINE_MS
+    /** Why a prompt whose render failed twice was dropped (for the log). */
+    const val REASON_FAILED = "render-failed"
+
+    /** [waitedMs]: time since the synthesis of the prompt started. */
+    fun expired(waitedMs: Long): Boolean = waitedMs >= HARD_CAP_MS
+
+    /** Ms left until the prompt is dropped, never negative. */
+    fun remainingMs(waitedMs: Long): Long = (HARD_CAP_MS - waitedMs).coerceAtLeast(0L)
+
+    /**
+     * The second limit, counted from the moment the prompt was handed to the speaker: a prompt that is at the head of
+     * the queue and STILL has no render after this time is out of date and is dropped instead of spoken late. An urgent
+     * prompt ("now turn right", "in 300 meters") is wrong a few seconds later; a routine one may wait longer (it also
+     * covers an engine that never reports its start). A prompt that is rendered and only waits behind the one being
+     * spoken is not touched by it.
+     */
+    const val STALE_URGENT_MS = 3000L
+    const val STALE_ROUTINE_MS = 10_000L
+    const val REASON_STALE = "stale"
+
+    fun staleCapMs(priority: PromptPriority): Long = if (priority == PromptPriority.URGENT) STALE_URGENT_MS else STALE_ROUTINE_MS
 
     /** [waitedMs]: time since the prompt was handed to the speaker. */
-    fun expired(waitedMs: Long, priority: PromptPriority): Boolean = waitedMs >= limitMs(priority)
+    fun stale(priority: PromptPriority, waitedMs: Long): Boolean = waitedMs >= staleCapMs(priority)
 
-    /** Ms left until the deadline, never negative. */
-    fun remainingMs(waitedMs: Long, priority: PromptPriority): Long = (limitMs(priority) - waitedMs).coerceAtLeast(0L)
+    /**
+     * A burst (guidance focus held, own music lowered) whose next prompt is still being rendered while nothing plays is
+     * closed after this wait, so the music is not held down in silence; the prompt opens a new burst when it starts.
+     */
+    const val BURST_WAIT_MS = 1000L
 }
 
 /** Which maneuvers are rendered ahead (pure, unit-tested). */
@@ -256,4 +297,73 @@ object WarmUpPhrase {
         NavLanguage.ENGLISH -> "Navigation ready."
         NavLanguage.GERMAN -> "Navigation bereit."
     }
+}
+
+/**
+ * Keeps the speech engine hot during a trip (pure, unit-tested). Evidence from the car box (2026-12-10): the render time
+ * of a prompt grows with the idle gap before it, and every prompt after a gap of 13-50 min hit the 8 s cap. So while a
+ * trip is active and the engine has not rendered anything for [IDLE_THRESHOLD_MS], a tiny throwaway phrase is rendered
+ * (never played, no audio focus, no duck). The cost is capped: at most [MAX_PER_HOUR] warm renders an hour (the
+ * threshold alone allows 80); a prompt that is due soon ([PREWARM_WITHIN_S]) may exceed the cap.
+ */
+object TtsWarmRule {
+    /** Idle gap since the last render of the engine from which it is warmed again (the only place of this number). */
+    const val IDLE_THRESHOLD_MS = 20_000L
+
+    /** How often the rule is looked at while a trip runs. */
+    const val CHECK_INTERVAL_MS = 5_000L
+
+    /** The next prompt is due within this many seconds: warm even over the hourly cap. */
+    const val PREWARM_WITHIN_S = 15.0
+
+    const val MAX_PER_HOUR = 180
+    const val HOUR_MS = 3_600_000L
+
+    /** [engineIdleMs]: ms since the engine last rendered (null: it has not in this process, counts as idle). */
+    fun isIdle(engineIdleMs: Long?): Boolean = engineIdleMs == null || engineIdleMs >= IDLE_THRESHOLD_MS
+
+    fun shouldWarm(
+        tripActive: Boolean,
+        busy: Boolean,
+        engineReady: Boolean,
+        engineIdleMs: Long?,
+        warmsLastHour: Int,
+        secondsUntilNextPrompt: Double,
+    ): Boolean {
+        if (!tripActive || busy || !engineReady || !isIdle(engineIdleMs)) return false
+        return warmsLastHour < MAX_PER_HOUR || secondsUntilNextPrompt <= PREWARM_WITHIN_S
+    }
+
+    /**
+     * A render that failed for the first time is asked for again on a fresh engine instance (not on the same one) when
+     * the engine was idle before it: a cold engine that hung or refused will not do better a second time.
+     */
+    fun retryOnFreshEngine(error: String?, engineIdleMs: Long?): Boolean =
+        error != null && error != "cancelled" && isIdle(engineIdleMs)
+}
+
+/**
+ * A rendered prompt that still waits behind another one when its [Prompt.validForMs] is over is dropped (pure,
+ * unit-tested): "In 300 meters" spoken 6 s late is wrong. Counted from the hand-over to the speaker.
+ */
+object LatePrompt {
+    const val REASON = "late"
+
+    /** The most of the render time that is forgiven (the prompt only waited for its own synthesis). */
+    const val RENDER_GRACE_MAX_MS = 4000L
+
+    /**
+     * [waitedMs] since the hand-over, [renderWaitMs] of it spent on the prompt's own render. 11b: a prompt that only waited for its own render is still spoken
+     * (the wait behind another prompt is what makes it late); the render time forgiven is capped at [RENDER_GRACE_MAX_MS].
+     */
+    fun isLate(validForMs: Long?, waitedMs: Long, renderWaitMs: Long = 0L): Boolean =
+        validForMs != null && waitedMs - renderWaitMs.coerceIn(0L, RENDER_GRACE_MAX_MS) >= validForMs
+}
+
+/**
+ * Predicted render time of a text that is not cached (pure, unit-tested), from the measurements in announce.log (2026-12-15): warm engine 70-110 ms for a
+ * short text, a cold engine (idle for [TtsWarmRule.IDLE_THRESHOLD_MS] or more) 300 ms for the first short one and 3.0 s for 105 characters.
+ */
+object RenderEstimate {
+    fun seconds(chars: Int, cold: Boolean): Double = if (cold) 0.3 + 0.026 * chars else 0.08 + 0.0008 * chars
 }

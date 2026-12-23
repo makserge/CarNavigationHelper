@@ -167,7 +167,7 @@ class TripRecorder(
         if (!active) return null
         active = false
         val open = snapshotOpen()
-        val trip = open?.let { buildTrip(it, energy.snapshot(), vehicle) }
+        val trip = open?.let { buildTrip(it, energy.endSnapshot(), vehicle) }
         if (trip == null) {
             // Nothing to keep (too short or no fix): the journal is not needed
             journal?.clear()
@@ -272,6 +272,8 @@ class TripRecorder(
                 extTempC = if (temps.isEmpty()) null else temps.average(),
                 shape = open.shape,
                 vehicle = vehicle?.take(64),
+                endEstimated = end?.estimatedAgeMs != null,
+                endEstimateAgeS = end?.estimatedAgeMs?.let { it / 1000 },
             )
         }
     }

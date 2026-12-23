@@ -1,5 +1,7 @@
 package com.smsoft.carnavigationhelper.vehicle
 
+import com.smsoft.carnavigationhelper.vehicle.ble.AdapterWire
+
 // Device Info, Status, Control and Cell Block records (sections 1.3, 1.4, 1.6, 1.7)
 
 enum class AdapterState(val value: Int) {
@@ -68,6 +70,8 @@ data class AdapterStatus(
     val lastError: Int,
     val pollProfileRaw: Int,
     val qualifyS: Int,
+    // Byte 14 (reserved 0 before firmware 0.3.0-10r): bit 0 = LOCK_GATE, the adapter refuses and stops every CAN request (12 V low or fallen)
+    val lockFlags: Int = 0,
 ) {
     val adapterState: AdapterState? get() = AdapterState.fromValue(adapterStateRaw)
     val canLink: CanLink? get() = CanLink.fromValue(canLinkRaw)
@@ -79,6 +83,11 @@ data class AdapterStatus(
     val faultLatched: Boolean get() = flags and FLAG_FAULT != 0
     val mock: Boolean get() = flags and FLAG_MOCK != 0
     val awakeQualified: Boolean get() = flags and FLAG_AWAKE_QUALIFIED != 0
+    val lockGate: Boolean get() = lockFlags and LOCK_FLAG_GATE != 0
+
+    // The stored Wi-Fi / web page setting is off; the adapter's network is up right now
+    val webOff: Boolean get() = flags and AdapterWire.STATUS_FLAG_WEB_OFF != 0
+    val webApUp: Boolean get() = flags and AdapterWire.STATUS_FLAG_WEB_AP_UP != 0
 
     companion object {
         const val FLAG_TX_GATE = 1
@@ -87,6 +96,7 @@ data class AdapterStatus(
         const val FLAG_FAULT = 8
         const val FLAG_MOCK = 16
         const val FLAG_AWAKE_QUALIFIED = 32
+        const val LOCK_FLAG_GATE = 1
     }
 }
 
@@ -104,13 +114,14 @@ object StatusCodec {
             lastError = b.u16(10),
             pollProfileRaw = b.u8(12),
             qualifyS = b.u8(13),
+            lockFlags = b.u8(14),
         )
     }
 
     fun build(s: AdapterStatus): ByteArray = ByteWriter()
         .u8(s.adapterStateRaw).u8(s.canLinkRaw).u8(s.carStateRaw).u8(s.flags)
         .u16(s.v12mV).u32(s.uptimeS).u16(s.lastError).u8(s.pollProfileRaw).u8(s.qualifyS)
-        .u16(0).toByteArray()
+        .u8(s.lockFlags).u8(0).toByteArray()
 }
 
 data class DeviceInfo(
@@ -127,6 +138,10 @@ data class DeviceInfo(
     val capabilities: Long,
 ) {
     val hasCellBlock: Boolean get() = capabilities and VehicleProtocol.CAP_CELL_BLOCK != 0L
+    val hasDtcRead: Boolean get() = capabilities and VehicleProtocol.CAP_DTC_READ != 0L
+    val hasBondRelease: Boolean get() = capabilities and VehicleProtocol.CAP_BOND_RELEASE != 0L
+    val hasCellChunks: Boolean get() = capabilities and VehicleProtocol.CAP_CELL_CHUNKS != 0L
+    val hasWebSwitch: Boolean get() = capabilities and AdapterWire.CAP_WEB_SWITCH != 0L
     val fwVersion: String get() = "$fwMajor.$fwMinor.$fwPatch+$fwBuild"
 }
 
@@ -156,12 +171,18 @@ object DeviceInfoCodec {
     }
 }
 
-enum class Compat { OK, MAJOR_MISMATCH, APP_UPDATE_REQUIRED }
+enum class Compat { OK, MAJOR_MISMATCH, APP_UPDATE_REQUIRED, ADAPTER_UPDATE_REQUIRED }
 
-// Section 6: a different major reads nothing else; a min_app_proto_minor above ours means "update the app"
+// Section 6: a different major reads nothing else; a min_app_proto_minor above ours means "update the app"; an adapter
+// minor below the one this app needs means "update the adapter" (app and adapter are always updated together)
 object ProtocolCompat {
-    fun check(info: DeviceInfo, appMinor: Int = VehicleProtocol.APP_MINOR): Compat = when {
+    fun check(
+        info: DeviceInfo,
+        appMinor: Int = VehicleProtocol.APP_MINOR,
+        minAdapterMinor: Int = AdapterWire.MIN_ADAPTER_PROTO_MINOR,
+    ): Compat = when {
         info.protoMajor != VehicleProtocol.MAJOR -> Compat.MAJOR_MISMATCH
+        info.protoMinor < minAdapterMinor -> Compat.ADAPTER_UPDATE_REQUIRED
         appMinor < info.minAppProtoMinor -> Compat.APP_UPDATE_REQUIRED
         else -> Compat.OK
     }
@@ -169,19 +190,25 @@ object ProtocolCompat {
 
 // ATT application errors of the Control characteristic (section 1.6)
 object ControlErrors {
-    const val UNKNOWN_OPCODE_OR_LENGTH = 0x80
-    const val BAD_ARGUMENT = 0x81
-    const val NOT_MOCK = 0x82
-    const val RATE_LIMITED = 0x83
-    const val NOT_ALLOWED_NOW = 0x84
+    const val UNKNOWN_OPCODE_OR_LENGTH = AdapterWire.ERR_UNKNOWN_OPCODE_OR_LENGTH
+    const val BAD_ARGUMENT = AdapterWire.ERR_BAD_ARGUMENT
+    const val NOT_MOCK = AdapterWire.ERR_NOT_MOCK
+    const val RATE_LIMITED = AdapterWire.ERR_RATE_LIMITED
+    const val NOT_ALLOWED_NOW = AdapterWire.ERR_NOT_ALLOWED_NOW
 }
 
-// The only writes the app can make. Only these 7 opcodes exist; there is no way to build a CAN, ISO-TP or UDS payload
+// The only writes the app can make. Only these 9 opcodes exist (RequestDtc asks the adapter for a fixed read-only ReadDTCInformation, ReleaseBond makes it forget its pairing; nothing the app composes); there is no way to build a CAN, ISO-TP or UDS payload
 // from the app (INV-11)
 sealed class ControlCommand(val opcode: Int) {
     data class SetPollProfile(val profile: PollProfile) : ControlCommand(0x01)
     data object RequestSnapshot : ControlCommand(0x02)
     data object RequestCellBlock : ControlCommand(0x03)
+    data class RequestDtc(val ecu: Int) : ControlCommand(0x04) {
+        init {
+            require(ecu in 0 until VehicleProtocol.DTC_ECU_COUNT) { "ecu is 0..2" }
+        }
+    }
+
     data class SetMockScenario(val scenario: Int, val speed: Int) : ControlCommand(0x10) {
         init {
             require(scenario in 0..255) { "scenario is a u8" }
@@ -193,21 +220,48 @@ sealed class ControlCommand(val opcode: Int) {
     data object RequestAdapterSleep : ControlCommand(0x21)
     data object ClearFault : ControlCommand(0x22)
 
+    // Stops the adapter's running cell check / fault code job (nothing is written to the car); the partial cells stay
+    data object StopJob : ControlCommand(AdapterWire.OP_STOP_JOB)
+
+    // The paired device releases its own bond: the adapter forgets it, ends the link and accepts a new pairing for 10 minutes
+    data object ReleaseBond : ControlCommand(0x23)
+
+    // The adapter's Wi-Fi network and web page: off / on / on until parked (reaches only the adapter's web task, never the car bus)
+    data class SetWeb(val mode: Int) : ControlCommand(AdapterWire.OP_SET_WEB) {
+        init {
+            require(mode in 0..AdapterWire.WEB_MODE_MAX) { "mode is 0, 1 or 2" }
+        }
+    }
+
+    /** True for a write that makes the adapter put a request on the car bus (a batch, a snapshot, a cell or fault code read, a fault clear). OFF, STOP_JOB and the rest never do. */
+    val causesCan: Boolean
+        get() = when (this) {
+            is SetPollProfile -> profile != PollProfile.OFF
+            RequestSnapshot, RequestCellBlock, is RequestDtc, ClearFault -> true
+            else -> false
+        }
+
     fun toBytes(): ByteArray = when (this) {
         is SetPollProfile -> byteArrayOf(opcode.toByte(), profile.value.toByte())
         is SetMockScenario -> byteArrayOf(opcode.toByte(), scenario.toByte(), speed.toByte())
+        is RequestDtc -> byteArrayOf(opcode.toByte(), ecu.toByte())
+        is ReleaseBond -> byteArrayOf(opcode.toByte(), RELEASE_CONFIRM.toByte())
+        is SetWeb -> byteArrayOf(opcode.toByte(), mode.toByte())
         else -> byteArrayOf(opcode.toByte())
     }
 
     companion object {
         val VALID_SPEEDS = setOf(1, 2, 4, 8)
 
+        // The second byte of ReleaseBond: never sent by accident
+        const val RELEASE_CONFIRM = 0xA5
+
         // The ATT error the adapter answers for bytes that do not parse: 0x81 when opcode and length are right but an
         // argument is not, 0x80 for an unknown opcode or a wrong length
         fun errorFor(b: ByteArray): Int {
             val len = if (b.isEmpty()) null else when (b.u8(0)) {
-                0x01 -> 2
-                0x02, 0x03, 0x20, 0x21, 0x22 -> 1
+                0x01, 0x04, 0x23, AdapterWire.OP_SET_WEB -> 2
+                0x02, 0x03, AdapterWire.OP_STOP_JOB, 0x20, 0x21, 0x22 -> 1
                 0x10 -> 3
                 else -> null
             }
@@ -221,13 +275,55 @@ sealed class ControlCommand(val opcode: Int) {
                 0x01 -> if (b.size == 2) PollProfile.fromValue(b.u8(1))?.let { SetPollProfile(it) } else null
                 0x02 -> if (b.size == 1) RequestSnapshot else null
                 0x03 -> if (b.size == 1) RequestCellBlock else null
+                0x04 -> if (b.size == 2 && b.u8(1) < VehicleProtocol.DTC_ECU_COUNT) RequestDtc(b.u8(1)) else null
                 0x10 -> if (b.size == 3 && b.u8(2) in VALID_SPEEDS) SetMockScenario(b.u8(1), b.u8(2)) else null
+                AdapterWire.OP_STOP_JOB -> if (b.size == 1) StopJob else null
                 0x20 -> if (b.size == 1) RequestDisconnect else null
                 0x21 -> if (b.size == 1) RequestAdapterSleep else null
                 0x22 -> if (b.size == 1) ClearFault else null
+                0x23 -> if (b.size == 2 && b.u8(1) == RELEASE_CONFIRM) ReleaseBond else null
+                AdapterWire.OP_SET_WEB ->
+                    if (b.size == AdapterWire.SET_WEB_LENGTH && b.u8(1) <= AdapterWire.WEB_MODE_MAX) SetWeb(b.u8(1)) else null
                 else -> null
             }
         }
+    }
+}
+
+// One fault code of a DTC read: 3 code bytes (opaque, shown as hex) + the ISO 14229 status byte
+data class DtcRecord(val code: String, val status: Int) {
+    val testFailed: Boolean get() = status and 0x01 != 0
+    val pending: Boolean get() = status and 0x04 != 0
+    val confirmed: Boolean get() = status and 0x08 != 0
+    val sinceClear: Boolean get() = status and 0x20 != 0
+    val warning: Boolean get() = status and 0x80 != 0
+    /** Failing now (testFailed, bit 0). */
+    val active: Boolean get() = testFailed
+}
+
+// The one answer to a DTC request: ok with the records, or failed with the raw UDS negative response (0 = timeout / link drop)
+// [seq] numbers the answers of the link (0 = as parsed): two reads of the same unit with the same codes are still two answers
+data class DtcResult(val ecu: Int, val ok: Boolean, val nrc: Int, val records: List<DtcRecord>, val seq: Long = 0L)
+
+object DtcCodec {
+    // Success [ecu, 0, 0x59, 0x02, 0x0C, (3 code bytes + status)*], failure [ecu, 1, nrc]. Null for anything else
+    fun parse(b: ByteArray): DtcResult? {
+        if (b.size < 3) return null
+        val ecu = b.u8(0)
+        if (ecu >= VehicleProtocol.DTC_ECU_COUNT) return null
+        when (b.u8(1)) {
+            1 -> return if (b.size == 3) DtcResult(ecu, false, b.u8(2), emptyList()) else null
+            0 -> Unit
+            else -> return null
+        }
+        if (b.size < 5 || b.u8(2) != 0x59 || b.u8(3) != 0x02) return null
+        val body = b.size - 5 // after the 0x59 0x02 0x0C header (the mask byte)
+        if (body % 4 != 0) return null
+        val records = (0 until body / 4).map { i ->
+            val o = 5 + i * 4
+            DtcRecord("%02X%02X%02X".format(b.u8(o), b.u8(o + 1), b.u8(o + 2)), b.u8(o + 3))
+        }
+        return DtcResult(ecu, true, 0, records)
     }
 }
 
@@ -239,13 +335,17 @@ data class CellBlockPage(
     val cellCount: Int,
     val tMs: Long,
     val cellMv: List<Int?>, // always CELLS_PER_PAGE entries, null = not read
+    // Trailer of a firmware with CAP_CELL_CHUNKS (null = a 40-byte page): cells attempted in this pass, and whether the pass is complete
+    val attempted: Int? = null,
+    val passComplete: Boolean = false,
 )
 
 object CellBlockCodec {
-    // Null when shorter than a full page or the major differs
+    // Null when shorter than a full page or the major differs. A page of 42 bytes or more carries the progress trailer
     fun parse(b: ByteArray): CellBlockPage? {
         if (b.size < VehicleProtocol.CELL_PAGE_SIZE) return null
         if (b.u8(0) != VehicleProtocol.MAJOR) return null
+        val hasTrailer = b.size >= VehicleProtocol.CELL_PAGE_SIZE + VehicleProtocol.CELL_PAGE_TRAILER_SIZE
         return CellBlockPage(
             protoMajor = b.u8(0),
             page = b.u8(1),
@@ -255,28 +355,39 @@ object CellBlockCodec {
             cellMv = (0 until VehicleProtocol.CELLS_PER_PAGE).map {
                 b.u16(VehicleProtocol.CELL_PAGE_HEADER_SIZE + 2 * it).takeIf { v -> v != 0xFFFF }
             },
+            attempted = if (hasTrailer) b.u8(VehicleProtocol.CELL_PAGE_SIZE) else null,
+            passComplete = hasTrailer && (b.u8(VehicleProtocol.CELL_PAGE_SIZE + 1) and 1) != 0,
         )
     }
 
     fun build(p: CellBlockPage): ByteArray {
         val w = ByteWriter().u8(p.protoMajor).u8(p.page).u8(p.pageCount).u8(p.cellCount).u32(p.tMs)
         for (i in 0 until VehicleProtocol.CELLS_PER_PAGE) w.u16(p.cellMv.getOrNull(i) ?: 0xFFFF)
+        if (p.attempted != null) w.u8(p.attempted).u8(if (p.passComplete) 1 else 0)
         return w.toByteArray()
     }
 
-    // The cells of a whole block split into pages (what the adapter sends after REQUEST_CELL_BLOCK)
-    fun buildPages(cellMv: List<Int?>, tMs: Long): List<ByteArray> {
+    // The cells of a whole block split into pages (what the adapter sends after REQUEST_CELL_BLOCK).
+    // [attempted] non-null adds the progress trailer to every page, as the firmware does with CAP_CELL_CHUNKS
+    fun buildPages(cellMv: List<Int?>, tMs: Long, attempted: Int? = null, passComplete: Boolean = false): List<ByteArray> {
         val pageCount = (cellMv.size + VehicleProtocol.CELLS_PER_PAGE - 1) / VehicleProtocol.CELLS_PER_PAGE
         return (0 until pageCount).map { page ->
             val from = page * VehicleProtocol.CELLS_PER_PAGE
             val chunk = cellMv.subList(from, minOf(cellMv.size, from + VehicleProtocol.CELLS_PER_PAGE))
-            build(CellBlockPage(VehicleProtocol.MAJOR, page, pageCount, cellMv.size, tMs, chunk))
+            build(CellBlockPage(VehicleProtocol.MAJOR, page, pageCount, cellMv.size, tMs, chunk, attempted, passComplete))
         }
     }
 }
 
 // A complete cell block. null = cell not read
-data class CellBlock(val cellMv: List<Int?>, val tMs: Long, val receivedAtMs: Long) {
+// [attempted] / [complete] come from the trailer of a chunked check; a block without a trailer is complete as it is
+data class CellBlock(
+    val cellMv: List<Int?>,
+    val tMs: Long,
+    val receivedAtMs: Long,
+    val attempted: Int? = null,
+    val complete: Boolean = true,
+) {
     val minMv: Int? get() = cellMv.filterNotNull().minOrNull()
     val maxMv: Int? get() = cellMv.filterNotNull().maxOrNull()
     val deltaMv: Int? get() = if (minMv != null && maxMv != null) maxMv!! - minMv!! else null
@@ -298,6 +409,8 @@ class CellBlockAssembler {
     private var cellCount = 0
     private var tMs = 0L
     private val pages = HashMap<Int, List<Int?>>()
+    private var attempted: Int? = null
+    private var passComplete = false
 
     val inProgress: Boolean get() = pages.isNotEmpty()
 
@@ -314,14 +427,22 @@ class CellBlockAssembler {
         ) {
             return CellBlockResult.Rejected
         }
-        if (pages.isNotEmpty() && (p.pageCount != pageCount || p.cellCount != cellCount || p.tMs != tMs)) pages.clear()
+        // (a chunk of a check repeats t_ms and the cell count, but its trailer differs: pages of two chunks are never mixed)
+        if (pages.isNotEmpty() &&
+            (p.pageCount != pageCount || p.cellCount != cellCount || p.tMs != tMs || p.attempted != attempted)
+        ) {
+            pages.clear()
+        }
         pageCount = p.pageCount
         cellCount = p.cellCount
         tMs = p.tMs
         pages[p.page] = p.cellMv
+        // The trailer is the same on every page of a block
+        attempted = p.attempted
+        passComplete = p.passComplete
         if (pages.size < pageCount) return CellBlockResult.Progress(pages.size, pageCount)
         val cells = (0 until pageCount).flatMap { pages.getValue(it) }.take(cellCount)
-        val block = CellBlock(cells, tMs, nowMs)
+        val block = CellBlock(cells, tMs, nowMs, attempted, attempted == null || passComplete)
         pages.clear()
         return CellBlockResult.Complete(block)
     }

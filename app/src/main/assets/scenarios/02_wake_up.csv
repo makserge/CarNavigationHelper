@@ -1,8 +1,0 @@
-#carnav-scenario proto=1.0 id=2 name=wake_up
-# Shared scenario format (protocol doc section 5.1). A blank cell keeps the value of the row before.
-t_s,mode,bus_fps,v12_mV,bus_err,uds,ble,SOC_DISPLAY,SOC_BMS,HV_VOLTAGE,HV_CURRENT,HV_POWER,HV_TEMP_MIN,HV_TEMP_MAX,CELL_V_MIN,CELL_V_MAX,CELL_V_DELTA,CELL_T_MIN,CELL_T_MAX,V12_CAR,V12_SOC_EST,ODOMETER,SPEED,OUTSIDE_TEMP,CHARGE_STATE,CHARGE_POWER,RANGE_REMAINING,DRIVE_STATE,CELL_COUNT,expect_state
-0,step,0,12450,0,ok,up,64.0,62.5,372.0,0,0,14.0,15.5,3815,3829,14,14.0,15.0,12.45,80,12345.6,0,11.0,0,0,280,0,96,LISTEN_ONLY_ASLEEP
-10,,400,14200,,,,,,,,,,,,,,,,14.2,,,,,,,,,,CAR_AWAKE_PASSIVE
-41,,,,,,,,,,,,,,,,,,,,,,,,,,,1,,ACTIVE_POLLING
-60,ramp,,,,,,64.0,,,,,,,,,,,,,,,0,,,,,,,
-120,,,,,,,63.9,,,60.0,22.32,,,,,,,,,,,50,,,,,2,,

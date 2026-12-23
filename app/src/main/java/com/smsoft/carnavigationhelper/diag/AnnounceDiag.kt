@@ -12,13 +12,14 @@ data class PromptDiag(
     val priority: String,
     /** ms from speak() to the end of the render (cache read or synthesis). */
     val renderMs: Long? = null,
-    /** ms from speak() until BASS_ChannelPlay was called (or the engine was asked to speak). */
+    /** ms from speak() until the prompt was handed to its output (the navigation stream). */
     val dueToStartMs: Long? = null,
     val leadInMs: Int = 0,
     val padMs: Int = 0,
     /** ms the prompt waited for the readiness signal of the path, and how it ended ("ready", "timeout", "skip"). */
     val readyWaitMs: Long? = null,
     val readyResult: String? = null,
+    /** Why the prompt did not start the normal way, e.g. "nav-init-failed" (the navigation stream is tried a second time). */
     val fallbackReason: String? = null,
     val focus: String = "no",
     val ownMusic: Boolean = false,
@@ -29,6 +30,8 @@ data class PromptDiag(
     val bassStartedBefore: Int? = null,
     /** ms since the end of the last prompt that ended by itself in this process (the keep-alive is not counted), null = none yet. */
     val sinceLastPromptMs: Long? = null,
+    /** ms the speech engine had not rendered anything when the prompt was handed over (null = never in this process). */
+    val engineIdleMs: Long? = null,
     /** ms from BASS_ChannelPlay until the position of the prompt stream first moved / passed the lead-in. */
     val posAdvanceMs: Long? = null,
     val posLeadMs: Long? = null,
@@ -48,6 +51,47 @@ data class PromptDiag(
     val players: String? = null,
     /** The other-music decision and its inputs, e.g. "other=false media=2 base=1/false". */
     val otherMusic: String? = null,
+    /** The voice the prompt was rendered with ("language-default" when the engine has no voice list), null = not known. */
+    val voice: String? = null,
+    /** Sample rate of the rendered prompt in Hz. */
+    val sampleRate: Int? = null,
+    /** The +6 dB LoudnessEnhancer of the navigation stream track: "on(+600mB)", "off", "failed", "pending", "unknown". */
+    val enhancer: String? = null,
+    /** Box media volume index and maximum when the prompt started, e.g. "9/30". */
+    val boxVolume: String? = null,
+    /** The focus setting of the burst ("always", "plan", "never"). */
+    val focusMode: String? = null,
+    /** Active RMS and peak (dBFS) of the samples handed to the track, and the settings that made them. */
+    val outRmsDb: Double? = null,
+    val outPeakDb: Double? = null,
+    val gainDb: Double? = null,
+    val volumePercent: Int? = null,
+    /** The output device the track was routed to after play(), e.g. "BUS" ("-" when not known). */
+    val routed: String? = null,
+    /** The music level of the own player: "0.80->0.16" (full -> ducked) while it plays, else null. */
+    val ownDuck: String? = null,
+    /** Cold stream (effective: after the "no cold start next to music" test), the raw decision, and the idle flag. */
+    val cold: Boolean? = null,
+    val coldRaw: Boolean? = null,
+    val idle: Boolean? = null,
+    /** ms from play() to the first moved playback head of the prompt track (a cold output or channel: longer). */
+    val startLagMs: Long? = null,
+    /** BASS_ATTRIB_VOL of the own music when the line was written (about the first word) and the ducked/full levels. */
+    val musicVol: String? = null,
+    /** The loudness effect read again about 300 ms after play(): "enabled=true,control=true" / "samples" / "none". */
+    val enhancerLater: String? = null,
+    /** AudioTrack underruns of the prompt so far. */
+    val underruns: Int? = null,
+    /** The guidance keep-alive: "off", "alive", "restarting", "dead(...)". */
+    val keepAliveGuidance: String? = null,
+    /** The test switches: "coldNextToMusic=on enh=effect kaLevel=-72". */
+    val tests: String? = null,
+    /** 17a: ms the main thread spent starting the output (samples, AudioTrack, loudness effect); null = not measured. */
+    val startCallMs: Long? = null,
+    /** 17a: ms the delayed start of a cold stream came later than asked: the main thread was busy. */
+    val startLateMs: Long? = null,
+    /** 17a: the prompt started right after another one was cut for it. */
+    val afterCut: Boolean? = null,
 )
 
 /** The kind of a prompt from its text (pure, unit-tested): "In 800 meters" is far, "In 100 meters" near, "Now" now. */
@@ -100,6 +144,7 @@ object AnnounceDiag {
             append(" keeper=").append(keeper)
             append(" bassStarted=").append(v(d.bassStartedBefore))
             append(" sincePrompt=").append(v(d.sinceLastPromptMs)).append("ms")
+            append(" engineIdle=").append(v(d.engineIdleMs)).append("ms")
             append(" posAdvance=").append(v(d.posAdvanceMs)).append("ms")
             append(" posLead=").append(v(d.posLeadMs)).append("ms")
             append(" primer2engine=").append(v(d.primerToEngineMs)).append("ms")
@@ -107,16 +152,38 @@ object AnnounceDiag {
             append(" players=").append(d.players?.replace(' ', ',') ?: "-")
             append(" other=").append(d.otherMusic?.replace(' ', ',') ?: "-")
             append(" kind=").append(d.kind).append(" len=").append(d.textLength).append(" hash=").append(d.textHash.ifEmpty { "-" })
+            append(" voice=").append(d.voice?.replace(' ', '_') ?: "-")
+            append(" rate=").append(v(d.sampleRate)).append("Hz")
+            append(" enh=").append(v(d.enhancer))
+            append(" boxVol=").append(v(d.boxVolume))
+            append(" focusMode=").append(v(d.focusMode))
+            append(" outRms=").append(d.outRmsDb?.let { String.format(Locale.ROOT, "%.1fdB", it) } ?: "-")
+            append(" peak=").append(d.outPeakDb?.let { String.format(Locale.ROOT, "%.1fdB", it) } ?: "-")
+            append(" gain=").append(d.gainDb?.let { String.format(Locale.ROOT, "%.1fdB", it) } ?: "-")
+            append(" vol=").append(d.volumePercent?.let { "$it%" } ?: "-")
+            append(" routed=").append(d.routed ?: "-")
+            append(" duck=").append(d.ownDuck ?: "-")
+            append(" cold=").append(d.cold?.let { if (it) "yes" else "no" } ?: "-")
+            append("(raw=").append(d.coldRaw?.let { if (it) "yes" else "no" } ?: "-").append(")")
+            append(" idle=").append(d.idle?.let { if (it) "yes" else "no" } ?: "-")
+            append(" startLag=").append(v(d.startLagMs)).append("ms")
+            append(" musicVol=").append(d.musicVol ?: "-")
+            append(" enh2=").append(d.enhancerLater ?: "-")
+            append(" underruns=").append(v(d.underruns))
+            append(" ka=").append(d.keepAliveGuidance ?: "-")
+            append(" tests=").append(d.tests?.replace(' ', ',') ?: "-")
+            // 17a (only when measured, older lines stay as they were)
+            if (d.startCallMs != null) append(" startCall=").append(d.startCallMs).append("ms")
+            if (d.startLateMs != null) append(" startLate=").append(d.startLateMs).append("ms")
+            if (d.afterCut != null) append(" afterCut=").append(if (d.afterCut) "yes" else "no")
         }
     }
 
+    /** The line of a throwaway warm render of the speech engine (never played): "warm render 420ms gap=61000ms". */
+    fun warmLine(renderMs: Long, gapMs: Long?): String = "warm render ${renderMs}ms gap=${v(gapMs)}ms"
+
     /** A free-form event line (burst end, fallback, keeper start/stop, session info). */
     fun event(timeText: String, text: String): String = "$timeText ${text.replace('\n', ' ')}"
-
-    /** The line of one run of the audio path test. */
-    fun pathTest(timeText: String, idleMs: Long, withKeeper: Boolean, bassStartedBefore: Int?, devices: String, note: String = ""): String =
-        "$timeText pathtest idle=${idleMs}ms keeper=${if (withKeeper) "on" else "off"} beeps=${com.smsoft.carnavigationhelper.audio.PathTestPlan.BEEPS}" +
-            " bassStarted=${v(bassStartedBefore)} dev=${devices.ifEmpty { "-" }}" + (if (note.isNotEmpty()) " $note" else "")
 
     /** Short names of the output device types (AudioDeviceInfo.TYPE_*). */
     fun deviceTypeName(type: Int): String = when (type) {
