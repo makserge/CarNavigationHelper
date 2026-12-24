@@ -462,14 +462,15 @@ class ContentSyncRepository @Inject constructor(
             persistedTracked += trackedNow
         }
 
-        suspend fun removeLocal(path: String) {
+        suspend fun removeLocal(path: String, damaged: Boolean = false) {
             currentCoroutineContext().ensureActive()
             val node = fileNodes[path] ?: return
             if (!deleteQuietly(context, node.uri)) return
             used -= index.size(path) ?: 0L
             index.removeFile(path)
             trackedNow.remove(path)
-            removed++
+            // A damaged copy is replaced below, it does not count as removed
+            if (!damaged) removed++
             removedPaths += path
             try {
                 playerRepository.removeSong(node.uri)
@@ -527,6 +528,17 @@ class ContentSyncRepository @Inject constructor(
                         playlistStale.set(true)
                     }
                 }
+            }
+
+            // Synced copies that lost their end to a power cut go, so that step 4 copies them again. The length is asked from
+            // the file itself: a listing may leave it out
+            for (file in window.files) {
+                val target = index.resolve(file.name, aliases[file.name])
+                if (!SyncRules.isDamagedCopy(target.path in tracked, target.size ?: continue, file.size)) continue
+                val real = fileNodes[target.path]?.let { fileLength(context, it.uri) } ?: continue
+                if (!SyncRules.isDamagedCopy(true, real, file.size)) continue
+                Log.w(TAG, "Synced copy is cut short, copied again: ${file.name}")
+                removeLocal(target.path, damaged = true)
             }
 
             // 4. Only files that are not on the device yet are copied. Files copied so far are kept, even if stopped.
@@ -929,6 +941,17 @@ class ContentSyncRepository @Inject constructor(
     private fun deleteQuietly(context: Context, uri: Uri): Boolean =
         runCatching { DocumentsContract.deleteDocument(context.contentResolver, uri) }.getOrDefault(false)
 
+    // The real length of a document, null when it can not be told
+    private fun fileLength(context: Context, uri: Uri): Long? =
+        runCatching { context.contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize } }.getOrNull()?.takeIf { it >= 0 }
+
+    // Forces a written document to the disk. A provider that gives no such descriptor is left alone; a failed sync means
+    // the bytes are not safe, which is a storage failure
+    private fun syncToDisk(context: Context, uri: Uri) {
+        val descriptor = runCatching { context.contentResolver.openFileDescriptor(uri, "rw") }.getOrNull() ?: return
+        storageCall { descriptor.use { it.fileDescriptor.sync() } }
+    }
+
     // The name the provider shows for a document, null if it can not be read
     private fun displayName(context: Context, uri: Uri): String? =
         runCatching {
@@ -1031,6 +1054,8 @@ class ContentSyncRepository @Inject constructor(
                     return CopyOutcome(null, setMismatch = HashMismatch(SyncRules.expectedSha256(file).orEmpty(), got.sha256.orEmpty()))
                 SyncRules.CopyCheck.INCOMPLETE -> return CopyOutcome(null)
             }
+            // On the disk before it gets its name: a power cut must not leave a song without its end
+            tempUri?.let { syncToDisk(context, it) }
             // The provider answers with the renamed document, so the folder is not listed again to find it
             val r0 = System.nanoTime()
             val temp = tempUri ?: return CopyOutcome(null)

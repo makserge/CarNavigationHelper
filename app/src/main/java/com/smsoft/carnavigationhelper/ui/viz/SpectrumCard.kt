@@ -25,6 +25,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.smsoft.carnavigationhelper.R
+import com.smsoft.carnavigationhelper.ui.composable.HideSystemBarsInDialog
 import com.un4seen.bass.MusicSpectrumSource
 
 /**
@@ -61,6 +62,7 @@ private fun SpectrumFullScreen(playing: Boolean, onClose: () -> Unit) {
         onDismissRequest = onClose,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
+        HideSystemBarsInDialog()
         val context = LocalContext.current
         val view = remember { SpectrumView(context, MusicSpectrumSource) }
         val closeLabel = stringResource(R.string.viz_close_full)

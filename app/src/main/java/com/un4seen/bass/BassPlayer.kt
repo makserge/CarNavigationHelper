@@ -110,6 +110,8 @@ class BassPlayer(
     // (focus listener). A stream created meanwhile must start ducked too, and one ending must not undo the other
     private var ownAnnouncementDuck = false
     private var focusDuck = false
+    // The last song of the queue has ended: Play starts the queue again
+    private var queueEnded = false
     private val ducked: Boolean get() = MusicDuck.isDucked(ownAnnouncementDuck, focusDuck)
 
     // The app's own announcements lower the music here, whether or not an audio focus is involved. The speaker calls
@@ -284,10 +286,16 @@ class BassPlayer(
     )
 
     // The output is shared with the voice prompts, which are mixed into it (BassOutput)
-    private val outputAcquired = run {
+    private var outputAcquired = run {
         // The device's own output rate, the rate BASS_Init gets (BASS uses the device rate on Android anyway)
         BassOutput.nativeRate = audioManager.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)?.toIntOrNull() ?: 0
         BassOutput.acquire()
+    }
+
+    // The output may not have been there when the player was made (early after a boot): tried again with every load.
+    // Until then the player is no user of the output, and the last voice prompt would free it under the music
+    private fun ensureOutput() {
+        if (!outputAcquired) outputAcquired = BassOutput.acquire()
     }
 
     init {
@@ -560,6 +568,7 @@ class BassPlayer(
     private fun freeStream() {
         currentMediaItem = null
         isPrepared = false
+        queueEnded = false
         // No queue, so nothing to report
         playerError = null
         if (bassHandle != 0) {
@@ -579,6 +588,8 @@ class BassPlayer(
         isPrepared = false
         // No invalidateState here (nor at the end): every caller publishes the new state once itself, because each
         // published change of the queue makes Media3 rebuild and push the whole platform queue
+        queueEnded = false
+        ensureOutput()
 
         if (bassHandle != 0) {
             BASS.BASS_StreamFree(bassHandle)
@@ -611,6 +622,7 @@ class BassPlayer(
                     currentIndex = playlistItems.size - 1
                     currentMediaItem = playlistItems[currentIndex]
                     playerError = null
+                    queueEnded = true
                     Log.i("BassPlayer", "End of the queue: no readable song from #${startIndex + 1}, tried ${scan.tried}, ${scan.failure}")
                 } else {
                     currentIndex = scan.nextIndex
@@ -778,6 +790,9 @@ class BassPlayer(
                 } else {
                     BASS.BASS_ChannelStop(bassHandle)
                     isPrepared = false
+                    queueEnded = true
+                    // Another app that was paused for the music may go on
+                    abandonFocus()
                     publishState()
                 }
             }
@@ -900,7 +915,16 @@ class BassPlayer(
     // Only Play, prepare and Previous try again (each attempt is bounded), so an unreadable folder costs nothing
     // while nobody asks for music
     private fun loadAgainWhenEmpty() {
-        if (PlaybackRules.shouldReload(bassHandle != 0, playlistItems.size)) {
+        if (queueEnded && playlistItems.isNotEmpty()) {
+            // With shuffle the rest of the order (songs added meanwhile), else a new one
+            val shuffled = if (shuffleEnabled) {
+                shuffleOrder.next(playlistItems.map { it.mediaId }, wrapAround = true)
+                    ?.let { id -> playlistItems.indexOfFirst { it.mediaId == id } }?.takeIf { it >= 0 }
+            } else null
+            currentIndex = shuffled ?: PlaybackRules.restartIndex(currentIndex, playlistItems.size)
+            currentMediaItem = playlistItems[currentIndex]
+            loadBassStream()
+        } else if (PlaybackRules.shouldReload(bassHandle != 0, playlistItems.size)) {
             loadBassStream()
         }
     }
@@ -972,7 +996,12 @@ class BassPlayer(
         // even though the stream has never played yet
         resumeOnFocusGain = answer == FocusAnswer.WAIT_FOR_FOCUS
         when (answer) {
-            FocusAnswer.PLAY -> BASS.BASS_ChannelPlay(bassHandle, false)
+            FocusAnswer.PLAY -> {
+                // Granted now means nobody ducks the music any more (no callback says so)
+                focusDuck = false
+                applyVolume()
+                BASS.BASS_ChannelPlay(bassHandle, false)
+            }
             FocusAnswer.STAY_PAUSED -> {
                 Log.w("BassPlayer", "Audio focus refused: the music stays paused")
                 // Tell the user why the player is silent. A new object on every refusal: a repeated Play is announced again
@@ -1006,8 +1035,8 @@ class BassPlayer(
             startPlayback(requestFocus = true)
         } else {
             resumeOnFocusGain = false
-            abandonFocus()
             BASS.BASS_ChannelPause(bassHandle)
+            abandonFocus()
         }
         publishState()
         return Futures.immediateVoidFuture()
@@ -1082,6 +1111,8 @@ class BassPlayer(
                 ItemChangeStart.NOTHING -> {}
             }
         } else {
+            // A place in the last song was chosen after its end: Play goes on there
+            if (bassHandle != 0) queueEnded = false
             val bytes = BASS.BASS_ChannelSeconds2Bytes(bassHandle, positionMs / 1000.0)
             BASS.BASS_ChannelSetPosition(bassHandle, bytes, BASS.BASS_POS_BYTE)
         }

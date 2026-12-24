@@ -45,6 +45,7 @@ object EvModule {
         clock: VehicleClock,
         preferences: UserPreferencesRepository,
         evPreferences: EvPreferencesRepository,
+        activeTrip: com.smsoft.carnavigationhelper.nav.ActiveTripStore,
     ): EvTripController = EvTripController(
         // The same engine as the navigation: one native instance, calls are serialised in the engine
         engine = engine,
@@ -60,5 +61,6 @@ object EvModule {
         maxChargeFrac = { evPreferences.maxChargeFrac.first() },
         homePriceEurPerKwh = { evPreferences.homePriceEurPerKwh.first() },
         diag = { line -> com.smsoft.carnavigationhelper.diag.AnnounceDiagLog.get(context).event(line) },
+        activeTrip = activeTrip,
     )
 }

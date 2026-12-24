@@ -41,6 +41,11 @@ class EvTripControllerTest {
 
     private class FakeEngine(val test: EvTripControllerTest) : RoutingEngine {
         var calls = 0
+        var avoidCalls = 0
+        override suspend fun route(from: RoutePoint, to: RoutePoint, language: NavLanguage, avoid: com.smsoft.carnavigationhelper.nav.events.Avoid): RouteResult {
+            avoidCalls++
+            return route(from, to, language)
+        }
         var result: RouteResult? = null
         override suspend fun route(from: RoutePoint, to: RoutePoint, language: NavLanguage): RouteResult {
             calls++
@@ -53,6 +58,12 @@ class EvTripControllerTest {
         override val state: StateFlow<NavigationState> = mutableState
         val starts = ArrayList<RoutePoint>()
         var stops = 0
+        var replanned = 0
+        override var avoid: com.smsoft.carnavigationhelper.nav.events.Avoid? = null
+        override fun startReplanned(destination: RoutePoint) {
+            replanned++
+            start(destination)
+        }
         var position: RoutePoint? = EvFixtures.pointAt(0.0)
         override fun start(destination: RoutePoint) {
             starts += destination
@@ -122,7 +133,7 @@ class EvTripControllerTest {
     // A charger every 30 km, so that a plan exists from anywhere on the route
     private val source = InMemoryChargerSource((1..13).map { EvFixtures.charger("c${it * 30}", it * 30.0, kw = 150.0) })
 
-    private fun controller(deviation: Double = EvTripController.DEVIATION_FRAC, liveSource: LiveVehicleSource = LiveVehicleSource { live }, planner: Planner = Planner(), maxCharge: Double? = null, homePrice: Double? = null, noticeTtlMs: Long = EvTripController.NOTICE_TTL_MS) = EvTripController(
+    private fun controller(deviation: Double = EvTripController.DEVIATION_FRAC, liveSource: LiveVehicleSource = LiveVehicleSource { live }, planner: Planner = Planner(), maxCharge: Double? = null, homePrice: Double? = null, noticeTtlMs: Long = EvTripController.NOTICE_TTL_MS, store: com.smsoft.carnavigationhelper.nav.ActiveTripStore? = null) = EvTripController(
         engine = engine,
         chargers = source,
         navigation = nav,
@@ -141,6 +152,8 @@ class EvTripControllerTest {
         homePriceEurPerKwh = { homePrice },
         noticeTtlMs = noticeTtlMs,
         diag = { diagLines += it },
+        activeTrip = store,
+        liveWaitMs = 0L,
     )
 
     private fun diag(c: EvTripController, leg: PlanLeg, planned: Double): String {
@@ -657,6 +670,103 @@ class EvTripControllerTest {
         assertTrue(EvSpeech.nextStop(stop, 2_000.0, NavLanguage.GERMAN).startsWith("Nächster Ladestopp:"))
         assertTrue(EvSpeech.atStop(stop, NavLanguage.GERMAN).startsWith("Auf "))
         assertEquals("Trip with 2 charging stops.", EvSpeech.tripStart(2, NavLanguage.ENGLISH))
+    }
+
+    // ---- kept over a power cut ----
+
+    private class Memory : com.smsoft.carnavigationhelper.trips.TripJournal {
+        var text: String? = null
+        override fun write(text: String) { this.text = text }
+        override fun read() = text
+        override fun clear() { text = null }
+    }
+
+    private val memory = Memory()
+    private val store = com.smsoft.carnavigationhelper.nav.ActiveTripStore(memory) { now }
+
+    @Test
+    fun aDrivenTripIsSavedAndGoesOnByItself() {
+        val c = controller(store = store)
+        c.prepare(dest, "Far away")
+        assertNull("a preview is no trip", memory.text)
+        c.setMode(PlanMode.FEWEST_STOPS)
+        c.start()
+        assertTrue(c.state.value.byOwner)
+        live = LiveVehicle(0.5, false)
+        now += 61_000
+        nav.driving(5_000.0, 20_000.0, routeKm(0.0, 25.0))
+        val saved = store.load()!!
+        assertEquals(now, saved.savedAtMs)
+        assertEquals(0.5, saved.socFrac!!, 1e-9)
+
+        live = null
+        nav.mutableState.value = NavigationState.Idle
+        nav.position = EvFixtures.pointAt(30.0)
+        val before = nav.starts.size
+        val d = controller(store = store)
+        d.resume(saved)
+        val s = d.state.value
+        assertEquals(EvPhase.NAVIGATING, s.phase)
+        assertEquals(PlanMode.FEWEST_STOPS, s.mode)
+        assertEquals("Far away", s.destinationName)
+        assertEquals("the saved level counts without the car", 0.5, s.startSocFrac!!, 1e-9)
+        assertEquals(before + 1, nav.starts.size)
+        assertFalse("nobody asked for reads", s.byOwner)
+        d.cancel()
+        assertNull(memory.text)
+    }
+
+    @Test
+    fun atAChargingStopTheTripWaitsForTheDriver() {
+        val c = controller(store = store)
+        c.prepare(dest, null)
+        c.start()
+        nav.arrive()
+        val saved = store.load()!!
+        assertTrue(saved.atStop)
+        live = null
+        nav.mutableState.value = NavigationState.Idle
+        nav.position = EvFixtures.pointAt(100.0)
+        now += 3 * 3_600_000L
+        val before = nav.starts.size
+        val d = controller(store = store)
+        d.resume(saved)
+        assertEquals("nobody knows how much was charged", EvPhase.NEEDS_SOC, d.state.value.phase)
+        d.setManualSoc(80.0)
+        assertEquals(EvPhase.PREVIEW, d.state.value.phase)
+        assertEquals(before, nav.starts.size)
+        d.start()
+        assertEquals(EvPhase.NAVIGATING, d.state.value.phase)
+        assertTrue(d.state.value.byOwner)
+    }
+
+    @Test
+    fun aTripOfYesterdayIsNotTakenUp() {
+        val c = controller(store = store)
+        c.prepare(dest, null)
+        c.start()
+        val saved = store.load()!!
+        nav.mutableState.value = NavigationState.Idle
+        now += 24 * 3_600_000L
+        val d = controller(store = store)
+        d.resume(saved)
+        assertEquals(EvPhase.IDLE, d.state.value.phase)
+        assertNull(memory.text)
+    }
+
+    @Test
+    fun aReplanKeepsTheAvoidedClosures() {
+        val c = controller()
+        c.prepare(dest, null)
+        c.start()
+        nav.avoid = com.smsoft.carnavigationhelper.nav.events.Avoid(emptyList(), listOf(EvFixtures.pointAt(20.0)))
+        nav.position = EvFixtures.pointAt(10.0)
+        val leg = c.state.value.plan!!.legs[0]
+        nav.driving(5_000.0, leg.distanceM - 5_000.0, routeKm(0.0, leg.distanceM / 1000.0))
+        nav.driving(100.0, leg.distanceM - 10_000.0, routeKm(10.0, leg.distanceM / 1000.0))
+        assertEquals(1, c.state.value.replanCount)
+        assertEquals(1, engine.avoidCalls)
+        assertEquals(1, nav.replanned)
     }
 
     // A source with no fresh SOC at first; awaitCurrent suspends until the test answers (a fresh SOC, or null = the wait ran out)

@@ -15,6 +15,10 @@ object NavigationServiceRules {
     fun serviceWanted(nav: NavigationState, ev: EvPhase): Boolean =
         nav is NavigationState.Routing || nav is NavigationState.Navigating || ev == EvPhase.NAVIGATING
 
+    /** Like [serviceWanted], only for a trip of the owner: an automatic or restored one is no request to read from the car. */
+    fun ownerTrip(nav: NavigationState, navByOwner: Boolean, ev: EvPhase, evByOwner: Boolean): Boolean =
+        (navByOwner && serviceWanted(nav, EvPhase.IDLE)) || (evByOwner && ev == EvPhase.NAVIGATING)
+
     /** True while a route or an EV leg is running: replacing it by a long press needs a confirmation. */
     fun routeNeedsConfirmToReplace(nav: NavigationState, ev: EvPhase): Boolean =
         nav is NavigationState.Routing || nav is NavigationState.Navigating ||

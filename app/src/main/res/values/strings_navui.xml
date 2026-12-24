@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="navui_rerouting">Rerouting...</string>
+    <string name="navui_gps_lost">No GPS signal</string>
     <string name="navui_recenter">Recenter map</string>
     <string name="navui_lanes_cd">Lanes: use %1$s of %2$d</string>
     <string name="navui_then_cd">Then %1$s in %2$s</string>

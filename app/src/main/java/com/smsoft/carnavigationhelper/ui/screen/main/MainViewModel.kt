@@ -200,7 +200,8 @@ class MainViewModel @Inject constructor(
 
     private fun startRouteTo(location: GeoPoint) {
         cancelCountDownTimer()
-        navigationController.start(RoutePoint(location.latitude, location.longitude))
+        // Only the countdown comes here
+        navigationController.start(RoutePoint(location.latitude, location.longitude), byOwner = false)
     }
 
     fun closeApp(activity: Activity?) {

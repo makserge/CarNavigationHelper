@@ -275,7 +275,14 @@ class AndroidSpeaker(context: Context) : Speaker {
     private var ready = false
     private var starting = false
     private var released = false
+    // The last start failed and the next one is not due yet: prompts are dropped meanwhile
     private var failed = false
+    private val retry = EngineRetry()
+    private val retryStart = Runnable {
+        failed = false
+        ensureStarted()
+    }
+    private var initTimeout: Runnable? = null
     private val readyCallbacks = ArrayList<() -> Unit>()
     private var appliedLanguage: NavLanguage? = null
 
@@ -434,7 +441,7 @@ class AndroidSpeaker(context: Context) : Speaker {
     override fun setVoiceSelection(selection: VoiceSelection) = onMain {
         val old = this.selection
         this.selection = selection
-        if (old.engine.orEmpty() != selection.engine.orEmpty() && (tts != null || starting)) restartEngine("the engine setting changed")
+        if (old.engine.orEmpty() != selection.engine.orEmpty() && (tts != null || starting || failed)) restartEngine("the engine setting changed")
     }
 
     override fun setTripActive(source: String, active: Boolean) = onMain {
@@ -630,15 +637,29 @@ class AndroidSpeaker(context: Context) : Speaker {
     // ---- Engine ----
 
     private fun ensureStarted() {
-        if (tts != null || starting || released) return
+        if (tts != null || starting || released || failed) return
         registerVolumeReceiver()
         starting = true
-        failed = false
         val pkg = selection.engine?.takeIf { it.isNotBlank() }
         engineStarted = pkg
         val generation = ++engineGeneration
         val listener = TextToSpeech.OnInitListener { status -> mainHandler.post { if (generation == engineGeneration) onInit(status) } }
         tts = if (pkg == null) TextToSpeech(appContext, listener) else TextToSpeech(appContext, listener, pkg)
+        // An engine that never answers counts as failed too
+        val timeout = Runnable { if (starting && generation == engineGeneration) onInit(TextToSpeech.ERROR) }
+        initTimeout = timeout
+        mainHandler.postDelayed(timeout, retry.initTimeoutMs)
+    }
+
+    private fun shutDownEngine() {
+        // A late answer of this engine is ignored
+        engineGeneration++
+        try {
+            tts?.stop()
+            tts?.shutdown()
+        } catch (_: Exception) {
+        }
+        tts = null
     }
 
     // Shuts the engine down and starts it (or the newly chosen one) again
@@ -646,12 +667,11 @@ class AndroidSpeaker(context: Context) : Speaker {
         Log.w(TAG, "speech engine ${selection.engine ?: "system default"} is started anew: $why")
         renderer.engine = null
         lastEngineRenderMs = 0L
-        try {
-            tts?.stop()
-            tts?.shutdown()
-        } catch (_: Exception) {
-        }
-        tts = null
+        shutDownEngine()
+        initTimeout?.let { mainHandler.removeCallbacks(it) }
+        mainHandler.removeCallbacks(retryStart)
+        retry.reset()
+        failed = false
         ready = false
         starting = false
         appliedLanguage = null
@@ -664,6 +684,8 @@ class AndroidSpeaker(context: Context) : Speaker {
 
     private fun onInit(status: Int) {
         starting = false
+        initTimeout?.let { mainHandler.removeCallbacks(it) }
+        initTimeout = null
         val engine = tts
         if (released || engine == null) return
         if (status == TextToSpeech.SUCCESS) {
@@ -678,13 +700,16 @@ class AndroidSpeaker(context: Context) : Speaker {
         } else if (engineStarted != null) {
             // The chosen engine is gone (uninstalled): the system default speaks instead
             Log.w(TAG, "speech engine $engineStarted did not start, using the system default")
-            tts = null
+            shutDownEngine()
             selection = selection.copy(engine = null)
             ensureStarted()
             return
         } else {
             failed = true
-            Log.w(TAG, "speech engine did not start: no prompt can be spoken")
+            shutDownEngine()
+            val pause = retry.failed()
+            Log.w(TAG, "speech engine did not start: no prompt can be spoken, next try in ${pause}ms")
+            mainHandler.postDelayed(retryStart, pause)
             waitingForEngine.clear()
             queue.clear()
             endBurst()
@@ -704,7 +729,12 @@ class AndroidSpeaker(context: Context) : Speaker {
 
         val waiting = ArrayList(waitingForEngine)
         waitingForEngine.clear()
-        waiting.forEach { id -> queue.find(id)?.let { render(it) } }
+        val now = SystemClock.elapsedRealtime()
+        waiting.forEach { id ->
+            val entry = queue.find(id) ?: return@forEach
+            if (retry.stillUseful(now - entry.item.dueAtMs)) render(entry) else queue.finish(id)
+        }
+        retry.reset()
         val prepares = ArrayList(pendingPrepare)
         pendingPrepare.clear()
         prepares.forEach { (texts, language) -> prepare(texts, language) }
@@ -1444,6 +1474,8 @@ class AndroidSpeaker(context: Context) : Speaker {
     override fun release() = onMain {
         if (released) return@onMain
         released = true
+        initTimeout?.let { mainHandler.removeCallbacks(it) }
+        mainHandler.removeCallbacks(retryStart)
         readyCallbacks.clear()
         waitingForEngine.clear()
         stopPlayback()

@@ -50,6 +50,10 @@ import com.smsoft.carnavigationhelper.ui.composable.SettingsDimens
 import com.smsoft.carnavigationhelper.ui.composable.SettingsTone
 import com.smsoft.carnavigationhelper.ui.composable.StatusLine
 import com.smsoft.carnavigationhelper.ui.composable.isWideSettings
+import com.smsoft.carnavigationhelper.ui.composable.RadioGroup
+import com.smsoft.carnavigationhelper.ui.composable.RadioRow
+import com.smsoft.carnavigationhelper.ui.composable.SettingsHeader
+import com.smsoft.carnavigationhelper.ui.composable.HideSystemBarsInDialog
 import com.smsoft.carnavigationhelper.vehicle.AdapterChoice
 import com.smsoft.carnavigationhelper.vehicle.SwitchingVehicleLink
 import com.smsoft.carnavigationhelper.vehicle.VehicleConfig
@@ -390,11 +394,11 @@ fun VehicleSettingsSection(
     val forgetOutcome by viewModel.forgetOutcome.collectAsStateWithLifecycle()
     var showForget by rememberSaveable { mutableStateOf(false) }
     var showWebOff by rememberSaveable { mutableStateOf(false) }
-    val choice = AdapterChoice.REAL
+    val choice = config?.choice ?: AdapterChoice.REAL
     if (showWebOff) {
         AlertDialog(
             onDismissRequest = { showWebOff = false },
-            title = { Text(stringResource(R.string.vehicle_web_off_title)) },
+            title = { HideSystemBarsInDialog(); Text(stringResource(R.string.vehicle_web_off_title)) },
             text = { Text(stringResource(R.string.vehicle_web_off_text)) },
             confirmButton = {
                 TextButton(onClick = {
@@ -408,7 +412,7 @@ fun VehicleSettingsSection(
     if (showForget) {
         AlertDialog(
             onDismissRequest = { showForget = false },
-            title = { Text(stringResource(R.string.vehicle_forget_title)) },
+            title = { HideSystemBarsInDialog(); Text(stringResource(R.string.vehicle_forget_title)) },
             text = { Text(stringResource(R.string.vehicle_forget_text)) },
             confirmButton = {
                 TextButton(onClick = {
@@ -422,7 +426,7 @@ fun VehicleSettingsSection(
     if (showRelease) {
         AlertDialog(
             onDismissRequest = { showRelease = false },
-            title = { Text(stringResource(R.string.vehicle_release_title)) },
+            title = { HideSystemBarsInDialog(); Text(stringResource(R.string.vehicle_release_title)) },
             text = { Text(stringResource(R.string.vehicle_release_text)) },
             confirmButton = {
                 TextButton(onClick = {
@@ -445,6 +449,12 @@ fun VehicleSettingsSection(
         return
     }
     pane {
+        // Bluetooth, or the same adapter wired to the CM4 box; everything below the choice is Bluetooth only
+        SettingsHeader(stringResource(R.string.vehicle_adapter_title))
+        RadioGroup {
+            RadioRow(stringResource(R.string.vehicle_adapter_real), choice == AdapterChoice.REAL, { viewModel.setChoice(AdapterChoice.REAL) })
+            RadioRow(stringResource(R.string.vehicle_adapter_uart), choice == AdapterChoice.UART, { viewModel.setChoice(AdapterChoice.UART) })
+        }
         if (choice == AdapterChoice.REAL) {
             val address = config?.adapterAddress
             val name = config?.adapterName ?: address

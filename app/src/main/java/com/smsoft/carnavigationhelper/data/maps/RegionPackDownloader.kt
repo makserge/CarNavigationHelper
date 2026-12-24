@@ -3,6 +3,7 @@ package com.smsoft.carnavigationhelper.data.maps
 import com.smsoft.carnavigationhelper.data.transfer.NoSignals
 import com.smsoft.carnavigationhelper.data.transfer.SignalSource
 import com.smsoft.carnavigationhelper.data.transfer.TransferConfig
+import com.smsoft.carnavigationhelper.nav.RoutingTileDir
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
@@ -75,23 +76,26 @@ class RegionPackDownloader(
 
         // Disk space the missing files still need, without the reserve (checked once for the total, not once per file):
         // plain, the bytes still to fetch; compressed, the compressed bytes still to fetch plus the whole unpacked file
-        // (both are on the disk before the install). Every file counted at once (files may run in parallel)
+        // (both are on the disk before the install). Every file counted at once (files may run in parallel). A routing file
+        // of 4 GiB or more is unpacked into a tile folder after the install and needs that room too, or it never routes
         fun neededSpace(pack: RegionPack, dirs: KindDirs, stale: Set<RegionFileKind> = emptySet()): Long = pack.files.sumOf { file ->
             if (File(dirs(file.kind), file.name).isFile && file.kind !in stale) {
                 0L
             } else {
                 val dir = dirs(file.kind)
                 val t = file.transfer
+                val tiles = if (file.kind == RegionFileKind.ROUTING) RoutingTileDir.unpackSpace(file.bytes) else 0L
                 if (t != null && TransferChoice.compressed(t, file.bytes, file.sha256, dir, file.name)) {
                     val haveT = RegionStore.partBytes(dir, TransferNames.gzName(file.name), t.bytes)
                     // The lower of the two: RegionDownloader falls back to the plain file when only that fits. An unpacked
                     // leftover is deleted before the next run writes, so it counts as free
                     val unpackLeft = TransferNames.unpackFile(dir, file.name).length()
-                    val plain = (file.bytes - RegionStore.partBytes(dir, file.name, file.bytes)).coerceAtLeast(0L)
-                    val compressedNeed = ((t.bytes - haveT).coerceAtLeast(0L) + file.bytes - unpackLeft).coerceAtLeast(0L)
+                    val plain = (file.bytes - RegionStore.partBytes(dir, file.name, file.bytes)).coerceAtLeast(0L) + tiles
+                    // The compressed file is gone before the tile folder is made
+                    val compressedNeed = (maxOf((t.bytes - haveT).coerceAtLeast(0L), tiles - haveT) + file.bytes - unpackLeft).coerceAtLeast(0L)
                     if (haveT > 0L) compressedNeed else minOf(compressedNeed, plain)
                 } else {
-                    (file.bytes - RegionStore.partBytes(dir, file.name, file.bytes)).coerceAtLeast(0L)
+                    (file.bytes - RegionStore.partBytes(dir, file.name, file.bytes)).coerceAtLeast(0L) + tiles
                 }
             }
         }

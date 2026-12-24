@@ -758,6 +758,17 @@ class UserPreferencesRepository @Inject constructor(
         }
     }
 
+    private val GPS_SOURCE = stringPreferencesKey("gps_source")
+
+    /** Setting "GPS source": the car position (default) or the BN-220. Only has an effect with a detected BN-220. */
+    val gpsSourceFlow: Flow<com.smsoft.carnavigationhelper.nav.GpsSource> = preferencesFlow.map { preferences ->
+        com.smsoft.carnavigationhelper.nav.GpsSource.fromTag(preferences[GPS_SOURCE])
+    }
+
+    suspend fun setGpsSource(source: com.smsoft.carnavigationhelper.nav.GpsSource) {
+        dataStore.edit { preferences -> preferences[GPS_SOURCE] = source.tag }
+    }
+
     private val COLOUR_MODE = stringPreferencesKey("colour_mode")
 
     /** Setting "Map and interface colours": "auto" (by the sun at the position, default), "day" or "night". */

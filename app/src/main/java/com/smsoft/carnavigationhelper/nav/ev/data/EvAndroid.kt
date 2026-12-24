@@ -291,7 +291,11 @@ class EvPreferencesRepository @Inject constructor(private val dataStore: DataSto
 /** [EvNavigation] on the real [NavigationController]. */
 class NavigationControllerEvAdapter(private val controller: NavigationController) : EvNavigation {
     override val state: StateFlow<NavigationState> get() = controller.state
-    override fun start(destination: RoutePoint) = controller.start(destination)
+    override fun start(destination: RoutePoint) = controller.startLeg(destination)
+    override fun startReplanned(destination: RoutePoint) = controller.startLeg(destination, keepDetours = true)
+    override val avoid get() = controller.avoid
+    override suspend fun currentFix() = controller.freshFix()
+    override suspend fun resumeFix() = controller.freshFix(NavigationController.RESUME_WAIT_MS)
     override fun stop() = controller.stop()
     override suspend fun currentPosition(): RoutePoint? = controller.freshPosition()
 }

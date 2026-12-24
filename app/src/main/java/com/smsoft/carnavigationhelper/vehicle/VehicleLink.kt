@@ -4,12 +4,12 @@ import kotlinx.coroutines.flow.StateFlow
 
 // Which source feeds the vehicle data. Mock is the default (the real adapter does not exist in the car yet)
 enum class AdapterChoice(val stored: String) {
-    MOCK("mock"), REAL("real");
+    // REAL = the adapter over Bluetooth, UART = the same adapter firmware wired to the CM4 box
+    MOCK("mock"), REAL("real"), UART("uart");
 
     companion object {
-        // The simulated adapter is gone: every stored value (also an old "mock") is the real adapter
-        @Suppress("UNUSED_PARAMETER")
-        fun fromStored(s: String?): AdapterChoice = REAL
+        // The simulated adapter is gone: every stored value but "uart" (also an old "mock") is the Bluetooth adapter
+        fun fromStored(s: String?): AdapterChoice = if (s == UART.stored) UART else REAL
     }
 }
 

@@ -276,9 +276,15 @@ class NavigationControllerTest {
         val locations = FakeLocations(null)
         locations.updatesFlow = flow { awaitCancellation() }
         val engine = FakeEngine(RouteResult.Ok(route()))
-        val c = controller(engine, locations, locationWaitMs = 50L)
+        val c = NavigationController(
+            engine, speaker, locations, { NavLanguage.GERMAN }, scope, locationWaitMs = 50L,
+            maxFixAgeMs = Long.MAX_VALUE, firstFixWaitMs = 150L,
+        )
         c.start(destination)
+        withTimeout(5_000) { c.gpsLost.first { it } }
+        assertEquals(NavigationState.Routing, c.state.value)
         withTimeout(5_000) { c.state.first { it is NavigationState.Error } }
+        assertEquals(false, c.gpsLost.value)
         assertEquals(NavigationState.Error(NavError.NO_LOCATION), c.state.value)
         assertEquals(0, engine.calls.size)
     }
@@ -395,6 +401,33 @@ class NavigationControllerTest {
         locations.channel.trySend(fix(49.0098, timeMs = 5000))
         assertEquals(1, speaker.spoken.count { it.contains("Roadworks") })
         c.stop()
+    }
+
+    @Test
+    fun aLateFirstPositionStillStartsTheRoute() = runBlocking {
+        val locations = FakeLocations(null)
+        val c = controller(FakeEngine(RouteResult.Ok(route())), locations, locationWaitMs = 50L)
+        c.start(destination)
+        withTimeout(5_000) { c.gpsLost.first { it } }
+        locations.channel.trySend(fix(49.0, timeMs = 1_000))
+        withTimeout(5_000) { c.state.first { it is NavigationState.Navigating } }
+        assertEquals(false, c.gpsLost.value)
+        c.stop()
+    }
+
+    @Test
+    fun theStartDelayOfTheOutputMakesPromptsEarlier() {
+        var asked = 0
+        val delayed = object : Speaker by speaker {
+            override fun extraStartDelaySeconds(): Double = 1.5.also { asked++ }
+        }
+        val locations = FakeLocations(fix(49.0))
+        val c = NavigationController(
+            FakeEngine(RouteResult.Ok(route())), delayed, locations, { NavLanguage.GERMAN }, scope, maxFixAgeMs = Long.MAX_VALUE,
+        )
+        c.start(destination)
+        locations.channel.trySend(fix(49.004, timeMs = 1_000))
+        assertEquals(true, asked > 0)
     }
 
     @Test

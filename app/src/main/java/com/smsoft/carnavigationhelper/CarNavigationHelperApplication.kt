@@ -34,6 +34,11 @@ class CarNavigationHelperApplication : Application() {
     // Lazy: the vehicle link is only built on the background thread below, not during injection on the main thread
     @javax.inject.Inject
     lateinit var vehicleServices: dagger.Lazy<com.smsoft.carnavigationhelper.vehicle.export.VehicleServices>
+    @javax.inject.Inject
+    lateinit var syncPowerHold: com.smsoft.carnavigationhelper.vehicle.uart.SyncPowerHold
+
+    @javax.inject.Inject
+    lateinit var gpsSourceControl: com.smsoft.carnavigationhelper.nav.GpsSourceControl
 
     override fun onCreate() {
         // Before anything of this process opens an HttpURLConnection: the platform reads this setting only once
@@ -45,6 +50,10 @@ class CarNavigationHelperApplication : Application() {
         // short by a stop of the process) is not resumed silently: it is dropped here, the partial files stay, and the
         // "USB update found" card asks again
         com.smsoft.carnavigationhelper.data.usb.UsbImportScheduler.dropLeftover(this)
+        // CM4 box: the power controller waits for a running content sync
+        syncPowerHold.start()
+        // CM4 box with a BN-220: AARE learns whether it may replace Android's position with the car's
+        gpsSourceControl.start()
         // "Update from USB": looks for a pack on a plugged-in stick (never imports by itself)
         usbWatcher.start()
         // A process started in the background (for example by the hourly sync) is not allowed to start the server
@@ -52,6 +61,7 @@ class CarNavigationHelperApplication : Application() {
         var tripUploadKicked = false
         registerActivityLifecycleCallbacks(OnActivityStarted(onStopped = { AppForeground.onActivityStopped() }) {
             AppForeground.onActivityStarted()
+            gpsSourceControl.refresh()
             // Trips still waiting go now, once per process. Here and not in onCreate: WorkManager starts the process for its
             // own retries, and a replace there would reset their backoff every time
             if (!tripUploadKicked) {

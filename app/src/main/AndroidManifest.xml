@@ -53,11 +53,14 @@
         <intent>
             <action android:name="android.intent.action.TTS_SERVICE" />
         </intent>
+        <!-- AARE (Android Auto on the CM4 box): takes the setting "GPS source" -->
+        <package android:name="net.prototux.aare" />
     </queries>
 
     <!-- Backups and device transfer leave out the private prefs file with the sync token, server key and server
          switch (res/xml/backup_rules.xml, data_extraction_rules.xml) -->
     <application
+        android:appCategory="maps"
         android:allowBackup="true"
         android:name=".CarNavigationHelperApplication"
         android:dataExtractionRules="@xml/data_extraction_rules"
@@ -71,6 +74,7 @@
         <activity
             android:name=".ui.MainActivity"
             android:exported="true"
+            android:launchMode="singleTask"
             android:configChanges="uiMode"
             android:theme="@style/Theme.CarNavigationHelper.Starting">
             <intent-filter>

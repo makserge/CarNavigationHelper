@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="navui_rerouting">Neue Route wird berechnet...</string>
+    <string name="navui_gps_lost">Kein GPS-Signal</string>
     <string name="navui_recenter">Karte zentrieren</string>
     <string name="navui_lanes_cd">Spuren: %1$s von %2$d benutzen</string>
     <string name="navui_then_cd">Danach %1$s in %2$s</string>

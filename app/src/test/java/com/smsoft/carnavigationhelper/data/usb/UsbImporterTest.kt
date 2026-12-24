@@ -493,7 +493,7 @@ class UsbImporterTest {
         val item = stickCompressed(UsbKind.ROUTING, "germany", "germany-0123456789abcdef-tiles.tar", bytes, installedBytes = 6 * gib)
         val importer = UsbImporter(::dirs, freeSpace = { 5 * gib }, onChanged = {}, reserveBytes = reserve)
         val outcome = runBlocking { importer.import(pack, listOf(item)) } as UsbImporter.Run.Done
-        assertEquals(UsbItemResult.Failed(UsbImportError.NotEnoughSpace(6 * gib + reserve)), outcome.outcomes.single().result)
+        assertEquals(UsbItemResult.Failed(UsbImportError.NotEnoughSpace(6 * gib + com.smsoft.carnavigationhelper.nav.RoutingTileDir.unpackSpace(6 * gib) + reserve)), outcome.outcomes.single().result)
         assertEquals(emptyList<String>(), leftovers(routing))
     }
 

@@ -665,7 +665,7 @@ private fun WifiChoice(
         }
         AlertDialog(
             onDismissRequest = { showList = false },
-            title = { Text(stringResource(R.string.sync_wifi_title)) },
+            title = { HideSystemBarsInDialog(); Text(stringResource(R.string.sync_wifi_title)) },
             text = {
                 if (networks.isEmpty()) {
                     Text(stringResource(R.string.sync_wifi_none))

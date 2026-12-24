@@ -64,11 +64,32 @@ object NavigationModule {
         return com.smsoft.carnavigationhelper.nav.MutingSpeaker(speaker)
     }
 
+    /** Hands the setting "GPS source" to AARE (started with the process). */
+    @Provides
+    @Singleton
+    fun provideGpsSourceControl(
+        @ApplicationContext context: Context,
+        preferences: UserPreferencesRepository,
+    ): com.smsoft.carnavigationhelper.nav.GpsSourceControl = com.smsoft.carnavigationhelper.nav.GpsSourceControl(
+        detected = com.smsoft.carnavigationhelper.nav.bn220Detected(context),
+        choice = preferences.gpsSourceFlow,
+        gate = com.smsoft.carnavigationhelper.nav.AareCarPositionGate(context),
+        scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+    )
+
     /** The ONE routing engine of the process: the navigation and the EV trip share it (one native Valhalla actor, serialised calls). */
     @Provides
     @Singleton
     fun provideRoutingEngine(@ApplicationContext context: Context, preferences: UserPreferencesRepository): RoutingEngine =
         ValhallaRoutingEngine(context, options = { kotlinx.coroutines.runBlocking { preferences.routeOptionsFlow.first() } })
+
+    /** The running route or EV trip on disk (not backed up: it belongs to this device and this drive). */
+    @Provides
+    @Singleton
+    fun provideActiveTripStore(@ApplicationContext context: Context): com.smsoft.carnavigationhelper.nav.ActiveTripStore =
+        com.smsoft.carnavigationhelper.nav.ActiveTripStore(
+            com.smsoft.carnavigationhelper.trips.FileTripJournal(java.io.File(context.noBackupFilesDir, "active_trip.json")),
+        )
 
     @Provides
     @Singleton
@@ -78,6 +99,7 @@ object NavigationModule {
         engine: RoutingEngine,
         preferences: UserPreferencesRepository,
         trips: com.smsoft.carnavigationhelper.trips.TripRecorder,
+        activeTrip: com.smsoft.carnavigationhelper.nav.ActiveTripStore,
     ): NavigationController {
         val locations: LocationSource = FusedLocationSource(context)
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + CoroutineExceptionHandler { _, e -> android.util.Log.e("CarNav", "Unhandled error in a navigation coroutine", e) })
@@ -91,6 +113,7 @@ object NavigationModule {
             routeMemory = com.smsoft.carnavigationhelper.nav.RouteMemoryStore.inFilesDir(context.filesDir),
             ticks = com.smsoft.carnavigationhelper.nav.navTicks(),
             avoidTolls = { preferences.routeOptionsFlow.first().avoidTolls },
+            activeTrip = activeTrip,
             speedLimits = (engine as? SpeedLimitProvider)?.let { com.smsoft.carnavigationhelper.nav.HintedSpeedLimits(it, com.smsoft.carnavigationhelper.nav.SqliteSpeedHints(context)) } ?: NoSpeedLimits,
             roadEvents = RoadEventTracker(
                 sources = com.smsoft.carnavigationhelper.nav.events.RoadSources.default(

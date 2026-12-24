@@ -7,6 +7,7 @@ import android.provider.DocumentsContract
 import com.smsoft.carnavigationhelper.data.database.CarNavigationHelperDatabase
 import com.smsoft.carnavigationhelper.data.database.entity.Song
 import com.smsoft.carnavigationhelper.data.database.dao.PlaylistRules
+import com.smsoft.carnavigationhelper.data.sync.StorageException
 import com.smsoft.carnavigationhelper.data.sync.SyncRules
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -123,7 +124,11 @@ class PlayerRepository@Inject constructor(
             DocumentsContract.Document.COLUMN_DISPLAY_NAME,
             DocumentsContract.Document.COLUMN_SIZE
         )
-        context.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+        // A null cursor is a provider that failed, not an empty folder: read as empty, the songs of the folder would leave the
+        // playlist with their blacklist flags and loudness. The scan fails and the playlist stays as it was
+        val rows = context.contentResolver.query(childrenUri, projection, null, null, null)
+            ?: throw StorageException("The provider could not list the folder")
+        rows.use { cursor ->
             val idIndex = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
             val mimeIndex = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_MIME_TYPE)
             val nameIndex = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME)

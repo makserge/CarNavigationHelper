@@ -1,7 +1,9 @@
 package com.smsoft.carnavigationhelper.nav
 
+import com.smsoft.carnavigationhelper.nav.events.Avoid
 import com.smsoft.carnavigationhelper.nav.events.ClosureAvoidance
 import com.smsoft.carnavigationhelper.nav.events.ClosureStatus
+import com.smsoft.carnavigationhelper.nav.events.DetourMemory
 import com.smsoft.carnavigationhelper.nav.events.EventFilter
 import com.smsoft.carnavigationhelper.nav.events.RoadEventTracker
 import com.smsoft.carnavigationhelper.nav.events.RouteEvent
@@ -24,6 +26,7 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -32,7 +35,7 @@ private const val LIMITS_RETRIES = 1
 private const val LIMITS_RETRY_MS = 5_000L
 private const val REROUTE_PROMPT_VALID_MS = 6_000L
 /** Below this speed (m/s) the fix bearing is not trusted as the direction of travel for a route request. */
-private const val HEADING_MIN_SPEED_MPS = 3f
+private const val HEADING_MIN_SPEED_MPS = StartHeading.MIN_SPEED_MPS
 /** Positions and clock ticks come once a second each: a pause this long between two of them is written to the diagnostics log. */
 private const val LOOP_GAP_NOTE_MS = 2_500L
 
@@ -125,7 +128,12 @@ class NavigationController(
     private val avoidTolls: suspend () -> Boolean = { false },
     /** Records each re-route (where the planned route was left) for a later analysis of the daily trips; null = not recorded. */
     private val routeMemory: RerouteRecorder? = null,
-    /** "Announce earlier" in seconds, read at every position update so a changed setting counts at once. */
+    /** Keeps the running route for the next start of the app after a power cut, null when not used. */
+    private val activeTrip: ActiveTripStore? = null,
+    /** Without a position for this long the GPS counts as lost. */
+    private val gpsLostMs: Long = 6_000L,
+    /** A new route waits this long in all for its first position: a cold receiver needs more than [locationWaitMs]. */
+    private val firstFixWaitMs: Long = RESUME_WAIT_MS,
 ) {
     private val mutableTollNotices = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
 
@@ -185,6 +193,27 @@ class NavigationController(
     /** The posted speed limit in km/h at the car's position on the route, null when unknown or off the route. */
     val limitKmh: StateFlow<Int?> = mutableLimit.asStateFlow()
 
+    private val mutableByOwner = MutableStateFlow(false)
+
+    /** The route was started by the owner. False for an automatic or a restored one, and for the legs of an EV trip. */
+    val byOwner: StateFlow<Boolean> = mutableByOwner.asStateFlow()
+
+    private val mutableGpsLost = MutableStateFlow(false)
+
+    /**
+     * True while navigating without position updates: speed, distances and position on the screen are old. Also true while
+     * a route that was asked for still waits for its first position ([NavigationState.Routing]).
+     */
+    val gpsLost: StateFlow<Boolean> = mutableGpsLost.asStateFlow()
+    private var gpsWatch: Job? = null
+    private var gpsLostSpokenNs: Long? = null
+
+    // The closures this trip was led around; every later route request avoids them too
+    private val detours = DetourMemory()
+
+    /** What a route calculated elsewhere for the running trip must avoid as well, null for nothing. */
+    val avoid: Avoid? get() = detours.avoid()
+
     private var limitsJob: Job? = null
     private val limitHold = SpeedLimitHold()
 
@@ -210,15 +239,32 @@ class NavigationController(
      */
     suspend fun freshPosition(): RoutePoint? = freshFix()?.point
 
-    private suspend fun freshFix(): LocationFix? =
+    suspend fun freshFix(waitMs: Long = locationWaitMs): LocationFix? =
         locations.lastLocation()?.takeIf { FixFreshness.isFresh(it, now(), maxFixAgeMs) }
-            ?: withTimeoutOrNull(locationWaitMs) { locations.updates().firstOrNull() }
+            ?: withTimeoutOrNull(waitMs) { locations.updates().firstOrNull() }
 
     fun beginPicking() {
         mutablePicking.value = true
     }
 
-    fun start(destination: RoutePoint) {
+    /** [byOwner] is false for a trip the app starts by itself: that is no request to read from the car. */
+    fun start(destination: RoutePoint, byOwner: Boolean = true) {
+        activeTrip?.save(SavedTrip(destination.lat, destination.lon))
+        launchRun(destination, keep = true)
+        mutableByOwner.value = byOwner
+    }
+
+    /**
+     * Drives a part of a trip that somebody else keeps (the EV trip). With [keepDetours] it is the same trip calculated
+     * again: the closures it was already led around stay avoided.
+     */
+    fun startLeg(destination: RoutePoint, keepDetours: Boolean = false) = launchRun(destination, keepDetours = keepDetours)
+
+    /** Goes on with a route that was cut off. Waits longer for the position (cold GPS); ends quietly when it is out of date. */
+    fun resume(saved: SavedTrip) = launchRun(saved.destination, keep = true, resumed = saved)
+
+    private fun launchRun(destination: RoutePoint, keepDetours: Boolean = false, keep: Boolean = false, resumed: SavedTrip? = null) {
+        mutableByOwner.value = false
         trips?.finish()
         job?.cancel()
         limitsJob?.cancel()
@@ -227,17 +273,21 @@ class NavigationController(
         mutableLimit.value = null
         speaker.stop()
         roadEvents?.stop()
+        endGpsWatch()
+        if (!keepDetours) detours.clear()
         mutablePicking.value = false
         mutableState.value = NavigationState.Routing
         // The audio path is kept awake from now on (a trip is on its way), until it ends and the grace period is over
         speaker.setTripActive(AudioPathPolicy.SOURCE_NAV, true)
         job = scope.launch {
             try {
-                run(destination)
+                run(destination, keep, resumed)
+                endGpsWatch()
                 speaker.setTripActive(AudioPathPolicy.SOURCE_NAV, false)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                endGpsWatch()
                 roadEvents?.stop()
                 trips?.finish()
                 mutableState.value = NavigationState.Error(NavError.FAILED, e.message)
@@ -247,6 +297,9 @@ class NavigationController(
     }
 
     fun stop() {
+        activeTrip?.clear()
+        endGpsWatch()
+        detours.clear()
         trips?.finish()
         job?.cancel()
         job = null
@@ -264,19 +317,87 @@ class NavigationController(
         mutableState.value = NavigationState.Idle
     }
 
-    private suspend fun run(destination: RoutePoint) {
+    private fun endGpsWatch() {
+        gpsWatch?.cancel()
+        gpsWatch = null
+        mutableGpsLost.value = false
+    }
+
+    /** A position came in (or the watch begins): the GPS counts as lost when none follows in time. */
+    private fun armGpsWatch(lang: NavLanguage) {
+        gpsWatch?.cancel()
+        mutableGpsLost.value = false
+        gpsWatch = scope.launch {
+            delay(gpsLostMs)
+            mutableGpsLost.value = true
+            mutableSpeed.value = null
+            mutableLimit.value = null
+            // The place stays (the last known one), its speed does not
+            mutableFix.value = mutableFix.value?.copy(speedMps = null)
+            // Said once per loss, and not again and again with a receiver that comes and goes
+            val now = System.nanoTime()
+            val last = gpsLostSpokenNs
+            if (last == null || now - last >= GPS_LOST_SPEECH_GAP_NS) {
+                gpsLostSpokenNs = now
+                speaker.speak(gpsLostText(lang), lang)
+            }
+        }
+    }
+
+    /** A route around all known closures of the trip. Only when there is none, one through them; their status then says so. */
+    private suspend fun routeAround(fix: LocationFix, destination: RoutePoint, lang: NavLanguage): Pair<RouteResult, List<String>> {
+        detours.prune(fix.timeMs)
+        detours.avoid()?.let { avoid ->
+            val around = engine.routeFrom(fix, destination, lang, avoid)
+            if (around is RouteResult.Ok) return around to emptyList()
+        }
+        val plain = engine.routeFrom(fix, destination, lang)
+        val crossed = if (plain is RouteResult.Ok) detours.crossedBy(plain.route.shape, fix.timeMs) else emptyList()
+        return plain to crossed
+    }
+
+    /** A route that leaves the new [closure] without running into one that was avoided before, or null. */
+    private suspend fun detour(fix: LocationFix, destination: RoutePoint, lang: NavLanguage, shape: List<RoutePoint>, closure: RouteEvent): Route? {
+        val own = ClosureAvoidance.avoidFor(shape, closure)
+        if (own.isEmpty) return null
+        detours.prune(fix.timeMs)
+        fun clear(r: Route) = EventFilter.project(listOf(closure.event), r.shape, nowMs = fix.timeMs).isEmpty()
+        val all = engine.routeFrom(fix, destination, lang, detours.avoidWith(shape, closure) ?: own)
+        if (all is RouteResult.Ok && clear(all.route)) return all.route
+        if (detours.isEmpty) return null
+        // The car may stand inside an old excluded strip: without the old ones, if the route keeps clear of them by itself
+        val single = (engine.routeFrom(fix, destination, lang, own) as? RouteResult.Ok)?.route ?: return null
+        return single.takeIf { clear(it) && detours.crossedBy(it.shape, fix.timeMs).isEmpty() }
+    }
+
+    private suspend fun run(destination: RoutePoint, keep: Boolean, resumed: SavedTrip?) {
         val lang = language()
         // The engine and the render path start now (the location and the route take a while anyway)
         speaker.warmUp(lang)
-        val first = freshFix()
+        // The destination is kept and the wait goes on: the driver need not choose it again when the position comes
+        val first = freshFix() ?: run {
+            mutableGpsLost.value = true
+            freshFix((firstFixWaitMs - locationWaitMs).coerceAtLeast(0L))
+        }
+        mutableGpsLost.value = false
         if (first == null) {
             mutableState.value = NavigationState.Error(NavError.NO_LOCATION)
             return
         }
         val origin = first.point
-        var route = when (val r = engine.route(first.point, destination, lang, headingFor(first))) {
+        activeTrip?.noteFixTime(first.timeMs)
+        if (resumed != null && activeTrip != null && !TripResume.valid(resumed, activeTrip.nowMs(), first.point)) {
+            activeTrip.clear()
+            mutableState.value = NavigationState.Idle
+            return
+        }
+        val (firstResult, firstCrossed) = routeAround(first, destination, lang)
+        var route = when (val r = firstResult) {
             is RouteResult.Ok -> r.route
-            RouteResult.NoRoute -> return fail(NavError.NO_ROUTE)
+            RouteResult.NoRoute -> {
+                if (keep) activeTrip?.clear()
+                return fail(NavError.NO_ROUTE)
+            }
             RouteResult.NoTiles -> return fail(NavError.NO_TILES)
             is RouteResult.Failed -> return fail(NavError.FAILED, r.message)
         }
@@ -290,8 +411,9 @@ class NavigationController(
             lang,
         )
         var nextRerouteMs = Long.MIN_VALUE
-        // Full closures already dealt with (one re-route attempt each)
-        val closuresHandled = HashSet<String>()
+        // Full closures already dealt with (one re-route attempt each on a route line)
+        val closuresHandled = HashSet<String>(detours.ids)
+        var savedAtNs = System.nanoTime()
         // The maneuver whose prompts were last rendered ahead (-1: none yet; a new route starts again)
         var preparedIndex = -1
         var preparedRoute = route
@@ -301,24 +423,27 @@ class NavigationController(
         mutableState.value = NavigationState.Navigating(idleState(route), route.maneuvers.firstOrNull(), route)
         estimator = EtaEstimator(route.distanceMeters, route.durationSeconds)
         roadEvents?.begin(route)
+        firstCrossed.forEach { roadEvents?.setClosureStatus(it, ClosureStatus.NO_ALTERNATIVE) }
         trips?.begin()
         loadLimits(route)
 
+        armGpsWatch(lang)
         val guard = TunnelGuard(tunnelConfig)
-        var rerouteJob: kotlinx.coroutines.Deferred<RouteResult>? = null
+        var rerouteJob: kotlinx.coroutines.Deferred<Pair<RouteResult, List<String>>>? = null
         var geometry = RouteGeometry(route.shape)
         // The "rerouting" ding and sentence were played for this off-route episode (a failed attempt is retried silently)
         var rerouteAnnounced = false
         // 17a: the way around a full closure is calculated beside the loop as well (it used to hold back every position and
         // every prompt for the seconds the calculation takes): the closure asked for, the route it was asked on, the answer
-        var closureJob: kotlinx.coroutines.Deferred<RouteResult>? = null
+        var closureJob: kotlinx.coroutines.Deferred<Route?>? = null
         var closureAsked: RouteEvent? = null
         var closureRoute: Route? = null
         var lastEventAtMs = 0L
         // Fixes and clock ticks: each source keeps only its newest value while a reroute is calculated. The ticks make the
-        // tunnel work: no fix arrives then, so only the clock moves the car along the route
+        // tunnel work: no fix arrives then, so only the clock moves the car along the route. The GPS watch sees every
+        // position as it comes, also while the loop is busy
         merge(
-            locations.updates().conflate().map { TripEvent(it, now()) },
+            locations.updates().onEach { armGpsWatch(lang) }.conflate().map { TripEvent(it, now()) },
             ticks.conflate().map { TripEvent(null, it) },
         ).takeWhile { event ->
             // Diagnostics: the loop stood still (the main thread was busy, or no position and no tick came)
@@ -328,7 +453,14 @@ class NavigationController(
             }
             lastEventAtMs = seenAt
             val raw = event.fix
-            raw?.let { trips?.onFix(it) }
+            raw?.let {
+                trips?.onFix(it)
+                activeTrip?.noteFixTime(it.timeMs)
+                if (keep && System.nanoTime() - savedAtNs >= ActiveTripStore.REFRESH_MS * 1_000_000L) {
+                    savedAtNs = System.nanoTime()
+                    activeTrip?.save(SavedTrip(destination.lat, destination.lon))
+                }
+            }
             val reliable = raw?.takeIf { guard.isReliable(it) }
             var tunnel = false
             val fix: LocationFix
@@ -338,7 +470,7 @@ class NavigationController(
                 guard.resumeProgress(event.atMs)?.let { session.rewindTo(it) }
                 val longOutage = guard.outageOverCap(event.atMs)
                 mutableSpeed.value = reliable.speedMps
-                nav = session.update(reliable.point, reliable.speedMps, reliable.timeMs)
+                nav = session.update(reliable.point, reliable.speedMps, reliable.timeMs, reliable.accuracyM, reliable.bearingDeg)
                 guard.onReliableFix(reliable, event.atMs, nav)
                 // The safety net: after the hard cap a fix that is far from the route reroutes at once, no debounce
                 if (longOutage && nav.offRoute && !nav.arrived) nav = nav.copy(needsReroute = true)
@@ -358,7 +490,7 @@ class NavigationController(
             val pendingReroute = rerouteJob
             if (pendingReroute != null && pendingReroute.isCompleted) {
                 rerouteJob = null
-                val answer = pendingReroute.getCompleted()
+                val (answer, crossed) = pendingReroute.getCompleted()
                 if (!nav.offRoute && !nav.needsReroute) {
                     // back on the old route meanwhile: the answer is dropped
                 } else when (val r = answer) {
@@ -369,9 +501,13 @@ class NavigationController(
                         geometry = RouteGeometry(route.shape)
                         prompter.replaceRoute(route)
                         roadEvents?.rerouted(route)
+                        crossed.forEach { roadEvents?.setClosureStatus(it, ClosureStatus.NO_ALTERNATIVE) }
+                        // A closure that could not be avoided from the old line may be avoidable from the new one
+                        closuresHandled.clear()
+                        closuresHandled += detours.ids
                         estimator = EtaEstimator(route.distanceMeters, route.durationSeconds)
                         loadLimits(route)
-                        nav = session.update(fix.point, fix.speedMps, fix.timeMs)
+                        nav = session.update(fix.point, fix.speedMps, fix.timeMs, fix.accuracyM, fix.bearingDeg)
                         guard.onReliableFix(fix, event.atMs, nav)
                         rerouteAnnounced = false
                     }
@@ -392,7 +528,8 @@ class NavigationController(
                 val from = fix.point
                 val heading = headingFor(fix)
                 noteReroute(route, geometry, nav, from, origin, destination, fix.timeMs, heading, record = firstAttempt)
-                rerouteJob = scope.async(SingleRequestRoute, start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { engine.route(from, destination, lang, heading) }
+                val fromFix = fix
+                rerouteJob = scope.async(SingleRequestRoute, start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { routeAround(fromFix, destination, lang) }
                 // an answer that is ready at once (cached, fast) is applied by this position already
                 applyReroute()
             }
@@ -407,15 +544,11 @@ class NavigationController(
                     if (!ClosureAvoidance.canAvoid(closure, nav.progressMeters)) {
                         roadEvents.setClosureStatus(id, ClosureStatus.WARNING_ONLY)
                     } else {
-                        val avoid = ClosureAvoidance.avoidFor(route.shape, closure)
-                        if (avoid.isEmpty) {
-                            roadEvents.setClosureStatus(id, ClosureStatus.NO_ALTERNATIVE)
-                        } else {
-                            val from = fix.point
-                            closureAsked = closure
-                            closureRoute = route
-                            closureJob = scope.async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { engine.route(from, destination, lang, avoid) }
-                        }
+                        val from = fix
+                        val shape = route.shape
+                        closureAsked = closure
+                        closureRoute = route
+                        closureJob = scope.async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { detour(from, destination, lang, shape, closure) }
                     }
                 }
             }
@@ -433,10 +566,10 @@ class NavigationController(
                         // The route was replaced meanwhile (a reroute): the answer does not fit it, the closure is looked at again
                         closuresHandled -= id
                     } else {
-                        val newRoute = (closureAnswer.getCompleted() as? RouteResult.Ok)?.route
-                        // The new route must really leave the closed stretch
-                        val clear = newRoute != null && EventFilter.project(listOf(closure.event), newRoute.shape, nowMs = fix.timeMs).isEmpty()
-                        if (newRoute != null && clear && !nav.arrived) {
+                        // detour() only returns a route that really leaves the closed stretch
+                        val newRoute = closureAnswer.getCompleted()
+                        if (newRoute != null && !nav.arrived) {
+                            detours.add(route.shape, closure)
                             route = newRoute
                             session.replaceRoute(route)
                             geometry = RouteGeometry(route.shape)
@@ -445,7 +578,7 @@ class NavigationController(
                             roadEvents.setClosureStatus(id, ClosureStatus.REROUTED)
                             estimator = EtaEstimator(route.distanceMeters, route.durationSeconds)
                             loadLimits(route)
-                            nav = session.update(fix.point, fix.speedMps, fix.timeMs)
+                            nav = session.update(fix.point, fix.speedMps, fix.timeMs, fix.accuracyM, fix.bearingDeg)
                         } else {
                             roadEvents.setClosureStatus(id, ClosureStatus.NO_ALTERNATIVE)
                         }
@@ -462,6 +595,8 @@ class NavigationController(
             }
             mutableLimit.value =
                 if (nav.arrived) { limitHold.reset(); null }
+                // Lost while this position was still being worked on
+                else if (mutableGpsLost.value && !tunnel) null
                 else limitHold.update(
                     if (nav.offRoute) null else SpeedLimits.limitAt(limits, nav.progressMeters, SpeedLimitHold.TAIL_METERS),
                     nav.progressMeters, fix.timeMs, nav.offRoute,
@@ -513,6 +648,7 @@ class NavigationController(
             }
             !nav.arrived
         }.onCompletion { rerouteJob?.cancel(); closureJob?.cancel() }.collect { }
+        if (keep) activeTrip?.clear()
         trips?.finish()
         roadEvents?.stop()
     }
@@ -614,4 +750,14 @@ class NavigationController(
         arrived = false,
     )
 
+    companion object {
+        /** A route waits this long for the first position: the receiver may start cold with the box. */
+        const val RESUME_WAIT_MS = 5 * 60_000L
+        private const val GPS_LOST_SPEECH_GAP_NS = 120_000_000_000L
+
+        internal fun gpsLostText(language: NavLanguage): String = when (language) {
+            NavLanguage.ENGLISH -> "GPS signal lost."
+            NavLanguage.GERMAN -> "GPS-Signal verloren."
+        }
+    }
 }

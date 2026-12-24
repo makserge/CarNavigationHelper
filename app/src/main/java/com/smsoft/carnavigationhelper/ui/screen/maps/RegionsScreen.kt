@@ -34,17 +34,19 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.smsoft.carnavigationhelper.R
 import com.smsoft.carnavigationhelper.data.maps.HaConnection
 import com.smsoft.carnavigationhelper.data.maps.HaStatus
-import com.smsoft.carnavigationhelper.data.maps.MapServerUrl
+import com.smsoft.carnavigationhelper.ui.composable.HideSystemBarsInDialog
 import com.smsoft.carnavigationhelper.data.maps.PackStatus
+import com.smsoft.carnavigationhelper.data.maps.RegionFileKind
+import com.smsoft.carnavigationhelper.data.maps.MapServerUrl
 import com.smsoft.carnavigationhelper.data.maps.RegionDlRules
 import com.smsoft.carnavigationhelper.data.maps.RegionDlState
 import com.smsoft.carnavigationhelper.data.maps.RegionDownloadError
-import com.smsoft.carnavigationhelper.data.maps.RegionFileKind
 import com.smsoft.carnavigationhelper.data.maps.RegionSource
 import com.smsoft.carnavigationhelper.data.maps.TokenRisk
 import com.smsoft.carnavigationhelper.data.maps.regionErrorMessage
@@ -158,7 +160,7 @@ fun RegionsContent(modifier: Modifier = Modifier, onOpenSync: () -> Unit = {}, o
     if (toDelete != null) {
         AlertDialog(
             onDismissRequest = { deleteId = null },
-            title = { Text(stringResource(R.string.maps_delete_title)) },
+            title = { HideSystemBarsInDialog(); Text(stringResource(R.string.maps_delete_title), fontSize = 22.sp) },
             text = {
                 Column {
                     Text(stringResource(R.string.maps_pack_delete_message, toDelete.name))

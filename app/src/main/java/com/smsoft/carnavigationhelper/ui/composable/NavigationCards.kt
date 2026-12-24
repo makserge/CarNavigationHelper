@@ -404,10 +404,14 @@ private fun ThenRow(following: ManeuverArrow.Following, metrics: NavMetrics, mod
 
 /** Replaces the turn card while the car is off the route: the same compact dark row. */
 @Composable
-fun ReroutingCard(metrics: NavMetrics, modifier: Modifier = Modifier) {
+fun ReroutingCard(metrics: NavMetrics, modifier: Modifier = Modifier) =
+    StatusCard(stringResource(R.string.navui_rerouting), metrics, modifier)
+
+/** The turn card's place with a text and a progress ring: the guidance waits for something. */
+@Composable
+private fun StatusCard(text: String, metrics: NavMetrics, modifier: Modifier = Modifier) {
     val colors = turnCardColors()
     val s = metrics.scale
-    val text = stringResource(R.string.navui_rerouting)
     Surface(
         modifier = modifier.fillMaxSize().semantics(mergeDescendants = true) { contentDescription = text },
         shape = RoundedCornerShape((20f * s).dp),
@@ -650,6 +654,8 @@ fun NavigationOverlay(
     selectedEventId: String? = null,
     /** Closes the road event card (a tap on it, or its time is up). */
     onCloseEvent: () -> Unit = {},
+    /** No positions come in: the turn card says so instead of showing an old distance. */
+    gpsLost: Boolean = false,
 ) {
     val nav = state.nav
     val metrics = NavLayout.metrics(mode, screen)
@@ -698,7 +704,8 @@ fun NavigationOverlay(
     Box(Modifier.fillMaxSize()) {
         if (showTurnColumn) {
             Slot(slots.turnCard) {
-                if (nav.offRoute) ReroutingCard(metrics)
+                if (gpsLost) StatusCard(stringResource(R.string.navui_gps_lost), metrics)
+                else if (nav.offRoute) ReroutingCard(metrics)
                 else TurnCard(
                     nav, state.maneuver, metrics, streetLines = slots.streetLines, following = following.takeIf { slots.thenRow != null },
                     lanes = laneHint.takeIf { slots.laneRow != null },

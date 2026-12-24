@@ -5,6 +5,8 @@
 
     <!-- Settings: adapter choice and pairing -->
     <string name="vehicle_adapter_title">Vehicle adapter</string>
+    <string name="vehicle_adapter_real">Real adapter (Bluetooth)</string>
+    <string name="vehicle_adapter_uart">Wired adapter (UART of the CM4 box)</string>
     <string name="vehicle_adapter_paired">Paired: %1$s</string>
     <string name="vehicle_adapter_none">No adapter paired</string>
     <string name="vehicle_pair_button">Pair adapter</string>
@@ -149,12 +151,13 @@
     <string name="vehicle_issue_protocol_mismatch">Firmware and app protocol do not match. Update the adapter firmware.</string>
     <string name="vehicle_issue_app_update">Update the app: the adapter needs a newer protocol. Only its status is shown.</string>
     <string name="vehicle_issue_connect_timeout">Adapter not found. It also sleeps when the car sleeps and appears when the car wakes.</string>
-    <string name="vehicle_issue_gatt_error">Bluetooth connection error %1$d</string>
+    <string name="vehicle_issue_gatt_error">Adapter connection error %1$d</string>
     <string name="vehicle_issue_service_missing">This device is not a CarNav adapter (service missing).</string>
     <string name="vehicle_issue_mtu_small">The Bluetooth packet size is too small (%1$d).</string>
     <string name="vehicle_issue_adapter_asleep">Adapter asleep. It appears when the car wakes.</string>
     <string name="vehicle_issue_cell_unsupported">This adapter cannot read single cells.</string>
     <string name="vehicle_issue_cell_timeout">The adapter did not send the cells in time.</string>
+    <string name="vehicle_issue_control_wrong_state">The adapter can not do this now, for example because the car is locked.</string>
     <string name="vehicle_issue_control_rejected">The adapter refused the command (error 0x%1$02X).</string>
     <string name="vehicle_issue_bad_frames">The adapter sends data the app cannot read.</string>
     <string name="vehicle_dtc_title">Fault codes</string>

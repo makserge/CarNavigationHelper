@@ -21,6 +21,7 @@ class NavigationViewModel @Inject constructor(
     private val evTrip: EvTripController,
     private val preferences: UserPreferencesRepository,
     serviceLauncher: NavigationServiceLauncher,
+    tripResumer: com.smsoft.carnavigationhelper.service.TripResumer,
     vehicleLinkKeeper: com.smsoft.carnavigationhelper.vehicle.VehicleLinkKeeper,
     pollingGuard: com.smsoft.carnavigationhelper.vehicle.VehiclePollingGuard,
 ) : ViewModel() {
@@ -38,6 +39,7 @@ class NavigationViewModel @Inject constructor(
     val autoZoom: Flow<com.smsoft.carnavigationhelper.nav.AutoZoomConfig> = preferences.autoZoomFlow
     val limitKmh = controller.limitKmh
     val tollNotices = controller.tollNotices
+    val gpsLost = controller.gpsLost
     val showSpeedLimit: Flow<Boolean> = preferences.showSpeedLimitFlow
 
     /** True while the screen should stay on: own navigation is active and "Keep screen on while navigating" is set. */
@@ -51,6 +53,8 @@ class NavigationViewModel @Inject constructor(
     init {
         // Keeps the foreground service in step with the navigation (starts and stops it)
         serviceLauncher.ensureWatching()
+        // A route or EV trip that a power cut interrupted
+        tripResumer.resumeOnce()
         // Keeps the vehicle link up while the app is in use and a real adapter is selected
         vehicleLinkKeeper.start()
         // An EV trip asks the adapter to poll (SOC, mileage, speed); a closed car drops every wish

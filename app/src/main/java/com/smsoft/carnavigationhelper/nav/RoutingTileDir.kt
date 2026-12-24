@@ -1,11 +1,15 @@
 package com.smsoft.carnavigationhelper.nav
 
+import android.util.Log
 import java.io.BufferedInputStream
 import java.io.EOFException
 import java.io.File
 import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
+import java.nio.channels.FileChannel
+import java.nio.file.StandardOpenOption
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -24,6 +28,12 @@ object RoutingTileDir {
     private const val TEMP_SUFFIX = ".d.tmp"
     private const val RESERVE_BYTES = 200L * 1024 * 1024
 
+    // Next to an old extract: the name of the newer one that will replace it once its tile folder is ready
+    private const val SUPERSEDED_SUFFIX = ".superseded"
+
+    /** Free space the tile folder of a routing file of [tarBytes] needs besides the file itself, 0 when it needs none. */
+    fun unpackSpace(tarBytes: Long): Long = if (tarBytes >= LIMIT_BYTES) tarBytes + RESERVE_BYTES else 0L
+
     fun needsDir(tar: File): Boolean = tar.length() >= LIMIT_BYTES
 
     fun dirFor(tar: File): File = File(tar.parentFile, tar.name + SUFFIX)
@@ -40,18 +50,54 @@ object RoutingTileDir {
     /**
      * The tile source to route with from the files of the routing folder: the largest extract, as a folder when it
      * needs one. While that folder is not ready, the largest extract below the limit (or null) is used instead, and
-     * [pending] is the extract that still has to be unpacked.
+     * [pending] is the extract that still has to be unpacked. An extract that a newer one replaces ([markSuperseded])
+     * is never the first choice, but it is the preferred stand-in until the newer one is ready.
      */
     data class Choice(val tar: File?, val dir: File?, val pending: File?)
 
     fun choose(files: List<File>, sizeOf: (File) -> Long = { it.length() }): Choice {
         val tars = files.filter { it.isFile && it.extension == "tar" }.sortedBy { it.name }
-        val largest = tars.maxByOrNull(sizeOf) ?: return Choice(null, null, null)
+        val current = tars.filter { supersededBy(it) == null }.ifEmpty { tars }
+        val largest = current.maxByOrNull(sizeOf) ?: return Choice(null, null, null)
         if (sizeOf(largest) < LIMIT_BYTES) return Choice(largest, null, null)
         readyDir(largest)?.let { return Choice(largest, it, null) }
-        val fallback = tars.filter { sizeOf(it) < LIMIT_BYTES }.maxByOrNull(sizeOf)
-        return Choice(fallback, null, largest)
+        val usable = tars.filter { it != largest && (sizeOf(it) < LIMIT_BYTES || readyDir(it) != null) }
+        val fallback = usable.filter { supersededBy(it) == largest }.maxByOrNull(sizeOf) ?: usable.maxByOrNull(sizeOf)
+        return Choice(fallback, fallback?.takeIf { sizeOf(it) >= LIMIT_BYTES }?.let { readyDir(it) }, largest)
     }
+
+    private fun supersededFile(tar: File) = File(tar.parentFile, tar.name + SUPERSEDED_SUFFIX)
+
+    /** The installed extract that replaces [tar], or null (also when that extract is gone again). */
+    fun supersededBy(tar: File): File? {
+        val mark = supersededFile(tar)
+        if (!mark.isFile) return null
+        val name = runCatching { mark.readText().trim() }.getOrNull()?.takeIf { it.isNotEmpty() && '/' !in it } ?: return null
+        return File(tar.parentFile, name).takeIf { it.isFile && it != tar }
+    }
+
+    /** Keeps [old] in use until the tile folder of [replacement] is ready. False when that could not be noted. */
+    fun markSuperseded(old: File, replacement: File): Boolean =
+        com.smsoft.carnavigationhelper.trips.AtomicFiles.write(supersededFile(old), replacement.name)
+
+    fun clearSuperseded(tar: File) {
+        supersededFile(tar).delete()
+    }
+
+    /** Deletes the extracts (with their tile folders) that [replacement] stood in line for. Returns how many. */
+    fun deleteSupersededBy(replacement: File): Int {
+        val old = replacement.parentFile?.listFiles { f -> f.isFile && f.extension == "tar" }
+            ?.filter { it != replacement && supersededBy(it) == replacement }.orEmpty()
+        // The folder first: cut off here, the .tar with its mark is still found the next time
+        return old.count { tar ->
+            dirFor(tar).deleteRecursively()
+            tar.delete().also { if (it) clearSuperseded(tar) }
+        }
+    }
+
+    /** Bytes missing on the disk to unpack [tar], 0 when there is enough room. */
+    fun missingSpace(tar: File, freeBytes: Long = tar.parentFile?.usableSpace ?: 0L): Long =
+        (tar.length() + RESERVE_BYTES - freeBytes).coerceAtLeast(0L)
 
     /** Deletes tile folders (and unfinished ones) whose .tar is gone or no longer matches. */
     fun cleanup(routingDir: File) {
@@ -84,7 +130,13 @@ object RoutingTileDir {
                 TarReader.extract(input, temp, cancelled)
             }
             if (stamp(tar) != stampBefore) throw IOException("${tar.name} changed while it was unpacked")
-            File(temp, MARKER).writeText(stampBefore)
+            // On the disk before the marker says so: a power cut must not leave a complete folder with empty tiles
+            temp.walkBottomUp().forEach { if (cancelled()) throw IOException("cancelled"); syncToDisk(it) }
+            FileOutputStream(File(temp, MARKER)).use { out ->
+                out.write(stampBefore.toByteArray(Charsets.UTF_8))
+                out.fd.sync()
+            }
+            syncToDisk(temp)
             dir.deleteRecursively()
             if (!temp.renameTo(dir)) throw IOException("Could not rename ${temp.name}")
             return dir
@@ -93,8 +145,22 @@ object RoutingTileDir {
         }
     }
 
+    // A file that can not be synced fails the unpack; a folder can not be synced everywhere
+    private fun syncToDisk(file: File) {
+        if (file.isDirectory) {
+            runCatching { FileChannel.open(file.toPath(), StandardOpenOption.READ).use { it.force(true) } }
+        } else {
+            FileChannel.open(file.toPath(), StandardOpenOption.WRITE).use { it.force(true) }
+        }
+    }
+
     // One unpack at a time per process; a route that needs a folder starts it and routes with the fallback meanwhile
     private val running = AtomicBoolean(false)
+
+    /** Bytes that were missing on the disk when the last unpack failed, 0 when it did not fail for lack of space. */
+    @Volatile
+    var shortageBytes = 0L
+        private set
 
     fun unpackInBackground(tar: File, onDone: () -> Unit = {}) {
         if (!running.compareAndSet(false, true)) return
@@ -102,9 +168,12 @@ object RoutingTileDir {
             try {
                 cleanup(tar.parentFile ?: return@Thread)
                 if (readyDir(tar) == null) unpack(tar)
+                shortageBytes = 0L
                 onDone()
-            } catch (_: Exception) {
+            } catch (e: Exception) {
                 // Tried again on the next route
+                shortageBytes = missingSpace(tar)
+                Log.w("RoutingTileDir", "Unpacking ${tar.name} failed", e)
             } finally {
                 running.set(false)
             }

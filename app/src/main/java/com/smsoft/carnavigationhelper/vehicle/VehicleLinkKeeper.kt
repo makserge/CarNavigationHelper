@@ -79,6 +79,6 @@ class VehicleLinkKeeper(
         const val OWNER = "app"
 
         fun wanted(choice: AdapterChoice?, focused: Boolean): Boolean =
-            choice == AdapterChoice.REAL && focused
+            (choice == AdapterChoice.REAL || choice == AdapterChoice.UART) && focused
     }
 }

@@ -2,6 +2,8 @@ package com.smsoft.carnavigationhelper.module
 
 import android.content.Context
 import android.os.SystemClock
+import com.smsoft.carnavigationhelper.data.sync.ContentSyncRepository
+import com.smsoft.carnavigationhelper.vehicle.AdapterChoice
 import com.smsoft.carnavigationhelper.vehicle.AppForeground
 import com.smsoft.carnavigationhelper.vehicle.SwitchingVehicleLink
 import com.smsoft.carnavigationhelper.vehicle.VehicleLinkKeeper
@@ -14,6 +16,11 @@ import com.smsoft.carnavigationhelper.vehicle.ble.BleEnvironment
 import com.smsoft.carnavigationhelper.vehicle.ble.BleVehicleLink
 import com.smsoft.carnavigationhelper.vehicle.ble.MainScheduler
 import com.smsoft.carnavigationhelper.vehicle.ble.Scheduler
+import com.smsoft.carnavigationhelper.vehicle.uart.BridgeSocket
+import com.smsoft.carnavigationhelper.vehicle.uart.LineChannelFactory
+import com.smsoft.carnavigationhelper.vehicle.uart.SyncPowerHold
+import com.smsoft.carnavigationhelper.vehicle.uart.UartEnvironment
+import com.smsoft.carnavigationhelper.vehicle.uart.UartGattTransport
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -24,6 +31,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.transformLatest
+import javax.inject.Named
 import javax.inject.Singleton
 
 // The VehicleLink: the real BLE adapter (SwitchingVehicleLink keeps the pause logic of the link)
@@ -62,13 +70,48 @@ object VehicleModule {
 
     @Provides
     @Singleton
-    fun provideSwitchingVehicleLink(ble: BleVehicleLink, settings: VehicleSettings): SwitchingVehicleLink =
+    fun provideLineChannelFactory(): LineChannelFactory = BridgeSocket()
+
+    // The same adapter protocol over the UART of the CM4 box
+    @Provides
+    @Singleton
+    @Named("uart")
+    fun provideUartVehicleLink(lines: LineChannelFactory, scheduler: Scheduler, clock: VehicleClock): BleVehicleLink =
+        BleVehicleLink(
+            transport = UartGattTransport(lines, scheduler),
+            env = UartEnvironment,
+            scheduler = scheduler,
+            clock = clock,
+            targetAddress = { UartEnvironment.ADDRESS },
+            choice = AdapterChoice.UART,
+        )
+
+    /** Keeps the CM4 box powered while a content sync runs (started with the process). */
+    @Provides
+    @Singleton
+    fun provideSyncPowerHold(lines: LineChannelFactory, sync: ContentSyncRepository, scheduler: Scheduler): SyncPowerHold =
+        SyncPowerHold(
+            factory = lines,
+            syncRunning = sync.state.map { it.running },
+            stopSync = sync::stopSync,
+            scheduler = scheduler,
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+        )
+
+    @Provides
+    @Singleton
+    fun provideSwitchingVehicleLink(
+        ble: BleVehicleLink,
+        @Named("uart") uart: BleVehicleLink,
+        settings: VehicleSettings,
+    ): SwitchingVehicleLink =
         SwitchingVehicleLink(
             scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
             // There is no simulated adapter any more: the real adapter is the only source
             choice = settings.config.map { it?.choice },
             mockLink = ble,
             realLink = ble,
+            uartLink = uart,
             // Focus only: the first value (false) silences at once, nothing polls before the app has focus
             pollingAllowed = com.smsoft.carnavigationhelper.vehicle.AppFocus.state,
         )
@@ -118,8 +161,6 @@ object VehicleModule {
     fun provideVehicleLinkKeeper(
         link: SwitchingVehicleLink,
         settings: VehicleSettings,
-        navigation: com.smsoft.carnavigationhelper.nav.NavigationController,
-        evTrip: com.smsoft.carnavigationhelper.nav.ev.EvTripController,
     ): VehicleLinkKeeper = VehicleLinkKeeper(
         link = link,
         choice = settings.config.map { it?.choice },

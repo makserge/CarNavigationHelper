@@ -153,4 +153,19 @@ class TripDurabilityTest {
         assertFalse(TripUrl.isPlainHttp("https://x.ui.nabu.casa"))
         assertFalse(TripUrl.isPlainHttp(""))
     }
+
+    @Test
+    fun aReadErrorNeverReplacesTheQueue() {
+        val file = File(dir, "queue.jsonl")
+        assertTrue(TripStore(file).add(trip(1)))
+        var broken = true
+        val store = TripStore(file, readLines = { if (broken) throw java.io.IOException("EIO") else it.readLines() })
+        assertFalse(store.add(trip(2)))
+        store.markUploaded(listOf(trip(1).id))
+        assertFalse(store.markRejected(trip(1).id))
+        broken = false
+        assertEquals(listOf(trip(1).id), store.pending().map { it.id })
+        assertTrue(store.add(trip(2)))
+        assertEquals(2, store.pending().size)
+    }
 }

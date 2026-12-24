@@ -32,4 +32,9 @@
     <string name="maps_regions_title">Regionen</string>
     <string name="library_summary">%1$s Titel · %2$s · %3$s</string>
     <string name="about_version">Version %1$s</string>
+    <string name="settings_gps_source_title">GPS-Quelle</string>
+    <string name="settings_gps_source_description">Das GPS-Modul BN-220 ist angeschlossen. Wähle, welche Position Android verwendet, während Android Auto verbunden ist.</string>
+    <string name="settings_gps_source_car">Position des Autos</string>
+    <string name="settings_gps_source_bn220">BN-220</string>
+    <string name="settings_gps_source_refused">Die Android-Auto-App (AARE) hat diese Auswahl nicht übernommen. Solange das Auto verbunden ist, wird weiter seine Position verwendet.</string>
 </resources>

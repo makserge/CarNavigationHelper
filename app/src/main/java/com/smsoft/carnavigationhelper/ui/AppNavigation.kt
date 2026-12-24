@@ -6,6 +6,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import com.smsoft.carnavigationhelper.ui.composable.hideSystemBars
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -178,6 +179,7 @@ fun AppNavigation() {
     val keepScreenOn by navViewModel.keepScreenOn.collectAsStateWithLifecycle(initialValue = false)
     KeepScreenOnEffect(keepScreenOn)
     val buildings3d by navViewModel.buildings3d.collectAsStateWithLifecycle(initialValue = true)
+    val gpsLost by navViewModel.gpsLost.collectAsStateWithLifecycle()
     val limitNow by navViewModel.limitKmh.collectAsStateWithLifecycle()
     val showSpeedLimit by navViewModel.showSpeedLimit.collectAsStateWithLifecycle(initialValue = true)
     val limitKmh = if (showSpeedLimit) limitNow else null
@@ -296,7 +298,7 @@ fun AppNavigation() {
     if (confirmPoint != null) {
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { pendingLongPress = null },
-            title = { androidx.compose.material3.Text(androidx.compose.ui.res.stringResource(com.smsoft.carnavigationhelper.R.string.long_press_replace_title)) },
+            title = { com.smsoft.carnavigationhelper.ui.composable.HideSystemBarsInDialog(); androidx.compose.material3.Text(androidx.compose.ui.res.stringResource(com.smsoft.carnavigationhelper.R.string.long_press_replace_title)) },
             text = { androidx.compose.material3.Text(androidx.compose.ui.res.stringResource(com.smsoft.carnavigationhelper.R.string.long_press_replace_text)) },
             confirmButton = {
                 androidx.compose.material3.TextButton(onClick = {
@@ -409,6 +411,7 @@ fun AppNavigation() {
             wide = wide,
             ev = evState.takeIf { it.phase != EvPhase.IDLE },
             onEvContinue = evViewModel::continueTrip,
+            noGps = gpsLost,
             maxWidthDp = com.smsoft.carnavigationhelper.nav.NavLayout.bannerMaxWidthDp(layoutMode, screen, metrics),
         )
         if (showSearch && !picking && !startDialogShown) {
@@ -440,6 +443,7 @@ fun AppNavigation() {
             screen = screen,
             speedKmh = speedKmh,
             limitKmh = limitKmh,
+            gpsLost = gpsLost,
             showArrival = showArrival,
             onToggleArrival = { navViewModel.setShowArrival(!showArrival) },
             onStop = navViewModel::stop,
@@ -680,6 +684,7 @@ class MainActivity : ComponentActivity() {
         // A new instance has no focus until onResume and (API 29+) the top-resumed callback say so
         com.smsoft.carnavigationhelper.vehicle.AppFocus.reset(android.os.Build.VERSION.SDK_INT >= 29)
         enableEdgeToEdge()
+        window.hideSystemBars()
         setContent {
             // One day / night state for the whole app: the setting, or the sun at the position; the system theme
             // only until a position is known
@@ -719,6 +724,13 @@ class MainActivity : ComponentActivity() {
     }
 
 
+    // No system bars on any screen. The system can bring them back (the keyboard, another app in front), so they are
+    // hidden again whenever the window gets the focus
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) window.hideSystemBars()
+    }
+
     // onStart does NOT touch the dead-man clock and resumes nothing (2026-12-14): only the focus events below resume CAN activity
     override fun onStart() {
         super.onStart()
@@ -755,5 +767,6 @@ class MainActivity : ComponentActivity() {
         com.smsoft.carnavigationhelper.diag.AnnounceDiagLog.get(applicationContext)
             .event("activity onConfigurationChanged uiMode=${newConfig.uiMode} density=${newConfig.densityDpi}")
         enableEdgeToEdge()
+        window.hideSystemBars()
     }
 }

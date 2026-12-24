@@ -60,7 +60,7 @@ class NavigationService : Service() {
             return START_NOT_STICKY
         }
         startAsForeground()
-        // Never restarted by the system: the navigation state is gone with the process anyway
+        // Never restarted by the system: the saved trip is taken up when the app opens again (TripResumer)
         return START_NOT_STICKY
     }
 

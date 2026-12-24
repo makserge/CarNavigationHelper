@@ -31,7 +31,11 @@ data class StoredTrip(
  * pending or uploaded; uploaded ones are removed ("trimmed") as soon as the upload is confirmed. At most [cap]
  * entries are kept, the oldest go first (uploaded ones before pending ones). Thread safe.
  */
-class TripStore(private val file: File, private val cap: Int = 500) {
+class TripStore(
+    private val file: File,
+    private val cap: Int = 500,
+    private val readLines: (File) -> List<String> = { it.readLines(Charsets.UTF_8) },
+) {
     private val lock = Any()
     private val mutablePending = MutableStateFlow(0)
 
@@ -43,12 +47,13 @@ class TripStore(private val file: File, private val cap: Int = 500) {
         mutablePending.value = pending().size
     }
 
-    /** True when the trip is in the queue file (also when it already was). False: invalid trip, or the write failed. */
+    /** True when the trip is in the queue file (also when it already was). False: invalid trip, or the file could not be read or written. */
     fun add(trip: Trip): Boolean {
         val problem = TripSerializer.validate(trip)
         if (problem != null) return false
         return synchronized(lock) {
-            val all = load()
+            // Unreadable is not empty: saving now would drop every trip that still waits. The journal keeps this one
+            val all = load() ?: return@synchronized false
             val id = trip.id.lowercase()
             if (all.any { it.id == id }) return@synchronized true
             all += StoredTrip(id, TripSerializer.toJson(trip))
@@ -56,10 +61,10 @@ class TripStore(private val file: File, private val cap: Int = 500) {
         }
     }
 
-    fun pending(): List<StoredTrip> = synchronized(lock) { load().filter { !it.uploaded && !it.trackOwed } }
+    fun pending(): List<StoredTrip> = synchronized(lock) { load().orEmpty().filter { !it.uploaded && !it.trackOwed } }
 
     /** Trips the add-on has without their track (uploaded while the track was switched off), oldest first. */
-    fun owedTracks(): List<StoredTrip> = synchronized(lock) { load().filter { it.trackOwed && !it.uploaded } }
+    fun owedTracks(): List<StoredTrip> = synchronized(lock) { load().orEmpty().filter { it.trackOwed && !it.uploaded } }
 
     /**
      * The add-on stored these: they leave the queue. Those in [withoutTrack] were sent without their track: an entry that has a track
@@ -70,7 +75,8 @@ class TripStore(private val file: File, private val cap: Int = 500) {
         synchronized(lock) {
             val set = ids.toSet()
             val owed = withoutTrack.toSet()
-            val all = load().mapNotNull {
+            // Unreadable is not empty: nothing is written over it
+            val all = (load() ?: return).mapNotNull {
                 when {
                     it.id !in set -> it
                     it.id in owed && "shape" in it.json -> it.copy(trackOwed = true, rejections = 0)
@@ -86,7 +92,7 @@ class TripStore(private val file: File, private val cap: Int = 500) {
 
     /** The add-on rejected this trip. It stays for another try and goes after [maxRejections]. Returns true if dropped. */
     fun markRejected(id: String, maxRejections: Int = MAX_REJECTIONS): Boolean = synchronized(lock) {
-        val all = load()
+        val all = load() ?: return false
         val item = all.firstOrNull { it.id == id } ?: return false
         val n = item.rejections + 1
         val drop = n >= maxRejections
@@ -104,10 +110,11 @@ class TripStore(private val file: File, private val cap: Int = 500) {
         return all
     }
 
-    private fun load(): MutableList<StoredTrip> {
+    // Null when the file is there but can not be read
+    private fun load(): MutableList<StoredTrip>? {
         val out = ArrayList<StoredTrip>()
         if (!file.exists()) return out
-        val lines = runCatching { file.readLines(Charsets.UTF_8) }.getOrDefault(emptyList())
+        val lines = runCatching { readLines(file) }.getOrNull() ?: return null
         for (line in lines) {
             if (line.isBlank()) continue
             // A damaged line (cut by a kill) is skipped

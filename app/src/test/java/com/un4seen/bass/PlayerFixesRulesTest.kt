@@ -79,4 +79,14 @@ class PlayerFixesRulesTest {
         val plan = PlaybackRules.planReplace("7", "12", false, 5_000, 61_000, "content://a", "content://a")
         assertEquals(ReplacePlan(61_000L, false), plan)
     }
+
+    // ---- The queue has ended: Play starts it again instead of repeating the last song
+
+    @Test
+    fun playAfterTheEndStartsTheQueueAgain() {
+        assertEquals(0, PlaybackRules.restartIndex(currentIndex = 4, queueSize = 5))
+        assertEquals(0, PlaybackRules.restartIndex(currentIndex = 0, queueSize = 1))
+        // songs were added after the end
+        assertEquals(5, PlaybackRules.restartIndex(currentIndex = 4, queueSize = 7))
+    }
 }

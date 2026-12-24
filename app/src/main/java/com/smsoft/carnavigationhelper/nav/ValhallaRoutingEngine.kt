@@ -11,6 +11,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.Closeable
 import java.io.File
+import kotlin.concurrent.thread
 
 /** Where the offline routing tiles live: one Valhalla tile extract (a .tar file) per installed region set. */
 object RoutingFiles {
@@ -63,7 +64,7 @@ class ValhallaRoutingEngine(
         // answer came quickly (see [NumberedRoadRefiner.REROUTE_REFINE_BUDGET_MS])
         val reroute = kotlin.coroutines.coroutineContext[SingleRequestRoute.Key] != null
         return queue.withLock {
-            withContext(Dispatchers.Default) { routeLocked(from, to, language, null, reroute = reroute, heading = heading) }
+            withContext(Dispatchers.Default) { routeLocked(from, to, language, null, reroute = reroute, fromHeading = heading) }
         }
     }
 
@@ -73,6 +74,16 @@ class ValhallaRoutingEngine(
         val reroute = kotlin.coroutines.coroutineContext[SingleRequestRoute.Key] != null
         return queue.withLock {
             withContext(Dispatchers.Default) { routeLocked(from, to, language, avoid, reroute = reroute) }
+        }
+    }
+
+    override suspend fun route(
+        from: RoutePoint, to: RoutePoint, language: NavLanguage,
+        avoid: com.smsoft.carnavigationhelper.nav.events.Avoid?, heading: StartHeading?,
+    ): RouteResult {
+        val reroute = kotlin.coroutines.coroutineContext[SingleRequestRoute.Key] != null
+        return queue.withLock {
+            withContext(Dispatchers.Default) { routeLocked(from, to, language, avoid, reroute = reroute, heading = heading) }
         }
     }
 
@@ -88,12 +99,15 @@ class ValhallaRoutingEngine(
 
     private fun routeLocked(
         from: RoutePoint, to: RoutePoint, language: NavLanguage, avoid: com.smsoft.carnavigationhelper.nav.events.Avoid?,
-        reroute: Boolean = false, heading: Float? = null,
+        reroute: Boolean = false, heading: StartHeading? = null, fromHeading: Float? = null,
     ): RouteResult {
         val requestStart = android.os.SystemClock.elapsedRealtime()
         val file = tileSource()
         if (file == null || !file.exists()) {
-            return if (RoutingTileDir.isUnpacking()) {
+            val missing = RoutingTileDir.shortageBytes
+            return if (missing > 0 && RoutingTileDir.choose(routingFiles()).pending != null) {
+                RouteResult.Failed("Not enough free space to prepare the routing data: ${missing / (1024 * 1024) + 1} MB more needed")
+            } else if (RoutingTileDir.isUnpacking()) {
                 RouteResult.Failed("The routing data is being prepared, try again in a few minutes")
             } else {
                 RouteResult.NoTiles
@@ -109,19 +123,19 @@ class ValhallaRoutingEngine(
             val opts = try { options() } catch (e: Exception) { RouteOptions.DEFAULT }
             var knownGoodOnly = false
             var relaxUnpaved = false
-            var first = requestOnce(valhalla, ValhallaRouteParser.requestJson(from, to, language, avoid, opts, fromHeading = heading), opts)
+            var first = requestOnce(valhalla, ValhallaRouteParser.requestJson(from, to, language, avoid, opts, fromHeading = fromHeading, heading = heading), opts)
             // An option Valhalla rejects: the error is logged with the request and the route is tried once more with
             // only the options that worked before (route type), never silently without a trace
             if (first is RouteResult.Failed && opts.autoCosting() != opts.knownGoodCosting()) {
                 knownGoodOnly = true
-                val retry = ValhallaRouteParser.requestJson(from, to, language, avoid, opts, knownGoodOnly = true, fromHeading = heading)
+                val retry = ValhallaRouteParser.requestJson(from, to, language, avoid, opts, knownGoodOnly = true, fromHeading = fromHeading, heading = heading)
                 log("route request retried with known good options only after: ${first.message}")
                 first = requestOnce(valhalla, retry, opts, retried = true)
             } else if (first is RouteResult.NoRoute && opts.avoidUnpaved) {
                 // Unpaved roads are excluded hard in the middle of a route: a place behind one has no route. One more
                 // try with them allowed (tracks stay strongly discouraged)
                 relaxUnpaved = true
-                val retry = ValhallaRouteParser.requestJson(from, to, language, avoid, opts, relaxUnpaved = true, fromHeading = heading)
+                val retry = ValhallaRouteParser.requestJson(from, to, language, avoid, opts, relaxUnpaved = true, fromHeading = fromHeading, heading = heading)
                 log("route request retried with unpaved roads allowed after: no route")
                 first = requestOnce(valhalla, retry, opts, retried = true)
             }
@@ -139,7 +153,7 @@ class ValhallaRoutingEngine(
             val outcome = try {
                 val maxExtra = if (reroute) NumberedRoadRefiner.MAX_REROUTE_EXTRA_REQUESTS else NumberedRoadRefiner.MAX_EXTRA_REQUESTS
                 NumberedRoadRefiner.refine(firstRoute, avoid, builtUp = { r -> builtUpParts(valhalla, r) }, maxExtraRequests = maxExtra) { more ->
-                    lastRequest = ValhallaRouteParser.requestJson(from, to, language, more, opts, knownGoodOnly, relaxUnpaved, fromHeading = heading)
+                    lastRequest = ValhallaRouteParser.requestJson(from, to, language, more, opts, knownGoodOnly, relaxUnpaved, fromHeading = fromHeading, heading = heading)
                     requestOnce(valhalla, lastRequest, opts, retried = true, dump = false)
                 }
             } catch (e: Exception) {
@@ -247,6 +261,9 @@ class ValhallaRoutingEngine(
         val created = Valhalla(context.applicationContext, config, ValhallaConfigManager(context.applicationContext))
         engine = created
         openedFor = key
+        // From here on nothing reads the extract this one replaces
+        val tar = if (file.isDirectory) File(file.path.removeSuffix(RoutingTileDir.SUFFIX)) else file
+        thread(isDaemon = true, name = "routing-superseded", priority = Thread.MIN_PRIORITY) { RoutingTileDir.deleteSupersededBy(tar) }
         return created
     }
 

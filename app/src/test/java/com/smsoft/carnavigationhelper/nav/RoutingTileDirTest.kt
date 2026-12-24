@@ -221,4 +221,11 @@ class RoutingTileDirTest {
         assertNull(plain.pending)
         assertEquals(RoutingTileDir.Choice(null, null, null), RoutingTileDir.choose(emptyList()))
     }
+
+    @Test
+    fun aLargeExtractNeedsItsSizeAgainToBeUnpacked() {
+        val limit = RoutingTileDir.LIMIT_BYTES
+        assertEquals(0L, RoutingTileDir.unpackSpace(limit - 1))
+        assertEquals(limit + 200L * 1024 * 1024, RoutingTileDir.unpackSpace(limit))
+    }
 }

@@ -278,4 +278,15 @@ class SyncRulesTest {
         // A listing that completed without an error is believed, also when the folder really is empty
         assertEquals(emptySet<String>(), SyncRules.trackedAfterRun(stored, stored, listingTrusted = true) { false })
     }
+
+    @Test
+    fun onlyACopyOfTheSyncThatIsTooShortIsDamaged() {
+        assertTrue(SyncRules.isDamagedCopy(tracked = true, localSize = 0, listedSize = 100))
+        assertTrue(SyncRules.isDamagedCopy(tracked = true, localSize = 99, listedSize = 100))
+        assertFalse(SyncRules.isDamagedCopy(tracked = true, localSize = 100, listedSize = 100))
+        assertFalse(SyncRules.isDamagedCopy(tracked = true, localSize = 120, listedSize = 100))
+        assertFalse(SyncRules.isDamagedCopy(tracked = false, localSize = 5, listedSize = 100))
+        // the server did not say how long it is
+        assertFalse(SyncRules.isDamagedCopy(tracked = true, localSize = 5, listedSize = 0))
+    }
 }

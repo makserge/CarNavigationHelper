@@ -1,14 +1,20 @@
 package com.smsoft.carnavigationhelper.nav.ev
 
+import com.smsoft.carnavigationhelper.nav.ActiveTripStore
 import com.smsoft.carnavigationhelper.nav.AudioPathPolicy
 import com.smsoft.carnavigationhelper.nav.DistancePhrases
+import com.smsoft.carnavigationhelper.nav.LocationFix
 import com.smsoft.carnavigationhelper.nav.NavLanguage
 import com.smsoft.carnavigationhelper.nav.NavigationState
 import com.smsoft.carnavigationhelper.nav.Route
 import com.smsoft.carnavigationhelper.nav.RouteResult
 import com.smsoft.carnavigationhelper.nav.RoutePoint
 import com.smsoft.carnavigationhelper.nav.RoutingEngine
+import com.smsoft.carnavigationhelper.nav.SavedTrip
 import com.smsoft.carnavigationhelper.nav.Speaker
+import com.smsoft.carnavigationhelper.nav.TripResume
+import com.smsoft.carnavigationhelper.nav.events.Avoid
+import com.smsoft.carnavigationhelper.nav.routeFrom
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Deferred
@@ -16,6 +22,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -23,6 +30,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.CoroutineContext
 import kotlin.math.roundToInt
 
@@ -32,6 +40,18 @@ interface EvNavigation {
     fun start(destination: RoutePoint)
     fun stop()
     suspend fun currentPosition(): RoutePoint?
+
+    /** [start] for the same trip after a replan: closures it was already led around stay avoided. */
+    fun startReplanned(destination: RoutePoint) = start(destination)
+
+    /** The closures the running trip was led around, null for none. */
+    val avoid: Avoid? get() = null
+
+    /** [currentPosition] with speed and direction when they are known. */
+    suspend fun currentFix(): LocationFix? = currentPosition()?.let { LocationFix(it, null, 0L) }
+
+    /** [currentFix] after a restart, with a longer wait for a cold receiver. */
+    suspend fun resumeFix(): LocationFix? = currentFix()
 }
 
 /** SOC (fraction 0..1) and outside temperature of the car right now. [isMock] marks simulated data. */
@@ -151,6 +171,8 @@ data class EvTripState(
     val socAgeMs: Long? = null,
     /** Wall-clock time the last-known SOC was read when [socSource] is LAST_KNOWN, so the sheet can show its age. */
     val usedLastKnownAtWallMs: Long? = null,
+    /** The owner started it or drove on from a stop; false for a restored trip that goes on by itself. */
+    val byOwner: Boolean = false,
 ) {
     val hasPlan: Boolean get() = plan?.ok == true
 }
@@ -192,6 +214,10 @@ class EvTripController(
     private val noticeTtlMs: Long = NOTICE_TTL_MS,
     /** One line of the drive log (announce.log): the plan, one line per stop, a failed replan. */
     private val diag: (String) -> Unit = {},
+    /** Keeps the trip for the next start of the app after a power cut, null when not used. */
+    private val activeTrip: ActiveTripStore? = null,
+    /** A restored trip waits this long for the battery level from the car. */
+    private val liveWaitMs: Long = 5_000L,
 ) {
     private val mutable = MutableStateFlow(EvTripState())
     val state: StateFlow<EvTripState> = mutable.asStateFlow()
@@ -230,6 +256,7 @@ class EvTripController(
     private var replanning = false
     private var lastReplanMs: Long? = null
     private var lastProgressFrac = 0.0
+    private var savedMs: Long? = null
 
     // The timer that clears the expiring replan notice; the failure that was last spoken (once per kind until a replan succeeds)
     private var noticeTimer: Job? = null
@@ -272,7 +299,7 @@ class EvTripController(
         val read = scope.async { live.current() ?: live.awaitCurrent(socWaitMs) ?: live.awaitCurrent(socRetryWaitMs) }
         socRead = read
         job = scope.launch {
-            val pos = navigation.currentPosition()
+            val pos = navigation.currentFix()
             if (pos == null) {
                 read.cancel()
                 mutable.value = mutable.value.copy(phase = EvPhase.PREVIEW, notices = listOf(EvNotice.NO_LOCATION), stage = null)
@@ -286,6 +313,46 @@ class EvTripController(
             }
             baseRoute = route
             computePlan(gen)
+        }
+    }
+
+    /**
+     * Goes on with a trip that was cut off (power, crash): plans again from here. While driving it starts by itself. At
+     * a charging stop the plan is shown and waits for Start, and without the battery level from the car the user is
+     * asked for it: nobody knows how much was charged.
+     */
+    fun resume(saved: SavedTrip) {
+        if (mutable.value.phase != EvPhase.IDLE) return
+        job?.cancel()
+        socRead?.cancel()
+        socRead = null
+        val gen = bump()
+        resetTrip()
+        manualSoc = saved.socFrac.takeUnless { saved.atStop }
+        lastKnownPick = null
+        lastLive = null
+        baseRoute = null
+        dataAvailable = null
+        val mode = PlanMode.entries.firstOrNull { it.name == saved.mode } ?: mutable.value.mode
+        mutable.value = EvTripState(phase = EvPhase.PLANNING, destination = saved.destination, destinationName = saved.name, mode = mode)
+        job = scope.launch {
+            val fix = navigation.resumeFix()
+            if (fix == null) {
+                mutable.value = mutable.value.copy(phase = EvPhase.PREVIEW, notices = listOf(EvNotice.NO_LOCATION))
+                return@launch
+            }
+            if (activeTrip != null) {
+                activeTrip.noteFixTime(fix.timeMs)
+                if (!TripResume.valid(saved, activeTrip.nowMs(), fix.point)) {
+                    activeTrip.clear()
+                    mutable.value = EvTripState(mode = mode)
+                    return@launch
+                }
+            }
+            withTimeoutOrNull(liveWaitMs) { while (live.current() == null) delay(LIVE_POLL_MS) }
+            baseRoute = fetchRoute(fix, saved.destination) ?: return@launch
+            computePlan(gen)
+            if (!saved.atStop && gen == planGen) drive(byOwner = false)
         }
     }
 
@@ -342,7 +409,10 @@ class EvTripController(
     }
 
     /** Starts driving the plan (only from a successful preview). */
-    fun start() {
+    fun start() = drive(byOwner = true)
+
+    private fun drive(byOwner: Boolean) {
+        mutable.value = mutable.value.copy(byOwner = byOwner)
         val s = mutable.value
         if (s.phase != EvPhase.PREVIEW || !s.hasPlan) return
         replanCountReset()
@@ -353,6 +423,7 @@ class EvTripController(
     /** From a charging stop: drive on to the next stop or the destination. */
     fun continueTrip() {
         if (mutable.value.phase != EvPhase.AT_STOP) return
+        mutable.value = mutable.value.copy(byOwner = true)
         startLeg(mutable.value.currentLeg + 1)
     }
 
@@ -363,6 +434,7 @@ class EvTripController(
         socRead?.cancel()
         socRead = null
         bump()
+        activeTrip?.clear()
         val driving = ph == EvPhase.NAVIGATING || ph == EvPhase.AT_STOP || ph == EvPhase.DONE
         resetTrip()
         mutable.value = EvTripState(mode = mutable.value.mode)
@@ -371,9 +443,9 @@ class EvTripController(
 
     // ------------------------------------------------------------------ planning
 
-    private suspend fun fetchRoute(from: RoutePoint, to: RoutePoint): Route? {
+    private suspend fun fetchRoute(from: LocationFix, to: RoutePoint): Route? {
         val lang = language()
-        return when (val r = engine.route(from, to, lang)) {
+        return when (val r = engine.routeFrom(from, to, lang)) {
             is RouteResult.Ok -> r.route
             RouteResult.NoRoute -> fail(EvNotice.NO_ROUTE)
             RouteResult.NoTiles -> fail(EvNotice.NO_TILES)
@@ -523,7 +595,7 @@ class EvTripController(
     private fun legTarget(plan: PlanResult, leg: Int, destination: RoutePoint): RoutePoint =
         plan.stops.getOrNull(leg)?.charger?.location ?: destination
 
-    private fun startLeg(leg: Int, announce: Boolean = true) {
+    private fun startLeg(leg: Int, announce: Boolean = true, replanned: Boolean = false) {
         val s = mutable.value
         val plan = s.plan ?: return
         val dest = s.destination ?: return
@@ -531,12 +603,26 @@ class EvTripController(
         legRoute = null
         legSawActive = false
         lastProgressFrac = 0.0
-        navigation.start(legTarget(plan, leg, dest))
+        val target = legTarget(plan, leg, dest)
+        if (replanned) navigation.startReplanned(target) else navigation.start(target)
         mutable.value = s.copy(
             phase = EvPhase.NAVIGATING, currentLeg = leg, nextStop = stop,
             nextStopDistanceM = null,
         )
+        saveTrip()
         if (announce && stop != null) scope.launch { val lang = language(); speakInfo(EvSpeech.nextStop(stop, null, lang), lang) }
+    }
+
+    /** Writes the trip down: where to, how, and the battery level now (measured, else as planned). */
+    private fun saveTrip(atStop: Boolean = false) {
+        val store = activeTrip ?: return
+        val s = mutable.value
+        val dest = s.destination ?: return
+        savedMs = clock()
+        val soc = live.current()?.socFrac ?: plannedSocNow(s) ?: s.startSocFrac
+        store.save(
+            SavedTrip(dest.lat, dest.lon, ev = true, atStop = atStop, name = s.destinationName, mode = s.mode.name, socFrac = soc?.takeIf { it.isFinite() }),
+        )
     }
 
     private fun onNavState(nav: NavigationState) {
@@ -573,6 +659,7 @@ class EvTripController(
                 lastProgressFrac = if (total > 0.0) (progress / total).coerceIn(0.0, 1.0) else 0.0
                 val dist = if (s.nextStop != null) remaining else null
                 if (dist != s.nextStopDistanceM) mutable.value = s.copy(nextStopDistanceM = dist)
+                if (savedMs.let { it == null || clock() - it !in 0L until ActiveTripStore.REFRESH_MS }) saveTrip()
                 checkReplan(nav)
             }
         }
@@ -582,12 +669,14 @@ class EvTripController(
         val stop = s.plan?.stops?.getOrNull(s.currentLeg)
         if (stop != null) {
             mutable.value = s.copy(phase = EvPhase.AT_STOP, nextStopDistanceM = null)
+            saveTrip(atStop = true)
             scope.launch {
                 val lang = language()
                 speakInfo(EvSpeech.atStop(stop, lang), lang)
             }
         } else {
             mutable.value = s.copy(phase = EvPhase.DONE, nextStop = null, nextStopDistanceM = null)
+            activeTrip?.clear()
         }
     }
 
@@ -618,7 +707,7 @@ class EvTripController(
         job = scope.launch {
             try {
                 val dest = before.destination ?: return@launch
-                val pos = navigation.currentPosition() ?: return@launch
+                val pos = navigation.currentFix() ?: return@launch
                 val lv = live.current()
                 // No live value (unfocused, CAN silent): the plan's own estimate, else the last known SOC (marked as not live below), else the start SOC
                 val soc = lv?.socFrac ?: plannedSocNow(before) ?: live.lastKnown()?.socFrac ?: before.startSocFrac ?: return@launch
@@ -655,7 +744,7 @@ class EvTripController(
                     replanCount = mutable.value.replanCount + 1,
                     socSource = lv?.let { if (it.isMock) SocSource.LIVE_MOCK else SocSource.LIVE } ?: SocSource.MANUAL,
                 )
-                startLeg(0, announce = false)
+                startLeg(0, announce = false, replanned = true)
                 startNoticeTimer()
                 log(ReplanReview.lines("replan:${reason.name}", before.mode, soc, mutable.value.socSource, result))
                 val lang = language()
@@ -669,8 +758,12 @@ class EvTripController(
         }
     }
 
-    private suspend fun fetchRouteQuiet(from: RoutePoint, to: RoutePoint): Route? =
-        (engine.route(from, to, language()) as? RouteResult.Ok)?.route
+    // Around the closures the navigation avoids, so plan and driven route agree; through them only when there is no other way
+    private suspend fun fetchRouteQuiet(from: LocationFix, to: RoutePoint): Route? {
+        val lang = language()
+        val around = navigation.avoid?.let { engine.routeFrom(from, to, lang, it) as? RouteResult.Ok }
+        return (around ?: engine.routeFrom(from, to, lang) as? RouteResult.Ok)?.route
+    }
 
     // An EV sentence is INFO: it is spoken only into a free window (the speaker is idle, the last prompt ended a moment
     // ago, no turn prompt is due while it is spoken, [InfoGate]); it waits for one, at most [INFO_WAIT_MS]
@@ -715,6 +808,7 @@ class EvTripController(
 
         /** The live value of an earlier calculation of the same preview is reused for a mode switch only this long. */
         const val LAST_LIVE_MAX_AGE_MS = 10 * 60_000L
+        private const val LIVE_POLL_MS = 500L
     }
 }
 

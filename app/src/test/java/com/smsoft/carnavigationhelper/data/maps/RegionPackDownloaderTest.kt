@@ -1,6 +1,7 @@
 package com.smsoft.carnavigationhelper.data.maps
 
 import com.smsoft.carnavigationhelper.nav.RoutingFiles
+import com.smsoft.carnavigationhelper.nav.RoutingTileDir
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.flow.toList
@@ -238,17 +239,18 @@ class RegionPackDownloaderTest {
         File(dirs(RegionFileKind.ROUTING), "r-tiles.tar.gz.part").writeBytes(ByteArray(1000))
         // remaining: in installed units, the compressed part counted with its share (1000 / 2 GiB of 5 GiB = 2500)
         assertEquals(100 + plain - 2500, RegionPackDownloader.remainingBytes(big, dirs))
-        // needed: the compressed bytes still missing plus the whole unpacked file
-        assertEquals(100 + (gz - 1000) + plain, RegionPackDownloader.neededSpace(big, dirs))
+        // needed: the unpacked file and, once the compressed one is gone, its tile folder
+        val tiles = RoutingTileDir.unpackSpace(plain)
+        assertEquals(100 + (tiles - 1000) + plain, RegionPackDownloader.neededSpace(big, dirs))
         // the map is there: only the routing file counts
         File(dirs(RegionFileKind.MAP), "r.pmtiles").writeBytes(ByteArray(100))
-        assertEquals((gz - 1000) + plain, RegionPackDownloader.neededSpace(big, dirs))
+        assertEquals((tiles - 1000) + plain, RegionPackDownloader.neededSpace(big, dirs))
         // a plain download of the routing file under way (and no compressed part) is finished plain
         RegionStore.deletePart(dirs(RegionFileKind.ROUTING), "r-tiles.tar")
         File(dirs(RegionFileKind.ROUTING), "r-tiles.tar.part").writeBytes(ByteArray(3000))
         File(dirs(RegionFileKind.ROUTING), "r-tiles.tar.part.meta").writeText(PartMeta(sha(tarData), plain).encode())
         assertEquals(plain - 3000, RegionPackDownloader.remainingBytes(big, dirs))
-        assertEquals(plain - 3000, RegionPackDownloader.neededSpace(big, dirs))
+        assertEquals(plain - 3000 + tiles, RegionPackDownloader.neededSpace(big, dirs))
     }
 
     @Test

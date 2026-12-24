@@ -50,6 +50,8 @@ fun NavigationBanner(
     wide: Boolean = false,
     /** Widest the banner may be, so it stays clear of the button column at the right edge. */
     maxWidthDp: Float = 560f,
+    /** The route waits for the first position. */
+    noGps: Boolean = false,
 ) {
     if (state is NavigationState.Idle && !picking) return
     if (state is NavigationState.Navigating) return
@@ -69,7 +71,7 @@ fun NavigationBanner(
             when (state) {
                 // One compact row: the text and its button side by side
                 NavigationState.Idle -> TextWithButton(R.string.nav_pick_hint, R.string.nav_pick_back, onStop)
-                NavigationState.Routing -> TextWithButton(R.string.nav_routing, R.string.nav_stop, onStop)
+                NavigationState.Routing -> TextWithButton(if (noGps) R.string.navui_gps_lost else R.string.nav_routing, R.string.nav_stop, onStop)
                 NavigationState.Arrived -> {
                     ArrivedCard(Modifier.padding(bottom = 4.dp), flat = true)
                     if (ev != null) com.smsoft.carnavigationhelper.ui.ev.EvBannerLines(ev, onEvContinue)

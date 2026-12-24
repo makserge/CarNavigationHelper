@@ -43,6 +43,8 @@ class SwitchingVehicleLink(
     // Monotonic and wall clock of the check (spacing of the chunks, "Checked 12:40")
     private val monoMs: () -> Long = { System.nanoTime() / 1_000_000 },
     private val wallMs: () -> Long = { System.currentTimeMillis() },
+    // Last, so that the positional arguments above stay as they are
+    private val uartLink: VehicleLink = realLink,
 ) : VehicleLink, LinkHolds {
     private val active = MutableStateFlow(mockLink)
     // Declared first: the init blocks below may run (and read them) before the rest of the constructor
@@ -66,7 +68,11 @@ class SwitchingVehicleLink(
         scope.launch {
             choice.filterNotNull().distinctUntilChanged().collect { c ->
                 synchronized(this@SwitchingVehicleLink) {
-                    val next = if (c == AdapterChoice.REAL) realLink else mockLink
+                    val next = when (c) {
+                        AdapterChoice.MOCK -> mockLink
+                        AdapterChoice.REAL -> realLink
+                        AdapterChoice.UART -> uartLink
+                    }
                     val old = active.value
                     loaded = true
                     if (old !== next) {

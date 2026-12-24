@@ -57,6 +57,8 @@ class BleVehicleLink(
     private val statusFreshMs: Long = DTC_STATUS_FRESH_MS,
     /** One line per failed attempt (with the GATT status and the next delay) for the diagnostics log. */
     private val diag: (String) -> Unit = {},
+    // UART when the transport is the wired one (UartGattTransport)
+    choice: AdapterChoice = AdapterChoice.REAL,
 ) : VehicleLink, GattEvents {
 
     private sealed interface Op {
@@ -72,7 +74,7 @@ class BleVehicleLink(
     private val _state = MutableStateFlow(LinkState.DISCONNECTED)
     private val _issue = MutableStateFlow<LinkIssue?>(null)
 
-    override val source: StateFlow<AdapterChoice> = MutableStateFlow(AdapterChoice.REAL).asStateFlow()
+    override val source: StateFlow<AdapterChoice> = MutableStateFlow(choice).asStateFlow()
     override val dataIsMock = store.mockSeen
     override val connectionState: StateFlow<LinkState> = _state.asStateFlow()
     override val issue: StateFlow<LinkIssue?> = _issue.asStateFlow()

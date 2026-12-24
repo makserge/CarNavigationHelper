@@ -1,6 +1,7 @@
 package com.smsoft.carnavigationhelper.data.maps
 
 import android.content.Context
+import com.smsoft.carnavigationhelper.nav.RoutingTileDir
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -62,16 +63,22 @@ object RegionStore {
     // A grouped routing file is named "<group>-<sha8>-tiles.tar". After a new one is installed, an older file of the
     // same group (another hash) is garbage: it is deleted with its tile folder and partial files, so the router
     // never sees two Germanys. Files of other groups and of other names are left alone.
+    // A new file that must be unpacked first (RoutingTileDir) can not be routed with yet: an old one that can stays until
+    // the router has switched to the new one (ValhallaRoutingEngine), so a failed unpack or a power cut leaves tiles to use
     private val GROUPED_ROUTING = Regex("^(.+)-[0-9a-f]{8}-tiles\\.tar$")
 
-    fun deleteSupersededRouting(dir: File, keepName: String): Int {
+    fun deleteSupersededRouting(dir: File, keepName: String, sizeOf: (File) -> Long = { it.length() }): Int {
         val group = GROUPED_ROUTING.matchEntire(keepName)?.groupValues?.get(1) ?: return 0
+        val keep = File(dir, keepName)
+        RoutingTileDir.clearSuperseded(keep)
+        val keepReady = sizeOf(keep) < RoutingTileDir.LIMIT_BYTES || RoutingTileDir.readyDir(keep) != null
+        val retained = if (keepReady) emptySet() else retainOldRouting(dir, group, keep, sizeOf)
         var removed = 0
         dir.listFiles()?.forEach { f ->
             val base = f.name.removeSuffix(".d").removeSuffix(".d.tmp")
             val m = GROUPED_ROUTING.matchEntire(base)
-            if (m == null || m.groupValues[1] != group || base == keepName) return@forEach
-            if (f.isDirectory) f.deleteRecursively() else if (f.name == base) { deletePart(dir, f.name); if (f.delete()) removed++ } else f.delete()
+            if (m == null || m.groupValues[1] != group || base == keepName || base in retained) return@forEach
+            if (f.isDirectory) f.deleteRecursively() else if (f.name == base) { deletePart(dir, f.name); RoutingTileDir.clearSuperseded(f); if (f.delete()) removed++ } else f.delete()
         }
         if (removed > 0) notifyChanged()
         return removed
@@ -108,6 +115,19 @@ object RegionStore {
     // The kinds whose file is there under exactly the catalogue's name
     fun exactKinds(dirs: KindDirs, pack: RegionPack): Set<RegionFileKind> =
         pack.files.filter { File(dirs(it.kind), it.name).isFile }.map { it.kind }.toSet()
+
+    // Names of the old files of the group that go on working until keep is unpacked
+    private fun retainOldRouting(dir: File, group: String, keep: File, sizeOf: (File) -> Long): Set<String> {
+        val old = dir.listFiles()?.filter { f ->
+            f.isFile && f != keep && GROUPED_ROUTING.matchEntire(f.name)?.groupValues?.get(1) == group &&
+                (sizeOf(f) < RoutingTileDir.LIMIT_BYTES || RoutingTileDir.readyDir(f) != null)
+        }.orEmpty()
+        val marked = old.filter { RoutingTileDir.markSuperseded(it, keep) }
+        // Only the extract the router waits for is ever unpacked: behind a larger one of another group nothing would
+        // end the wait
+        val waitedFor = RoutingTileDir.choose(dir.listFiles()?.toList().orEmpty(), sizeOf).pending == keep
+        return if (waitedFor) marked.mapTo(HashSet()) { it.name } else emptySet()
+    }
 
     private val _version = MutableStateFlow(0)
 
@@ -167,6 +187,8 @@ object RegionStore {
         for (file in pack.files) {
             if (keep(file)) continue
             val target = File(dirs(file.kind), file.name)
+            // Older routing files that only waited for this one to be ready go with it
+            if (file.kind == RegionFileKind.ROUTING) RoutingTileDir.deleteSupersededBy(target)
             if (target.exists() && !target.delete()) removed = false
             deletePart(dirs(file.kind), file.name)
         }

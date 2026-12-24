@@ -26,15 +26,20 @@ object ValhallaRouteParser {
     /**
      * [avoid] adds Valhalla's `exclude_polygons` (rings of [lon, lat]) or `exclude_locations`. Whether the engine of the
      * app honours them is only known from a real route; the request itself is checked by unit tests.
-     * [fromHeading] (degrees clockwise from north, the direction the car is driving) is put on the start location only, so
-     * the route starts on the road and in the direction the car is driving instead of turning it back onto the road it left.
+     * [heading] makes the route start in the driving direction (with its own tolerance and search radius); [fromHeading]
+     * (degrees only) is the simpler form. Both are put on the start location only, so the route starts on the road and in
+     * the direction the car is driving instead of turning it back onto the road it left.
      */
-    fun requestJson(from: RoutePoint, to: RoutePoint, language: NavLanguage, avoid: com.smsoft.carnavigationhelper.nav.events.Avoid? = null, options: RouteOptions = RouteOptions.DEFAULT, knownGoodOnly: Boolean = false, relaxUnpaved: Boolean = false, fromHeading: Float? = null): String =
+    fun requestJson(from: RoutePoint, to: RoutePoint, language: NavLanguage, avoid: com.smsoft.carnavigationhelper.nav.events.Avoid? = null, options: RouteOptions = RouteOptions.DEFAULT, knownGoodOnly: Boolean = false, relaxUnpaved: Boolean = false, fromHeading: Float? = null, heading: StartHeading? = null): String =
         buildJsonObject {
             put("locations", buildJsonArray {
                 add(buildJsonObject {
                     put("lat", from.lat); put("lon", from.lon)
-                    if (fromHeading != null && fromHeading.isFinite()) {
+                    if (heading != null) {
+                        put("heading", heading.degrees)
+                        put("heading_tolerance", heading.toleranceDegrees)
+                        put("radius", heading.radiusM)
+                    } else if (fromHeading != null && fromHeading.isFinite()) {
                         put("heading", ((Math.round(fromHeading.toDouble()) % 360 + 360) % 360).toInt())
                         put("heading_tolerance", HEADING_TOLERANCE_DEG)
                     }

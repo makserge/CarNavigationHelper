@@ -4,6 +4,8 @@
     <string name="vehicle_open_dashboard">Fahrzeug-Dashboard</string>
 
     <string name="vehicle_adapter_title">Fahrzeugadapter</string>
+    <string name="vehicle_adapter_real">Echter Adapter (Bluetooth)</string>
+    <string name="vehicle_adapter_uart">Kabeladapter (UART der CM4-Box)</string>
     <string name="vehicle_adapter_paired">Gekoppelt: %1$s</string>
     <string name="vehicle_adapter_none">Kein Adapter gekoppelt</string>
     <string name="vehicle_pair_button">Adapter koppeln</string>
@@ -144,12 +146,13 @@
     <string name="vehicle_issue_protocol_mismatch">Firmware und App-Protokoll passen nicht zusammen. Adapter-Firmware aktualisieren.</string>
     <string name="vehicle_issue_app_update">App aktualisieren: Der Adapter braucht ein neueres Protokoll. Nur sein Status wird angezeigt.</string>
     <string name="vehicle_issue_connect_timeout">Adapter nicht gefunden. Er schläft auch, wenn das Auto schläft, und erscheint, sobald das Auto aufwacht.</string>
-    <string name="vehicle_issue_gatt_error">Bluetooth-Verbindungsfehler %1$d</string>
+    <string name="vehicle_issue_gatt_error">Adapter-Verbindungsfehler %1$d</string>
     <string name="vehicle_issue_service_missing">Dieses Gerät ist kein CarNav-Adapter (Dienst fehlt).</string>
     <string name="vehicle_issue_mtu_small">Die Bluetooth-Paketgröße ist zu klein (%1$d).</string>
     <string name="vehicle_issue_adapter_asleep">Adapter schläft. Er erscheint, sobald das Auto aufwacht.</string>
     <string name="vehicle_issue_cell_unsupported">Dieser Adapter kann keine einzelnen Zellen lesen.</string>
     <string name="vehicle_issue_cell_timeout">Der Adapter hat die Zellen nicht rechtzeitig gesendet.</string>
+    <string name="vehicle_issue_control_wrong_state">Der Adapter kann das gerade nicht, zum Beispiel weil das Auto verriegelt ist.</string>
     <string name="vehicle_issue_control_rejected">Der Adapter hat den Befehl abgelehnt (Fehler 0x%1$02X).</string>
     <string name="vehicle_issue_bad_frames">Der Adapter sendet Daten, die die App nicht lesen kann.</string>
     <string name="vehicle_dtc_title">Fehlercodes</string>

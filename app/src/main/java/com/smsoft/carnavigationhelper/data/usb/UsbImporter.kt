@@ -1,5 +1,6 @@
 package com.smsoft.carnavigationhelper.data.usb
 
+import com.smsoft.carnavigationhelper.nav.RoutingTileDir
 import com.smsoft.carnavigationhelper.data.maps.EtaEstimator
 import com.smsoft.carnavigationhelper.data.maps.FileLocks
 import com.smsoft.carnavigationhelper.data.maps.PartMeta
@@ -230,7 +231,9 @@ class UsbImporter(
         }
         // The new file is written next to the old one; the old one stays until the new one is verified. A compressed item
         // is unpacked straight from the stick, so it needs the same space as a plain one
-        val needed = (item.bytes - from).coerceAtLeast(0L) + reserveBytes
+        // A routing file of 4 GiB or more is unpacked into a tile folder afterwards (RoutingTileDir): room for that too
+        val tiles = if (item.kind == UsbKind.ROUTING) RoutingTileDir.unpackSpace(item.bytes) else 0L
+        val needed = (item.bytes - from).coerceAtLeast(0L) + tiles + reserveBytes
         if (freeSpace(dir) < needed) return failed(UsbImportError.NotEnoughSpace(needed))
         if (from == 0L) {
             // The meta file ties the part file to this item before the first byte is written

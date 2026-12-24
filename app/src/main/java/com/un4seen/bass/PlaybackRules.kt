@@ -131,6 +131,10 @@ object PlaybackRules {
     // dead, because nothing else ever loads a song again
     fun shouldReload(hasStream: Boolean, queueSize: Int): Boolean = !hasStream && queueSize > 0
 
+    // Play after the queue has ended: the song after the last one played (songs were added meanwhile), else the first one.
+    // Without this Play repeated only the last song
+    fun restartIndex(currentIndex: Int, queueSize: Int): Int = if (currentIndex + 1 in 0 until queueSize) currentIndex + 1 else 0
+
     // A skip (Next, Previous) starts the music even when it was paused. Music that was playing just goes on: the focus
     // is held, and asking for it again would take it back from a navigation prompt that ducks the music
     fun startAfterItemChange(wasPlaying: Boolean, waitsForFocus: Boolean, hasStream: Boolean): ItemChangeStart = when {

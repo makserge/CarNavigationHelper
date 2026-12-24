@@ -151,6 +151,7 @@ fun NavigationSettingsTab(viewModel: SettingsViewModel) {
     if (homePosition == null || workPosition == null) {
         StatusLine(stringResource(R.string.home_work_not_set), SettingsTone.Notice)
     }
+    GpsSourceSetting()
     OnlineSearchSection(viewModel)
     SearchHistorySection(viewModel)
 }

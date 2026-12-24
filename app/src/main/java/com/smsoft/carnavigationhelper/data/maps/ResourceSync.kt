@@ -177,8 +177,25 @@ class ResourceUpdater(private val dir: (String) -> File) {
     // A file goes through the transfer engine: a partial file with a meta file that survives a lost connection and is
     // continued with Range/If-Range, one writer, the SHA-256 computed while the bytes arrive. Big files of an add-on
     // that allows it come as parallel ranges; an older add-on (no X-Max-Streams) gets one stream
-    private suspend fun fetch(base: String, token: String, r: RemoteResource): Boolean =
-        runTransfer { cancel -> fetchBlocking(base, token, r, cancel) }
+    private suspend fun fetch(base: String, token: String, r: RemoteResource): Boolean {
+        val target = File(dir(r.kind), r.name)
+        // The USB import writes the same part file: one writer at a time
+        val mutex = FileLocks.mutexFor(target)
+        val waited = !mutex.tryLock()
+        if (waited) mutex.lock()
+        try {
+            return runTransfer { cancel ->
+                // Whoever had the lock may have installed exactly this file
+                (waited && isCurrent(target, r)) || fetchBlocking(base, token, r, cancel)
+            }
+        } finally {
+            mutex.unlock()
+        }
+    }
+
+    private fun isCurrent(target: File, r: RemoteResource): Boolean =
+        target.isFile && target.length() == r.size &&
+            runCatching { RegionDownloader.sha256Hex(target) }.getOrNull().equals(r.sha256, ignoreCase = true)
 
     private fun fetchBlocking(base: String, token: String, r: RemoteResource, cancel: TransferCancel): Boolean {
         val target = File(dir(r.kind), r.name)

@@ -1,6 +1,7 @@
 package com.smsoft.carnavigationhelper.nav
 
 import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
@@ -72,6 +73,18 @@ class NavigationSession(route: Route, private val config: Config = Config()) {
          */
         val jumpSpeedFactor: Double = 1.5,
         val jumpMinSpeedMps: Double = 15.0,
+        /** A position reported less accurate than this is not taken at face value, see [NoisyProgress]. */
+        val noisyAccuracyMeters: Double = 15.0,
+        /** Off route is then farther than this many times the accuracy (never less than [offRouteDistanceMeters]). */
+        val noisyOffRouteFactor: Double = 2.0,
+        /** Worse than this says nothing about the road: such a position neither moves the car nor counts as off route. */
+        val uselessAccuracyMeters: Double = 100.0,
+        /** Off route already beyond [offRouteDistanceMeters] when the car also drives this far (degrees) off the route's direction. */
+        val headingMismatchDegrees: Double = 20.0,
+        /** The car drives back along the route. */
+        val wrongWayDegrees: Double = 120.0,
+        /** The direction of travel counts from this speed. */
+        val headingMinSpeedMps: Float = 3f,
     )
 
     private var route: Route = route
@@ -93,9 +106,16 @@ class NavigationSession(route: Route, private val config: Config = Config()) {
     var refusedJumps = 0
         private set
 
+    // The number of maneuvers behind the car, and the progress estimate while the positions are inaccurate
+    private var passed = 0
+    private val noisy = NoisyProgress()
+    private var wasNoisy = false
+
     // result of the last segment search
     private var bestDist = Double.MAX_VALUE
     private var bestAlong = 0.0
+    // The same search with the distance from the estimate counted in (only for inaccurate positions)
+    private var likelyAlong = 0.0
 
     init {
         install(route)
@@ -132,19 +152,40 @@ class NavigationSession(route: Route, private val config: Config = Config()) {
         offSinceMs = 0L
         arrivedState = null
         lastMatchMs = Long.MIN_VALUE
+        passed = 0
+        noisy.reset()
+        wasNoisy = false
     }
 
-    fun update(position: RoutePoint, speedMps: Float?, timeMs: Long): NavState {
+    /**
+     * [accuracyM] is the reported radius (68 %) of the position error and [bearingDeg] the direction of travel, null if
+     * unknown. A good or unknown accuracy takes the position as it is; with a poor one the position is only a hint:
+     * the progress is smoothed, a turn is passed only when the car is clearly behind it, and off route needs more than
+     * the error alone can explain.
+     */
+    fun update(
+        position: RoutePoint,
+        speedMps: Float?,
+        timeMs: Long,
+        accuracyM: Float? = null,
+        bearingDeg: Float? = null,
+    ): NavState {
         arrivedState?.let { return it }
         if (shape.isEmpty()) {
             return NavState(0.0, 0.0, 0.0, -1, 0.0, 0.0, offRoute = false, needsReroute = false, arrived = false)
         }
 
+        val accuracy = accuracyM?.toDouble()?.takeIf { it > config.noisyAccuracyMeters && shape.size > 1 }
+        val useless = accuracy != null && accuracy > config.uselessAccuracyMeters && hasMatch
         val close: Boolean
         val distFromRoute: Double
         if (shape.size == 1) {
             distFromRoute = position.distanceTo(shape[0])
             close = distFromRoute <= config.offRouteDistanceMeters
+        } else if (accuracy != null) {
+            if (!useless) matchNoisy(position, min(accuracy, config.uselessAccuracyMeters))
+            distFromRoute = bestDist
+            close = useless || followNoisy(min(accuracy, config.uselessAccuracyMeters), speedMps, bearingDeg, timeMs)
         } else {
             match(position, speedMps, timeMs)
             distFromRoute = bestDist
@@ -152,19 +193,25 @@ class NavigationSession(route: Route, private val config: Config = Config()) {
             if (close) {
                 lastMatchMs = timeMs
                 val stopped = speedMps != null && speedMps < config.stoppedSpeedMps
-                lastProgress = if (stopped && hasMatch && abs(bestAlong - lastProgress) < config.stoppedHoldMeters) {
+                lastProgress = if (wasNoisy) {
+                    bestAlong // the first good position corrects the estimate, also backward
+                } else if (stopped && hasMatch && abs(bestAlong - lastProgress) < config.stoppedHoldMeters) {
                     lastProgress
                 } else {
                     max(lastProgress, bestAlong)
                 }
                 hasMatch = true
+                wasNoisy = false
+                noisy.reset()
             }
         }
         val progress = min(lastProgress, total)
 
-        val off = !close
+        val off = if (useless) offCount > 0 else !close
         var needsReroute = false
-        if (off) {
+        if (useless) {
+            // Says nothing: the off-route count neither grows nor ends
+        } else if (off) {
             if (offCount == 0) offSinceMs = timeMs
             offCount++
             needsReroute = offCount >= config.rerouteMinUpdates && timeMs - offSinceMs >= config.rerouteMinDurationMs
@@ -174,8 +221,10 @@ class NavigationSession(route: Route, private val config: Config = Config()) {
 
         val end = shape[shape.size - 1]
         // The half-route guard keeps a round trip (start == end) from arriving at the first update.
-        val byPoint = position.distanceTo(end) <= config.arrivalDistanceMeters &&
-            (progress >= total / 2 || total <= 2 * config.arrivalDistanceMeters)
+        val byPoint = !useless && position.distanceTo(end) <= max(config.arrivalDistanceMeters, accuracy ?: 0.0) &&
+            (progress >= total / 2 || total <= 2 * config.arrivalDistanceMeters) &&
+            // An inaccurate position near the end does not count while a good part of the route is still ahead
+            (accuracy == null || total - progress <= 3 * accuracy + config.arrivalDistanceMeters)
         val byProgress = !off && progress >= total - config.arrivalDistanceMeters
         if (byPoint || byProgress) {
             val s = NavState(
@@ -193,13 +242,14 @@ class NavigationSession(route: Route, private val config: Config = Config()) {
             return s
         }
 
-        return stateAt(progress, distFromRoute, off, needsReroute)
+        return stateAt(progress, distFromRoute, off, needsReroute, accuracy)
     }
 
-    private fun stateAt(progress: Double, distFromRoute: Double, off: Boolean, needsReroute: Boolean): NavState {
+    private fun stateAt(progress: Double, distFromRoute: Double, off: Boolean, needsReroute: Boolean, accuracy: Double? = null): NavState {
         val maneuverCount = route.maneuvers.size
         // First maneuver that is not yet reached (start > progress)
-        val reached = upperBound(maneuverStart, progress)
+        val reached = if (accuracy == null) upperBound(maneuverStart, progress) else passedNoisy(progress, accuracy)
+        passed = reached
         val idx = if (maneuverCount == 0) -1 else min(reached, maneuverCount - 1)
         val remaining = max(0.0, total - progress)
         val toManeuver = if (idx < 0) remaining else max(0.0, maneuverStart[idx] - progress)
@@ -238,6 +288,102 @@ class NavigationSession(route: Route, private val config: Config = Config()) {
         offCount = 0
         // The car drove on unseen (tunnel): how far is not known, any match ahead is possible
         lastMatchMs = Long.MIN_VALUE
+        passed = 0
+        noisy.reset()
+        wasNoisy = false
+    }
+
+    /**
+     * The number of maneuvers behind the car. The next one counts as passed only a little after its point, and comes
+     * back when the estimate falls clearly behind it again.
+     */
+    private fun passedNoisy(progress: Double, accuracy: Double): Int {
+        var k = passed
+        while (k < maneuverStart.size) {
+            val start = maneuverStart[k]
+            val next = if (k + 1 < maneuverStart.size) maneuverStart[k + 1] else total
+            val margin = if (start <= 0.0) 0.0 else minOf(0.4 * accuracy, 15.0, (next - start) / 2)
+            if (progress < start + margin) break
+            k++
+        }
+        while (k > 0 && maneuverStart[k - 1] > 0.0 && progress < maneuverStart[k - 1] - accuracy) k--
+        return k
+    }
+
+    /** Takes the match of an inaccurate position into the estimate. False: the car is not on the route. */
+    private fun followNoisy(accuracy: Double, speedMps: Float?, bearingDeg: Float?, timeMs: Long): Boolean {
+        if (!hasMatch) {
+            if (bestDist > noisyLimit(accuracy)) return false
+            hasMatch = true
+            noisy.start(bestAlong, accuracy, timeMs)
+        } else {
+            if (!wasNoisy) noisy.start(lastProgress, config.noisyAccuracyMeters, timeMs)
+            val turnedAway = headingDifference(speedMps, bearingDeg, accuracy)
+            val wrongWay = turnedAway > config.wrongWayDegrees
+            val on = bestDist <= noisyLimit(accuracy) &&
+                !(turnedAway > config.headingMismatchDegrees && bestDist > config.offRouteDistanceMeters) &&
+                // Driving back: also the position has to fall behind, a wrong bearing alone is not enough
+                !(wrongWay && bestAlong < noisy.farthest - config.backwardToleranceMeters)
+            // Not driving along the route: the speed says nothing about the progress, only the positions do
+            val along = if (turnedAway > config.headingMismatchDegrees) null else speedMps
+            noisy.update(likelyAlong, accuracy, along, timeMs, onRoute = on, floor = noisyFloor(accuracy))
+            if (!on) {
+                wasNoisy = true
+                lastProgress = noisy.progress
+                return false
+            }
+        }
+        wasNoisy = true
+        lastProgress = noisy.progress.coerceIn(0.0, total)
+        lastMatchMs = timeMs
+        return true
+    }
+
+    private fun noisyLimit(accuracy: Double) = max(config.offRouteDistanceMeters, config.noisyOffRouteFactor * accuracy)
+
+    // The estimate may go back only this far behind the farthest point reached, so that driving back is noticed
+    private fun noisyFloor(accuracy: Double) = max(0.0, noisy.farthest - 1.5 * accuracy - config.backwardToleranceMeters)
+
+    // How much a meter along the route away from the estimate counts against a meter beside the route. Next to a turn an
+    // error of some tens of meters is closer to the road after the turn than to the one the car is on.
+    private fun alongWeight(accuracy: Double) = if (!hasMatch) 0.0 else ALONG_WEIGHT * accuracy / (accuracy + noisy.untracked)
+
+    /**
+     * Degrees between the direction of travel and the closest direction of the route around the car (within the
+     * accuracy, so both sides of a turn count); 0 if the direction of travel is not known.
+     */
+    private fun headingDifference(speedMps: Float?, bearingDeg: Float?, accuracy: Double): Double {
+        if (speedMps == null || speedMps < config.headingMinSpeedMps || bearingDeg == null || !bearingDeg.isFinite()) return 0.0
+        val n = shape.size - 1
+        val around = max(accuracy, 30.0)
+        var best = 180.0
+        for (i in segmentAt(min(bestAlong, noisy.progress) - around, n)..segmentAt(max(bestAlong, noisy.progress) + around, n)) {
+            val a = shape[i]
+            val b = shape[i + 1]
+            val dx = (b.lon - a.lon) * cos(Math.toRadians(a.lat))
+            val dy = b.lat - a.lat
+            if (dx == 0.0 && dy == 0.0) continue
+            val diff = abs((bearingDeg - Math.toDegrees(atan2(dx, dy))) % 360.0)
+            best = min(best, if (diff > 180.0) 360.0 - diff else diff)
+        }
+        return best
+    }
+
+    /** [match] for an inaccurate position: the part of the route around the estimate wins over a closer one farther on. */
+    private fun matchNoisy(pos: RoutePoint, accuracy: Double) {
+        val n = shape.size - 1
+        val from = if (!hasMatch) 0.0 else if (wasNoisy) noisyFloor(accuracy) else lastProgress - config.backwardToleranceMeters
+        if (hasMatch) {
+            searchSegments(pos, segmentAt(from, n), segmentAt(lastProgress + max(config.nearForwardMeters, 3 * accuracy), n), alongWeight(accuracy))
+            if (bestDist <= noisyLimit(accuracy)) return
+        }
+        var forward = config.searchForwardMeters
+        while (true) {
+            val hi = segmentAt(lastProgress + forward, n)
+            searchSegments(pos, segmentAt(from, n), hi, alongWeight(accuracy))
+            if (bestDist <= noisyLimit(accuracy) || hi == n - 1) return
+            forward *= config.searchWidenFactor.coerceAtLeast(2.0)
+        }
     }
 
     private fun timeRemaining(progress: Double, reached: Int): Double {
@@ -256,10 +402,12 @@ class NavigationSession(route: Route, private val config: Config = Config()) {
         val n = shape.size - 1 // segment count
         var nearDist = Double.MAX_VALUE
         var nearAlong = 0.0
+        // After inaccurate positions the estimate may be too far ahead by more than the usual tolerance
+        val back = if (wasNoisy) max(config.backwardToleranceMeters, config.nearForwardMeters) else config.backwardToleranceMeters
         if (hasMatch) {
             searchSegments(
                 pos,
-                segmentAt(lastProgress - config.backwardToleranceMeters, n),
+                segmentAt(lastProgress - back, n),
                 segmentAt(lastProgress + config.nearForwardMeters, n),
             )
             if (bestDist <= config.nearAcceptMeters) return
@@ -268,7 +416,7 @@ class NavigationSession(route: Route, private val config: Config = Config()) {
         }
         var forward = config.searchForwardMeters
         while (true) {
-            val lo = segmentAt(lastProgress - config.backwardToleranceMeters, n)
+            val lo = segmentAt(lastProgress - back, n)
             val hi = segmentAt(lastProgress + forward, n)
             searchSegments(pos, lo, hi)
             if (bestDist <= config.offRouteDistanceMeters || hi == n - 1) break
@@ -293,11 +441,13 @@ class NavigationSession(route: Route, private val config: Config = Config()) {
     /** Index of the segment that contains the cumulative distance [d], clamped to 0 until n-1. */
     private fun segmentAt(d: Double, n: Int): Int = (upperBound(cum, d) - 1).coerceIn(0, n - 1)
 
-    private fun searchSegments(pos: RoutePoint, lo: Int, hi: Int) {
+    private fun searchSegments(pos: RoutePoint, lo: Int, hi: Int, alongWeight: Double = 0.0) {
         val mLat = METERS_PER_DEGREE
         val mLon = METERS_PER_DEGREE * cos(Math.toRadians(pos.lat))
         bestDist = Double.MAX_VALUE
         bestAlong = cum[lo]
+        likelyAlong = bestAlong
+        var bestCost = Double.MAX_VALUE
         for (i in lo..hi) {
             val a = shape[i]
             val b = shape[i + 1]
@@ -311,6 +461,12 @@ class NavigationSession(route: Route, private val config: Config = Config()) {
             if (d < bestDist) {
                 bestDist = d
                 bestAlong = cum[i] + t * (cum[i + 1] - cum[i])
+            }
+            val along = cum[i] + t * (cum[i + 1] - cum[i])
+            val cost = hypot(d, alongWeight * (along - lastProgress))
+            if (cost < bestCost) {
+                bestCost = cost
+                likelyAlong = along
             }
         }
     }
@@ -327,6 +483,7 @@ class NavigationSession(route: Route, private val config: Config = Config()) {
     }
 
     private companion object {
+        const val ALONG_WEIGHT = 0.5
         /** Meters per degree of latitude on the sphere used by [RoutePoint.distanceTo]. */
         const val METERS_PER_DEGREE = 6_371_000.0 * Math.PI / 180.0
     }

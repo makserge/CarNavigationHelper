@@ -24,6 +24,7 @@ fun DialogPermission(
             )
         },
         title = {
+            HideSystemBarsInDialog()
             Text(text = stringResource(id = R.string.permission_required))
         },
         text = {

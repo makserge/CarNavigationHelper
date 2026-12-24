@@ -6,6 +6,7 @@ import com.smsoft.carnavigationhelper.R
 import com.smsoft.carnavigationhelper.vehicle.AdapterState
 import com.smsoft.carnavigationhelper.vehicle.AgeText
 import com.smsoft.carnavigationhelper.vehicle.CarState
+import com.smsoft.carnavigationhelper.vehicle.ControlErrors
 import com.smsoft.carnavigationhelper.vehicle.ErrorCodes
 import com.smsoft.carnavigationhelper.vehicle.LinkIssue
 import com.smsoft.carnavigationhelper.vehicle.LinkProblem
@@ -28,7 +29,9 @@ fun linkStateText(s: LinkState): String = stringResource(
 fun issueText(i: LinkIssue): String = when (i.problem) {
     LinkProblem.GATT_ERROR -> stringResource(R.string.vehicle_issue_gatt_error, i.code)
     LinkProblem.MTU_TOO_SMALL -> stringResource(R.string.vehicle_issue_mtu_small, i.code)
-    LinkProblem.CONTROL_REJECTED -> stringResource(R.string.vehicle_issue_control_rejected, i.code)
+    LinkProblem.CONTROL_REJECTED ->
+        if (i.code == ControlErrors.NOT_ALLOWED_NOW) stringResource(R.string.vehicle_issue_control_wrong_state)
+        else stringResource(R.string.vehicle_issue_control_rejected, i.code)
     else -> stringResource(
         when (i.problem) {
             LinkProblem.NOT_PAIRED -> R.string.vehicle_issue_not_paired

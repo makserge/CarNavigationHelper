@@ -67,6 +67,16 @@ object ClosureAvoidance {
         }
     }
 
+    /** Only points on the closed stretch itself: for a request that has no room for another polygon. */
+    fun pointsFor(shape: List<RoutePoint>, closure: RouteEvent): Avoid {
+        val length = (closure.endAlongMeters - closure.distanceAlongMeters).coerceAtLeast(0.0)
+        val count = (length / LOCATION_SPACING_METERS).toInt().coerceIn(1, MAX_LOCATIONS - 1)
+        return Avoid(emptyList(), (0..count).mapNotNull { i ->
+            val d = closure.distanceAlongMeters + length * i / count
+            between(shape, d, d).firstOrNull()
+        }.distinct())
+    }
+
     /** The line between two distances along [shape] (ends interpolated), vertices thinned to about every 100 m. */
     private fun between(shape: List<RoutePoint>, fromM: Double, toM: Double): List<RoutePoint> {
         if (shape.size < 2) return emptyList()

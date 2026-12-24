@@ -202,6 +202,11 @@ object SyncRules {
     // The hash the server sent, when it is a usable SHA-256 (64 hex characters); null = do not check
     fun expectedSha256(file: RemoteFile): String? = file.sha256?.takeIf { SHA256_HEX.matches(it) }?.lowercase()
 
+    // A copy the sync made itself that is now shorter than listed: cut by a power loss (or older than the server's file).
+    // It is copied again. Files the user put there, and longer ones (tags edited on the device), stay a conflict
+    fun isDamagedCopy(tracked: Boolean, localSize: Long, listedSize: Long): Boolean =
+        tracked && localSize in 0 until listedSize
+
     enum class CopyCheck {
         // Listed length (when known) and listed hash (when sent)
         OK,

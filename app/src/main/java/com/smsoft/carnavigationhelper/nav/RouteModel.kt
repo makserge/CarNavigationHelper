@@ -107,4 +107,44 @@ interface RoutingEngine {
      */
     suspend fun route(from: RoutePoint, to: RoutePoint, language: NavLanguage, avoid: com.smsoft.carnavigationhelper.nav.events.Avoid): RouteResult =
         RouteResult.Failed("This routing engine cannot avoid a road stretch")
+
+    /** Like the others, and the route starts in the direction [heading]. Engines that cannot do it ignore the heading. */
+    suspend fun route(
+        from: RoutePoint, to: RoutePoint, language: NavLanguage,
+        avoid: com.smsoft.carnavigationhelper.nav.events.Avoid?, heading: StartHeading?,
+    ): RouteResult = if (avoid == null) route(from, to, language, heading?.degrees?.toFloat()) else route(from, to, language, avoid)
+}
+
+/**
+ * The direction the car drives in at the start of a route: without it a route may begin backwards or on the opposite
+ * carriageway. Roads within [radiusM] of the position are considered, not only the nearest one.
+ */
+data class StartHeading(val degrees: Int, val toleranceDegrees: Int, val radiusM: Int) {
+    companion object {
+        /** Slower than this the bearing of a position is noise. */
+        const val MIN_SPEED_MPS = 3f
+        const val TOLERANCE_DEGREES = 60
+        const val MIN_RADIUS_M = 15
+        const val MAX_RADIUS_M = 60
+
+        /** Null when the car stands or the direction is unknown. */
+        fun of(fix: LocationFix): StartHeading? {
+            val bearing = fix.bearingDeg?.takeIf { it.isFinite() } ?: return null
+            val speed = fix.speedMps ?: return null
+            if (!(speed > MIN_SPEED_MPS)) return null
+            val degrees = Math.floorMod(Math.round(bearing), 360)
+            val radius = fix.accuracyM?.takeIf { it.isFinite() }?.toInt() ?: MIN_RADIUS_M
+            return StartHeading(degrees, TOLERANCE_DEGREES, radius.coerceIn(MIN_RADIUS_M, MAX_RADIUS_M))
+        }
+    }
+}
+
+/** A route from the position and direction of [fix]; asked again without the direction when there is none with it. */
+suspend fun RoutingEngine.routeFrom(
+    fix: LocationFix, to: RoutePoint, language: NavLanguage, avoid: com.smsoft.carnavigationhelper.nav.events.Avoid? = null,
+): RouteResult {
+    val heading = StartHeading.of(fix)
+    val result = route(fix.point, to, language, avoid, heading)
+    if (heading == null || result is RouteResult.Ok || result is RouteResult.NoTiles) return result
+    return route(fix.point, to, language, avoid, null)
 }
