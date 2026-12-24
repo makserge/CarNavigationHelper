@@ -8,6 +8,7 @@ import com.smsoft.carnavigationhelper.data.server.ServerStateRules
 import com.smsoft.carnavigationhelper.data.sync.SyncScheduler
 import com.smsoft.carnavigationhelper.service.ContentServerService
 import com.smsoft.carnavigationhelper.module.dataStore
+import com.smsoft.carnavigationhelper.repository.InitialSettings
 import com.smsoft.carnavigationhelper.repository.UserPreferencesRepository
 import com.smsoft.carnavigationhelper.repository.privateDataStore
 import com.smsoft.carnavigationhelper.trips.TripUploadEntryPoint
@@ -103,6 +104,8 @@ class CarNavigationHelperApplication : Application() {
         }
         // Re-arms the automatic sync after an update (new network rule) or a restart
         CoroutineScope(Dispatchers.IO).launch {
+            // First settings left by the box's installer; before the automatic sync below reads its switch
+            InitialSettings.importPending(noBackupFilesDir, dataStore, privateDataStore)
             val enabled = dataStore.data.first()[UserPreferencesRepository.SYNC_AUTO] ?: false
             SyncScheduler.setAutomatic(this@CarNavigationHelperApplication, enabled)
             com.smsoft.carnavigationhelper.trips.TripUploadScheduler.ensurePeriodic(this@CarNavigationHelperApplication)

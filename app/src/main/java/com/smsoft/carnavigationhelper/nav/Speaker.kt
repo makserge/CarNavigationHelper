@@ -1467,6 +1467,19 @@ class AndroidSpeaker(context: Context) : Speaker {
         return usable(engine.isLanguageAvailable(locale(language)))
     }
 
+    /** What the engine can speak in [language] now. Only meaningful from [whenReady]. */
+    fun voiceStatus(language: NavLanguage): VoiceStatus {
+        refreshVoicesIfDue()
+        val engineName = engineStarted ?: try {
+            tts?.defaultEngine
+        } catch (_: Exception) {
+            null
+        }
+        return VoiceStatus.of(
+            language, ready, engineName, voiceInfos, selection.voiceFor(language)?.takeIf { it.isNotBlank() }, isVoiceAvailable(language),
+        )
+    }
+
     /** Opens the system screen that installs the voice data of the text to speech engine. */
     fun installVoiceIntent(): Intent =
         Intent(TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

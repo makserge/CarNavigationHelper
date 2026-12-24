@@ -205,6 +205,10 @@ class UserPreferencesRepository @Inject constructor(
         // The last chosen destinations (JSON list of HistoryEntry, newest first)
         val SEARCH_HISTORY = stringPreferencesKey("search_history")
 
+        val INTERFACE_SIZE_PERCENT = intPreferencesKey("interface_size_percent")
+        val GPS_SOURCE = stringPreferencesKey("gps_source")
+        val COLOUR_MODE = stringPreferencesKey("colour_mode")
+
         // Number settings are typed as text, only values that parse and are in range may be saved
         fun isValidValue(key: Preferences.Key<out Any>, value: String): Boolean = when (key) {
             HOME_POSITION_LAT, WORK_POSITION_LAT -> value.toDoubleOrNull()?.let { it in -90.0..90.0 } == true
@@ -743,8 +747,6 @@ class UserPreferencesRepository @Inject constructor(
         }
     }
 
-    private val INTERFACE_SIZE_PERCENT = intPreferencesKey("interface_size_percent")
-
     /** Setting "Interface size" in percent (85 to 150, default 100): scales everything over the map and the map labels. */
     val interfaceSizeFlow: Flow<Int> = preferencesFlow.map { preferences ->
         com.smsoft.carnavigationhelper.nav.NavLayout.interfacePercent(
@@ -758,8 +760,6 @@ class UserPreferencesRepository @Inject constructor(
         }
     }
 
-    private val GPS_SOURCE = stringPreferencesKey("gps_source")
-
     /** Setting "GPS source": the car position (default) or the BN-220. Only has an effect with a detected BN-220. */
     val gpsSourceFlow: Flow<com.smsoft.carnavigationhelper.nav.GpsSource> = preferencesFlow.map { preferences ->
         com.smsoft.carnavigationhelper.nav.GpsSource.fromTag(preferences[GPS_SOURCE])
@@ -768,8 +768,6 @@ class UserPreferencesRepository @Inject constructor(
     suspend fun setGpsSource(source: com.smsoft.carnavigationhelper.nav.GpsSource) {
         dataStore.edit { preferences -> preferences[GPS_SOURCE] = source.tag }
     }
-
-    private val COLOUR_MODE = stringPreferencesKey("colour_mode")
 
     /** Setting "Map and interface colours": "auto" (by the sun at the position, default), "day" or "night". */
     val colourModeFlow: Flow<String> = preferencesFlow.map { preferences ->

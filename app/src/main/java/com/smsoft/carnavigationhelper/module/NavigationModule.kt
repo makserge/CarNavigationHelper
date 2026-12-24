@@ -11,9 +11,11 @@ import com.smsoft.carnavigationhelper.nav.NavigationController
 import com.smsoft.carnavigationhelper.nav.Speaker
 import com.smsoft.carnavigationhelper.nav.RoutingEngine
 import com.smsoft.carnavigationhelper.nav.ValhallaRoutingEngine
+import com.smsoft.carnavigationhelper.nav.VoiceStatus
 import com.smsoft.carnavigationhelper.nav.events.HttpAutobahnClient
 import com.smsoft.carnavigationhelper.nav.events.RoadEventTracker
 import com.smsoft.carnavigationhelper.repository.UserPreferencesRepository
+import com.smsoft.carnavigationhelper.trips.AtomicFiles
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -23,15 +25,26 @@ import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import java.io.File
 import javax.inject.Singleton
+import kotlin.coroutines.resume
 
 @Module
 @InstallIn(SingletonComponent::class)
 object NavigationModule {
+    private const val VOICE_STATUS_TRIES = 10
+    private const val VOICE_STATUS_RETRY_MS = 30_000L
+
     /** One speaker for the navigation and the EV trip, so that their prompts do not overlap. */
     @Provides
     @Singleton
@@ -58,6 +71,25 @@ object NavigationModule {
         scope.launch {
             speaker.setVoiceSelection(preferences.voiceSelectionFlow.first())
             speaker.warmUp(NavLanguage.fromTag(preferences.navLanguageFlow.first()))
+        }
+        // What the engine says about its voice, for the installer's check of the box; again after a change of the language or voice
+        scope.launch {
+            combine(preferences.navLanguageFlow, preferences.voiceSelectionFlow) { tag, selection -> tag to selection }
+                .distinctUntilChanged()
+                .collectLatest { (tag, selection) ->
+                    speaker.setVoiceSelection(selection)
+                    // An engine that did not start is tried again by the speaker: look again for a while
+                    repeat(VOICE_STATUS_TRIES) {
+                        val status = suspendCancellableCoroutine { c ->
+                            speaker.whenReady { if (c.isActive) c.resume(speaker.voiceStatus(NavLanguage.fromTag(tag))) }
+                        }
+                        withContext(Dispatchers.IO) {
+                            AtomicFiles.write(File(context.noBackupFilesDir, VoiceStatus.FILE_NAME), status.text(System.currentTimeMillis() / 1000))
+                        }
+                        if (status.verdict != VoiceStatus.Verdict.NO_ENGINE) return@collectLatest
+                        delay(VOICE_STATUS_RETRY_MS)
+                    }
+                }
         }
         // The mute button of the navigation screen: prompts are dropped while muted, a running one is cut
         com.smsoft.carnavigationhelper.nav.VoiceMute.onMute { speaker.stop() }
