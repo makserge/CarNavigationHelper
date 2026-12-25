@@ -41,6 +41,7 @@ internal class SpectrumView(context: Context, source: PcmSource) : View(context)
     private var visible = false
     private var scheduled = false
     private var lastNanos = -1L
+    private val pacer = FramePacer(FRAME_NANOS)
     private var observedLifecycle: Lifecycle? = null
 
     private val frameCallback = Choreographer.FrameCallback { nanos -> onFrame(nanos) }
@@ -99,6 +100,12 @@ internal class SpectrumView(context: Context, source: PcmSource) : View(context)
 
     private fun onFrame(nanos: Long) {
         if (!scheduled) return
+        // lastNanos < 0: the first frame after a start or an idle pause is drawn at once
+        if (lastNanos < 0) pacer.reset()
+        if (!pacer.due(nanos)) {
+            choreographer.postFrameCallback(frameCallback)
+            return
+        }
         val dt = if (lastNanos < 0) 0f else minOf(0.1f, (nanos - lastNanos) / 1e9f)
         lastNanos = nanos
         val density = resources.displayMetrics.density
@@ -160,5 +167,6 @@ internal class SpectrumView(context: Context, source: PcmSource) : View(context)
 
     private companion object {
         const val POLL_MS = 250L
+        const val FRAME_NANOS = 40_000_000L // 25 fps
     }
 }

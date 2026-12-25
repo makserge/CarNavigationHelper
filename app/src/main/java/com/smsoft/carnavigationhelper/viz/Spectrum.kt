@@ -2,6 +2,8 @@
 // bands, MIDI note tuning); no third-party code.
 package com.smsoft.carnavigationhelper.viz
 
+import kotlin.math.pow
+
 /**
  * Band levels and peak markers of the music, advanced once per drawn frame. Not thread safe (UI thread only).
  * The arrays may be replaced when [count] changes, so read them fresh every frame.
@@ -26,6 +28,7 @@ class Spectrum(private val source: PcmSource) {
         val rate = source.read(samples, FFT_SIZE)
         playing = rate > 0
         if (!playing) samples.fill(0f)
+        analyser.smoothingTimeConstant = smoothingFor(dt)
         if (playing && rate != table.sampleRate) rebuild(rate)
         analyser.getFloatFrequencyData(samples, db)
         for (i in 0 until count) {
@@ -61,11 +64,19 @@ class Spectrum(private val source: PcmSource) {
     companion object {
         const val FFT_SIZE = 8192
         const val SMOOTHING = 0.7f
+        const val SMOOTHING_FPS = 60f
         const val MIN_DB = -85f
         const val MAX_DB = -25f
         const val HOLD_SECONDS = 0.5f
         const val GRAVITY_DP = 3800f
         const val IDLE_LEVEL = 0.002f
+
+        /**
+         * The analyser smooths once per call. SMOOTHING is the value for a frame of 1/60 s; this keeps the bars
+         * as quick in time at any frame rate.
+         */
+        internal fun smoothingFor(dt: Float): Float =
+            if (dt > 0f) SMOOTHING.toDouble().pow(dt * SMOOTHING_FPS.toDouble()).toFloat() else SMOOTHING
 
         /** dB to 0..1 over the MIN_DB .. MAX_DB range; NaN and -infinity give 0. */
         internal fun levelToUnit(d: Float): Float {

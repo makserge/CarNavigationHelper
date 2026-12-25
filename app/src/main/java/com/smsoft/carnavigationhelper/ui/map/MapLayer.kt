@@ -241,7 +241,8 @@ fun MapLayer(
 
     val mapView = remember {
         MapLibre.getInstance(context)
-        MapView(context)
+        // The car display gets about 30 fps from the encoder, more frames only take CPU from the other views
+        MapView(context).apply { setMaximumFps(MAP_MAX_FPS) }
     }
     // 10y: diagnostics for the label flashing hunt (counters, one summary per 10 s; see MapDiag)
     val diag = remember { MapDiag.get(context) }
@@ -1009,6 +1010,7 @@ class MapController {
     var recenter: () -> Unit = {}
 }
 
+private const val MAP_MAX_FPS = 30
 private const val ROUTE_SOURCE = "route-source"
 private const val ROUTE_LAYER = "route-layer"
 // The part of the route line at the car (see RouteLineSplit); ROUTE_SOURCE is the rest of the route
