@@ -10,7 +10,9 @@ import com.smsoft.carnavigationhelper.service.ContentServerService
 import com.smsoft.carnavigationhelper.module.dataStore
 import com.smsoft.carnavigationhelper.repository.UserPreferencesRepository
 import com.smsoft.carnavigationhelper.repository.privateDataStore
+import com.smsoft.carnavigationhelper.trips.TripUploadEntryPoint
 import com.smsoft.carnavigationhelper.vehicle.AppForeground
+import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.android.HiltAndroidApp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -47,8 +49,17 @@ class CarNavigationHelperApplication : Application() {
         usbWatcher.start()
         // A process started in the background (for example by the hourly sync) is not allowed to start the server
         // (Android 12+). Whenever the app comes to the foreground it tries again, and there Android allows it
+        var tripUploadKicked = false
         registerActivityLifecycleCallbacks(OnActivityStarted(onStopped = { AppForeground.onActivityStopped() }) {
             AppForeground.onActivityStarted()
+            // Trips still waiting go now, once per process. Here and not in onCreate: WorkManager starts the process for its
+            // own retries, and a replace there would reset their backoff every time
+            if (!tripUploadKicked) {
+                tripUploadKicked = true
+                CoroutineScope(Dispatchers.IO).launch {
+                    com.smsoft.carnavigationhelper.trips.TripUploadScheduler.uploadSoon(this@CarNavigationHelperApplication)
+                }
+            }
             CoroutineScope(Dispatchers.IO).launch { haRegionsSync.run() }
             // A routing extract of 4 GiB or more is routed from a tile folder (a precaution, see RoutingTileDir): make it early
             CoroutineScope(Dispatchers.IO).launch {
@@ -68,6 +79,18 @@ class CarNavigationHelperApplication : Application() {
                 CoroutineScope(Dispatchers.IO).launch { startServerIfWanted() }
             }
         })
+        // A new address, token or upload switch: the waiting trips go at once
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                EntryPointAccessors.fromApplication(this@CarNavigationHelperApplication, TripUploadEntryPoint::class.java)
+                    .tripUploadService()
+                    .uploadOnSettingsChange {
+                        com.smsoft.carnavigationhelper.trips.TripUploadScheduler.uploadSoon(this@CarNavigationHelperApplication)
+                    }
+            } catch (e: IOException) {
+                android.util.Log.w("CarNav", "trip upload trigger stopped", e)
+            }
+        }
         // Re-arms the automatic sync after an update (new network rule) or a restart
         CoroutineScope(Dispatchers.IO).launch {
             val enabled = dataStore.data.first()[UserPreferencesRepository.SYNC_AUTO] ?: false

@@ -4,6 +4,7 @@ import com.smsoft.carnavigationhelper.nav.LocationFix
 import com.smsoft.carnavigationhelper.nav.RoutePoint
 import com.smsoft.carnavigationhelper.vehicle.AdapterChoice
 import com.smsoft.carnavigationhelper.vehicle.AdapterStatus
+import com.smsoft.carnavigationhelper.vehicle.CarState
 import com.smsoft.carnavigationhelper.vehicle.CellBlockState
 import com.smsoft.carnavigationhelper.vehicle.ControlCommand
 import com.smsoft.carnavigationhelper.vehicle.DeviceInfo
@@ -19,6 +20,8 @@ import com.smsoft.carnavigationhelper.vehicle.VehicleLink
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import kotlinx.coroutines.cancel
@@ -280,6 +283,58 @@ class VehicleTripEnergySourceTest {
         source.snapshot()
         now += VehicleTripEnergySource.MAX_ESTIMATE_AGE_MS + 1
         assertNull(source.endSnapshot())
+    }
+
+    private fun carState(state: CarState, flags: Int = 0) {
+        link.status.value = AdapterStatus(0, 0, state.value, flags, 12_000, 0, 0, 0, 0)
+    }
+
+    @Test
+    fun chargingFromTheChargeStateSignal() {
+        putAll()
+        assertFalse(source.snapshot()!!.charging)
+        for (state in listOf(2.0, 3.0)) {
+            put(sig(SignalIds.CHARGE_STATE, state))
+            assertTrue(source.snapshot()!!.charging)
+        }
+        put(sig(SignalIds.CHARGE_STATE, 1.0))
+        assertFalse(source.snapshot()!!.charging)
+        put(sig(SignalIds.CHARGE_STATE, 2.0, mockFrame = true))
+        assertFalse(source.snapshot()!!.charging)
+        put(sig(SignalIds.CHARGE_STATE, 2.0))
+        now += 600_000
+        assertNull(source.snapshot())
+    }
+
+    @Test
+    fun chargingFromTheCarStateOfALiveRealLink() {
+        carState(CarState.CHARGING_DC)
+        assertTrue(source.snapshot()!!.charging)
+        carState(CarState.CHARGING_AC)
+        assertTrue(source.endSnapshot()!!.charging)
+        carState(CarState.CHARGING_AC, flags = AdapterStatus.FLAG_MOCK)
+        assertNull(source.snapshot())
+        carState(CarState.CHARGING_AC)
+        link.connectionState.value = LinkState.DISCONNECTED
+        assertNull(source.snapshot())
+    }
+
+    @Test
+    fun aTripWithChargingHasNoEnergy() {
+        putAll(soc = 40.0, outWh = 10_000.0, inWh = 2_000.0)
+        val r = TripRecorder(energy = source)
+        r.begin()
+        drive(r, 0, 100)
+        carState(CarState.CHARGING_DC)
+        drive(r, 101, 120)
+        carState(CarState.READY_DRIVING)
+        drive(r, 121, 200)
+        putAll(soc = 70.0, outWh = 11_000.0, inWh = 22_000.0)
+        val trip = r.finish()!!
+        assertNull(trip.energyKwh)
+        assertNull(trip.avgConsumptionKwhPer100Km)
+        assertEquals(40.0, trip.socStart!!, 1e-9)
+        assertEquals(70.0, trip.socEnd!!, 1e-9)
     }
 
     @Test

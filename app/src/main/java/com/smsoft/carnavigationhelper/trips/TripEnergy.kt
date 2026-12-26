@@ -14,6 +14,8 @@ data class EnergySnapshot(
     val batteryKwh: Double? = null,
     /** Null = every value is live. Else the SOC / odometer are the last known ones and this is the age of the oldest of them. */
     val estimatedAgeMs: Long? = null,
+    /** The car is charging right now (live, real data only). */
+    val charging: Boolean = false,
 )
 
 /** Source of vehicle data for trips. The vehicle data feature plugs in here later. */

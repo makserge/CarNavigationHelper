@@ -1,7 +1,10 @@
 package com.smsoft.carnavigationhelper.trips
 
 import com.smsoft.carnavigationhelper.vehicle.AdapterChoice
+import com.smsoft.carnavigationhelper.vehicle.CarState
+import com.smsoft.carnavigationhelper.vehicle.ChargeState
 import com.smsoft.carnavigationhelper.vehicle.Freshness
+import com.smsoft.carnavigationhelper.vehicle.LinkState
 import com.smsoft.carnavigationhelper.vehicle.SignalIds
 import com.smsoft.carnavigationhelper.vehicle.SignalState
 import com.smsoft.carnavigationhelper.vehicle.VehicleClock
@@ -84,14 +87,25 @@ class VehicleTripEnergySource(
         val inn = live(SignalIds.ENERGY_IN_TOTAL)?.takeIf { it >= 0.0 }
         val counter = if (out != null && inn != null) (out - inn) / 1000.0 else null // Wh -> kWh
         val capacity = batteryKwh().takeIf { it in 10.0..200.0 }
-        if (soc == null && odo == null && temp == null && counter == null) return null
+        val charging = isCharging(live(SignalIds.CHARGE_STATE))
+        if (soc == null && odo == null && temp == null && counter == null && !charging) return null
         return EnergySnapshot(
             socPercent = soc,
             odometerKm = odo,
             energyCounterKwh = counter,
             outsideTempC = temp,
             batteryKwh = capacity,
+            charging = charging,
         )
+    }
+
+    // CHARGE_STATE, or the adapter's car state while the link is up (the real car may have no source for the signal)
+    private fun isCharging(chargeState: Double?): Boolean {
+        val state = chargeState?.let { ChargeState.fromValue(it.toInt()) }
+        if (state == ChargeState.AC || state == ChargeState.DC) return true
+        if (link.connectionState.value != LinkState.CONNECTED) return false
+        val car = link.status.value?.takeIf { !it.mock }?.carState
+        return car == CarState.CHARGING_AC || car == CarState.CHARGING_DC
     }
 
     companion object {

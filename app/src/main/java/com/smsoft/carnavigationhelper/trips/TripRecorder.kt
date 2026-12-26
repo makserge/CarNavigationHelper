@@ -75,6 +75,8 @@ internal data class OpenTrip(
     val odometerStart: Double? = null,
     val counterStart: Double? = null,
     val tempStart: Double? = null,
+    /** The car was charged during the trip: the energy of the trip can not be told. */
+    val charged: Boolean = false,
 )
 
 /**
@@ -100,6 +102,12 @@ class TripRecorder(
     private var lastJournalMs = 0L
     private val kept = ArrayList<RoutePoint>()
     private var startEnergy: EnergySnapshot? = null
+    private var charged = false
+    private var lastSampleMs: Long? = null
+
+    // The SOC a later rise is measured from, with the odometer and GPS distance at that moment
+    private class SocMark(val soc: Double, val odometerKm: Double?, val distanceM: Double)
+    private var socMark: SocMark? = null
 
     val isRecording: Boolean get() = active
 
@@ -115,11 +123,17 @@ class TripRecorder(
         jumps = 0
         lastJournalMs = 0L
         kept.clear()
-        startEnergy = energy.snapshot()
+        charged = false
+        lastSampleMs = null
+        socMark = null
+        startEnergy = startValues()
+        startEnergy?.let { checkCharging(it) }
     }
 
     fun onFix(fix: LocationFix) {
         if (!active) return
+        // Before the filters below: the car stands still while it charges
+        sampleCharging(fix.timeMs)
         val acc = fix.accuracyM
         if (acc != null && acc > MAX_ACCURACY_M) return
         val p = fix.point
@@ -132,10 +146,10 @@ class TripRecorder(
             lastJournalMs = fix.timeMs
             kept += p
             // The car link may have come up after begin(): take the start values at the first fix (null keeps earlier ones)
-            energy.snapshot()?.let { startEnergy = it }
+            startValues()?.let { startEnergy = it }
             return
         }
-        if (startEnergy == null && fix.timeMs - startMs <= START_SNAPSHOT_RETRY_MS) startEnergy = energy.snapshot()
+        if (startEnergy == null && fix.timeMs - startMs <= START_SNAPSHOT_RETRY_MS) startEnergy = startValues()
         val dt = (fix.timeMs - lastMs) / 1000.0
         if (dt <= 0.0) return
         val d = last.distanceTo(p)
@@ -166,8 +180,10 @@ class TripRecorder(
     fun finish(): Trip? {
         if (!active) return null
         active = false
+        val end = energy.endSnapshot()
+        end?.let { checkCharging(it) }
         val open = snapshotOpen()
-        val trip = open?.let { buildTrip(it, energy.endSnapshot(), vehicle) }
+        val trip = open?.let { buildTrip(it, end, vehicle) }
         if (trip == null) {
             // Nothing to keep (too short or no fix): the journal is not needed
             journal?.clear()
@@ -178,13 +194,46 @@ class TripRecorder(
         return trip
     }
 
+    // A snapshot that only says "charging" has nothing to start a trip with
+    private fun startValues(): EnergySnapshot? = energy.snapshot()?.takeIf {
+        it.socPercent != null || it.odometerKm != null || it.energyCounterKwh != null || it.outsideTempC != null
+    }
+
+    private fun sampleCharging(timeMs: Long) {
+        val last = lastSampleMs
+        if (charged || (last != null && timeMs - last < CHARGE_SAMPLE_MS)) return
+        lastSampleMs = timeMs
+        val s = energy.snapshot() ?: return
+        checkCharging(s)
+        // Journaled at once: a car that stands at the charger brings no fix that would write it
+        if (charged) writeJournal()
+    }
+
+    // Latches [charged]: the car says it is charging, or the SOC rose while the car (almost) stood. The rise is counted
+    // from the lowest SOC seen at this place, so a slow charge adds up over many samples. Regeneration on a descent
+    // comes with distance, which moves the mark
+    private fun checkCharging(s: EnergySnapshot) {
+        if (s.charging) charged = true
+        val soc = s.socPercent?.takeIf { it in 0.0..100.0 } ?: return
+        val mark = socMark
+        val odo = s.odometerKm
+        val moved = mark != null &&
+            if (mark.odometerKm != null && odo != null) odo - mark.odometerKm > CHARGE_MAX_MOVE_KM
+            else distanceM - mark.distanceM > CHARGE_MAX_MOVE_KM * 1000
+        if (mark == null || moved || soc < mark.soc) {
+            socMark = SocMark(soc, odo, distanceM)
+        } else if (soc - mark.soc >= CHARGE_SOC_RISE) {
+            charged = true
+        }
+    }
+
     private fun snapshotOpen(): OpenTrip? {
         val start0 = startPoint ?: return null
         val end0 = lastPoint ?: return null
         val b = startEnergy
         return OpenTrip(
             id, startMs, lastMs, start0.lat, start0.lon, end0.lat, end0.lon, distanceM,
-            encodeShape(kept, end0), b?.socPercent, b?.odometerKm, b?.energyCounterKwh, b?.outsideTempC,
+            encodeShape(kept, end0), b?.socPercent, b?.odometerKm, b?.energyCounterKwh, b?.outsideTempC, charged,
         )
     }
 
@@ -205,6 +254,9 @@ class TripRecorder(
         const val MIN_DISTANCE_M = 300.0
         const val MIN_DURATION_S = 60L
         const val START_SNAPSHOT_RETRY_MS = 30_000L
+        const val CHARGE_SAMPLE_MS = 10_000L
+        const val CHARGE_SOC_RISE = 2.0
+        const val CHARGE_MAX_MOVE_KM = 1.0
 
         private val JSON = Json { ignoreUnknownKeys = true }
 
@@ -252,7 +304,8 @@ class TripRecorder(
             val counterKwh = if (open.counterStart != null && endCounter != null) {
                 (endCounter - open.counterStart).takeIf { it in -100.0..1000.0 }
             } else null
-            val energyKwh = counterKwh ?: socEnergy(open.socStart, end)
+            // After charging neither the counter nor the SOC difference is what the drive used
+            val energyKwh = if (open.charged) null else counterKwh ?: socEnergy(open.socStart, end)
             val consumption = energyKwh?.let { it / (distance / 1000.0) * 100.0 }?.takeIf { it in -200.0..1000.0 }
             val temps = listOfNotNull(open.tempStart, end?.outsideTempC).filter { it in -90.0..70.0 }
             return Trip(

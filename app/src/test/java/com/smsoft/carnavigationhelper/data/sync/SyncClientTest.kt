@@ -87,6 +87,31 @@ class SyncClientTest {
         }
     }
 
+    private fun cyrillicListing(count: Int): String = (0 until count).joinToString(",", "[", "]") {
+        """{"name":"Музыка/Кино/Группа крови/$it Спокойная ночь и ещё длинное название песни.mp3","size":$it,"mtime":5}"""
+    }
+
+    @Test
+    fun aListingAbove5MbIsRead() {
+        server.listing = cyrillicListing(40_000)
+        assertTrue(server.listing.toByteArray(Charsets.UTF_8).size > 6_000_000)
+        val files = client().listFiles()
+        assertEquals(40_000, files.size)
+        assertEquals("Музыка/Кино/Группа крови/39999 Спокойная ночь и ещё длинное название песни.mp3", files.last().name)
+    }
+
+    @Test
+    fun aListingOverTheCapIsABadAnswer() {
+        server.listing = cyrillicListing(100)
+        try {
+            SyncClient(server.base, "secret-token", config = config, maxListingBytes = 1_000).listFiles()
+            fail("expected a failure")
+        } catch (e: SyncException) {
+            assertEquals(SyncFailure.BAD_ANSWER, e.reason)
+            assertFalse(e.retryable)
+        }
+    }
+
     @Test
     fun aBusyAnswerIsAskedAgainAndTheControllerIsToldEachTime() {
         // M2: one 503 (the add-on's stream budget) is not the end of the run

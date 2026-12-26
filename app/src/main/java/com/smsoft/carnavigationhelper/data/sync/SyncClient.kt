@@ -18,11 +18,15 @@ import com.smsoft.carnavigationhelper.data.transfer.TransferConfig
 import com.smsoft.carnavigationhelper.data.transfer.TransferHttp
 import com.smsoft.carnavigationhelper.data.transfer.TransferLog
 import kotlinx.coroutines.CancellationException
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.decodeFromStream
 import java.io.File
+import java.io.FilterInputStream
 import java.io.IOException
+import java.io.InputStream
 import java.io.OutputStream
 import java.net.URLEncoder
 import java.security.MessageDigest
@@ -38,6 +42,8 @@ class SyncClient(
     token: String,
     private val signals: SignalSource = NoSignals,
     val config: TransferConfig = MUSIC_CONFIG,
+    // Largest music list that is read (a big library passes the 5 MB of BoundedRead). Lower only in tests
+    private val maxListingBytes: Long = MAX_LISTING_BYTES,
 ) {
     private val base = baseUrl.trim().trimEnd('/')
     private val json = Json { ignoreUnknownKeys = true }
@@ -55,19 +61,39 @@ class SyncClient(
     var serverMaxStreams: Int? = null
         private set
 
+    @OptIn(ExperimentalSerializationApi::class)
     fun listFiles(): List<RemoteFile> {
         val reply = http.get("$base/api/v1/files")
         reply.use { r ->
             checkStatus(r.code, r)
             r.maxStreams?.let { serverMaxStreams = it }
+            // Decoded from the stream (the text is never held whole). An IOException of the network stays one (retry later)
+            val body = CappedInputStream(r.input, maxListingBytes)
             try {
-                val text = com.smsoft.carnavigationhelper.data.BoundedRead.textOrNull(r.input)
-                    ?: throw SyncException(SyncFailure.BAD_ANSWER, retryable = false)
+                val files = json.decodeFromStream(ListSerializer(RemoteFile.serializer()), body)
                 r.bodyConsumed = true
-                return json.decodeFromString(ListSerializer(RemoteFile.serializer()), text)
+                return files
+            } catch (_: ListingTooLarge) {
+                throw SyncException(SyncFailure.BAD_ANSWER, retryable = false)
             } catch (_: SerializationException) {
                 throw SyncException(SyncFailure.BAD_ANSWER, retryable = false)
             }
+        }
+    }
+
+    private class ListingTooLarge : IOException("The list is too large")
+
+    // Counts what is read and fails as soon as there is more than max
+    private class CappedInputStream(input: InputStream, private val max: Long) : FilterInputStream(input) {
+        private var count = 0L
+
+        override fun read(): Int = super.read().also { if (it >= 0) add(1) }
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int = super.read(b, off, len).also { if (it > 0) add(it) }
+
+        private fun add(n: Int) {
+            count += n
+            if (count > max) throw ListingTooLarge()
         }
     }
 
@@ -279,6 +305,8 @@ class SyncClient(
     companion object {
         // Times a file is asked for again after a 503 (the add-on's stream budget) before it counts as a server problem
         const val BUSY_RETRIES = 3
+
+        const val MAX_LISTING_BYTES = 32L * 1024 * 1024
 
         // The pause after a 503: what Retry-After says (the add-on says 2), between 0 and 5 seconds, 2 when it says nothing
         fun busyWaitMs(retryAfterSeconds: Int?): Long = (retryAfterSeconds ?: 2).coerceIn(0, 5) * 1000L

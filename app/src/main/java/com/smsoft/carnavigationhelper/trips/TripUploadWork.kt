@@ -24,15 +24,21 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
 
 /** Small settings of the trip feature (own file, so the shared preferences stay untouched). */
-class TripSettings(context: Context) {
-    private val appContext: Context = context.applicationContext ?: context
-    private val prefs: SharedPreferences = context.getSharedPreferences("trips", Context.MODE_PRIVATE)
+class TripSettings(private val prefs: SharedPreferences, private val onTrackSwitchedOn: () -> Unit) {
+    constructor(context: Context) : this(
+        context.getSharedPreferences("trips", Context.MODE_PRIVATE),
+        (context.applicationContext ?: context).let { app -> { TripUploadScheduler.uploadSoon(app) } },
+    )
+
     private val mutableEnabled = MutableStateFlow(prefs.getBoolean(KEY_ENABLED, true))
     private val mutableLastUpload = MutableStateFlow(prefs.getLong(KEY_LAST_UPLOAD, 0L))
     private val mutableIncludeTrack = MutableStateFlow(prefs.getBoolean(KEY_INCLUDE_TRACK, true))
@@ -57,7 +63,7 @@ class TripSettings(context: Context) {
         val was = mutableIncludeTrack.value
         mutableIncludeTrack.value = include
         // Switched on: the tracks of the trips sent without them (kept in the queue) go at the next chance
-        if (include && !was) runCatching { TripUploadScheduler.uploadSoon(appContext) }
+        if (include && !was) runCatching { onTrackSwitchedOn() }
     }
 
     fun setLastUpload(ms: Long) {
@@ -80,9 +86,14 @@ class TripUploadService(
     private val tokenFlow: Flow<String>,
     private val apiFactory: (String, String) -> TripApi = { url, token -> HttpTripApi(url, token) },
     private val now: () -> Long = System::currentTimeMillis,
+    private val log: (String) -> Unit = { Log.w("TripUpload", it) },
 ) {
     /** True when the add-on address and token are set. */
     suspend fun configured(): Boolean = urlFlow.first().isNotBlank() && tokenFlow.first().isNotBlank()
+
+    /** Calls [upload] after each later change of the address, token or switch that leaves the upload ready. Never returns. */
+    suspend fun uploadOnSettingsChange(upload: () -> Unit) =
+        collectUploadTriggers(urlFlow, tokenFlow, settings.uploadEnabled, upload)
 
     // One run at a time: the periodic run, the run after a trip and the run on joining the home Wi-Fi may overlap
     private val mutex = kotlinx.coroutines.sync.Mutex()
@@ -91,15 +102,27 @@ class TripUploadService(
         withContext(Dispatchers.IO) {
             if (!settings.uploadEnabled.value || !configured()) return@withContext UploadReport(UploadOutcome.NOTHING_TO_DO)
             val api = apiFactory(urlFlow.first(), tokenFlow.first())
-            val report = TripUploader(store, api, log = { Log.w(TAG, it) }, includeTrack = settings.includeTrack.value).run()
+            val report = TripUploader(store, api, log = log, includeTrack = settings.includeTrack.value).run()
             if (report.uploaded > 0) settings.setLastUpload(now())
             report
         }
     }
+}
 
-    private companion object {
-        const val TAG = "TripUpload"
-    }
+/**
+ * [upload] after each change of the three values (not for the values found at the start) when the switch is on and the
+ * address and token are set.
+ */
+internal suspend fun collectUploadTriggers(
+    url: Flow<String>,
+    token: Flow<String>,
+    enabled: Flow<Boolean>,
+    upload: () -> Unit,
+) {
+    combine(url, token, enabled) { u, t, on -> Triple(u, t, on) }
+        .distinctUntilChanged()
+        .drop(1)
+        .collect { (u, t, on) -> if (on && u.isNotBlank() && t.isNotBlank()) upload() }
 }
 
 @EntryPoint
@@ -145,13 +168,14 @@ object TripUploadScheduler {
 
     private fun constraints() = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
 
-    /** Upload as soon as there is a network (after a trip finished). Retries with exponential backoff. */
+    /** Upload as soon as there is a network (after a trip, at app start, after a settings change). Retries with exponential
+     * backoff; replaces an earlier run of this kind, so a trip does not wait for the end of a long backoff. */
     fun uploadSoon(context: Context) {
         val request = OneTimeWorkRequestBuilder<TripUploadWorker>()
             .setConstraints(constraints())
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, BACKOFF_MINUTES, TimeUnit.MINUTES)
             .build()
-        WorkManager.getInstance(context).enqueueUniqueWork(NOW_WORK, ExistingWorkPolicy.APPEND_OR_REPLACE, request)
+        WorkManager.getInstance(context).enqueueUniqueWork(NOW_WORK, ExistingWorkPolicy.REPLACE, request)
     }
 
     private const val WIFI_WORK = "trip_upload_wifi"

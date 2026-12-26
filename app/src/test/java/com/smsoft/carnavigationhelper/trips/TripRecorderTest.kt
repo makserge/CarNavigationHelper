@@ -253,6 +253,86 @@ class TripRecorderTest {
         assertEquals(420L, trip.endEstimateAgeS)
     }
 
+    private fun assertNoEnergy(trip: Trip) {
+        assertNull(trip.energyKwh)
+        assertNull(trip.avgConsumptionKwhPer100Km)
+    }
+
+    @Test
+    fun chargingWhileStandingLeavesOutEnergyButKeepsSoc() {
+        val journal = MemoryJournal()
+        val energy = FakeEnergy(EnergySnapshot(socPercent = 40.0, energyCounterKwh = 100.0))
+        val r = TripRecorder(energy = energy, journal = journal)
+        r.begin()
+        for (s in 0..100) r.onFix(fix(s, s * 20.0))
+        energy.now = EnergySnapshot(socPercent = 39.0, energyCounterKwh = 101.0, charging = true)
+        // Standing (below MIN_STEP_M) with poor accuracy: both filtered, the sample still happens and is journaled
+        for (s in 101..130) r.onFix(fix(s, 2000.0, accuracy = 500f))
+        assertTrue(journal.text!!.contains("\"charged\":true"))
+        energy.now = EnergySnapshot(socPercent = 70.0, energyCounterKwh = 71.0)
+        for (s in 131..200) r.onFix(fix(s, 2000.0 + (s - 130) * 20.0))
+        val trip = r.finish()!!
+        assertNoEnergy(trip)
+        assertEquals(40.0, trip.socStart!!, 1e-9)
+        assertEquals(70.0, trip.socEnd!!, 1e-9)
+    }
+
+    @Test
+    fun aSlowSocRiseWhileStandingCountsAsCharging() {
+        val energy = FakeEnergy(EnergySnapshot(socPercent = 40.0, odometerKm = 1000.0, batteryKwh = 58.0))
+        val r = TripRecorder(energy = energy)
+        r.begin()
+        for (s in 0..100) r.onFix(fix(s, s * 20.0))
+        for (s in 101..200) {
+            energy.now = EnergySnapshot(socPercent = 40.0 + (s - 100) * 0.03, odometerKm = 1002.0, batteryKwh = 58.0)
+            r.onFix(fix(s, 2000.0))
+        }
+        energy.now = EnergySnapshot(socPercent = 38.0, odometerKm = 1005.0, batteryKwh = 58.0)
+        assertNoEnergy(r.finish()!!)
+    }
+
+    @Test
+    fun aSocRiseSeenOnlyAtTheEstimatedEndCountsAsCharging() {
+        val energy = FakeEnergy(EnergySnapshot(socPercent = 40.0, odometerKm = 1000.0, batteryKwh = 58.0))
+        val r = TripRecorder(energy = energy)
+        r.begin()
+        for (s in 0..100) r.onFix(fix(s, s * 20.0))
+        energy.now = EnergySnapshot(socPercent = 38.0, odometerKm = 1002.0, batteryKwh = 58.0)
+        for (s in 101..120) r.onFix(fix(s, 2000.0))
+        energy.now = null
+        energy.end = EnergySnapshot(socPercent = 60.0, odometerKm = 1002.0, batteryKwh = 58.0, estimatedAgeMs = 60_000L)
+        val trip = r.finish()!!
+        assertNoEnergy(trip)
+        assertEquals(60.0, trip.socEnd!!, 1e-9)
+        assertTrue(trip.endEstimated)
+    }
+
+    @Test
+    fun regenerationOnADescentIsNotCharging() {
+        val energy = FakeEnergy(EnergySnapshot(socPercent = 50.0, odometerKm = 1000.0, batteryKwh = 58.0))
+        val r = TripRecorder(energy = energy)
+        r.begin()
+        // 8 km downhill, 1 % of SOC gained per 2 km
+        for (s in 0..400) {
+            energy.now = EnergySnapshot(socPercent = 50.0 + s / 100, odometerKm = 1000.0 + s / 50, batteryKwh = 58.0)
+            r.onFix(fix(s, s * 20.0))
+        }
+        assertEquals(-4.0 / 100.0 * 58.0, r.finish()!!.energyKwh!!, 1e-9)
+    }
+
+    @Test
+    fun aRecoveredTripKeepsTheChargedFlagAndOldJournalsHaveNone() {
+        val journal = MemoryJournal()
+        val energy = FakeEnergy(EnergySnapshot(charging = true))
+        val r = TripRecorder(energy = energy, journal = journal)
+        r.begin()
+        for (s in 0..95) r.onFix(fix(s, s * 20.0))
+        assertTrue(journal.text!!.contains("\"charged\":true"))
+        assertNotNull(TripRecorder.recover(journal))
+        val old = """{"id":"a","startMs":0,"lastMs":1,"startLat":48.0,"startLon":10.0,"endLat":48.0,"endLon":10.0,"distanceM":1.0,"shape":null}"""
+        assertEquals(false, kotlinx.serialization.json.Json.decodeFromString(OpenTrip.serializer(), old).charged)
+    }
+
     @Test
     fun aLiveEndIsNotFlagged() {
         val energy = FakeEnergy(EnergySnapshot(socPercent = 80.0))
