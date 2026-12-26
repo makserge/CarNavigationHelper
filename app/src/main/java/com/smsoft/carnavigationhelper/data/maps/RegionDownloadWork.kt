@@ -288,6 +288,7 @@ class RegionDownloadWorker(context: Context, params: WorkerParameters) : Corouti
             if (cancelledByApp() && regionId !in RegionDownloadScheduler.replacing) {
                 val key = requestKey
                 if (key != null) entry.haRegionsRepository().setDeclined(regionId, key)
+                entry.haRegionsRepository().clearDownloadIntent(regionId)
                 // The cancel button of the notification does not pass the scheduler: the region leaves the queue here
                 withContext(NonCancellable) { RegionDownloadScheduler.finished(applicationContext, regionId) }
             }
@@ -340,7 +341,9 @@ class RegionDownloadWorker(context: Context, params: WorkerParameters) : Corouti
             var pass = 0
             while (true) {
                 val installed = RegionStore.installedKinds(dirs, pack)
-                val stale = RegionMerge.staleKinds(pack, installed, haRepo.installed(regionId), builtIn)
+                val stale = RegionMerge.staleKinds(
+                    pack, installed, haRepo.installed(regionId), builtIn, RegionStore.routingDisk(dirs, pack),
+                )
                 val startBytes = bytesHere(pack, dirs, stale)
                 holder.set(regionId, RegionDlState.Downloading(startBytes, pack.totalBytes))
                 TransferLog.install(applicationContext.getExternalFilesDir(null) ?: applicationContext.filesDir)
@@ -411,6 +414,7 @@ class RegionDownloadWorker(context: Context, params: WorkerParameters) : Corouti
                     for (file in pack.files) haRepo.recordInstalled(regionId, pack.version, file.kind, file.sha256)
                     haRepo.clearFailure(regionId)
                     haRepo.resetAttempts(regionId)
+                    haRepo.clearDownloadIntent(regionId)
                     holder.onEvent(regionId, PackDownloadState.Done)
                     notifyResult(failed = null)
                     return ListenableWorker.Result.success()

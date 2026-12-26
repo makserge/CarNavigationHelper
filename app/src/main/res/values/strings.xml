@@ -190,4 +190,8 @@
     <string name="start_problem_no_fix">No GPS position after 60 seconds. Check the location setting and the antenna view of the sky.</string>
     <string name="start_problem_elsewhere">You are neither at home nor at work, so no trip starts automatically.</string>
     <string name="start_problem_location_failed">Location is not available. Switch location on in the device settings.</string>
+    <string name="maps_chargers_title">Charger databases</string>
+    <string name="maps_chargers_update">Update available: %1$d files, %2$s</string>
+    <string name="maps_chargers_downloading">Downloading…</string>
+    <string name="maps_chargers_failed">Download failed</string>
 </resources>

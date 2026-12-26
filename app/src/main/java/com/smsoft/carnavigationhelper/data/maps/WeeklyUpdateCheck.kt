@@ -14,7 +14,9 @@ object WeeklyUpdateCheck {
 
     // The check goes out only when it is due and the network qualifies (unmetered; with the mobile setting any validated
     // network that is not roaming), the same rule as the install work. Without a network nothing is tried
-    fun shouldRun(nowMs: Long, lastMs: Long?, networkEligible: Boolean): Boolean = networkEligible && due(nowMs, lastMs)
+    // force ("Check now") skips the age check only, never the network rule
+    fun shouldRun(nowMs: Long, lastMs: Long?, networkEligible: Boolean, force: Boolean = false): Boolean =
+        networkEligible && (force || due(nowMs, lastMs))
 
     // The time is stored only when the add-on really answered, so an unreachable add-on is asked again at the next start
     fun timeToStore(nowMs: Long, reachable: Boolean): Long? = if (reachable) nowMs else null

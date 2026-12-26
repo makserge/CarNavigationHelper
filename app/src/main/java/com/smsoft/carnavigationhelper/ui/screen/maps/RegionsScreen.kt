@@ -59,6 +59,8 @@ import com.smsoft.carnavigationhelper.ui.composable.SettingsHeader
 import com.smsoft.carnavigationhelper.ui.composable.SettingsTone
 import com.smsoft.carnavigationhelper.ui.composable.StatusLine
 import com.smsoft.carnavigationhelper.ui.composable.SwitchRow
+import com.smsoft.carnavigationhelper.data.maps.ResourceDownloadState
+import com.smsoft.carnavigationhelper.data.maps.ResourcePending
 import com.smsoft.carnavigationhelper.ui.composable.SyncProgressBlock
 import com.smsoft.carnavigationhelper.ui.composable.ThickProgressBar
 import com.smsoft.carnavigationhelper.ui.screen.usb.UsbImportRow
@@ -96,6 +98,9 @@ fun RegionsContent(modifier: Modifier = Modifier, onOpenSync: () -> Unit = {}, o
             onCheck = { viewModel.checkNow() },
             onOpenSync = onOpenSync,
         )
+        val chargers by viewModel.chargerUpdate.collectAsStateWithLifecycle()
+        val chargerDownload by viewModel.chargerDownload.collectAsStateWithLifecycle()
+        chargers?.let { ChargerUpdateRow(it, chargerDownload, onDownload = { viewModel.downloadChargers() }) }
         SettingsHeader(stringResource(R.string.maps_downloads_title))
         ServerField(
             storedValue = state.serverUrl,
@@ -185,6 +190,29 @@ fun RegionsContent(modifier: Modifier = Modifier, onOpenSync: () -> Unit = {}, o
                 }
             },
         )
+    }
+}
+
+// Newer charger databases on the add-on: downloaded only with this button
+@Composable
+private fun ChargerUpdateRow(pending: ResourcePending, state: ResourceDownloadState, onDownload: () -> Unit) {
+    Column(Modifier.fillMaxWidth()) {
+        SettingsHeader(stringResource(R.string.maps_chargers_title))
+        SettingsDescription(stringResource(R.string.maps_chargers_update, pending.count, formatBytes(pending.bytes)), maxLines = 3)
+        when (state) {
+            ResourceDownloadState.DOWNLOADING -> StatusLine(stringResource(R.string.maps_chargers_downloading), SettingsTone.Neutral)
+            ResourceDownloadState.FAILED -> StatusLine(stringResource(R.string.maps_chargers_failed), SettingsTone.Error)
+            ResourceDownloadState.NEEDS_NETWORK -> StatusLine(stringResource(R.string.maps_dl_waiting_wifi), SettingsTone.Notice)
+            ResourceDownloadState.IDLE -> Unit
+        }
+        ActionButtons {
+            SettingsButton(
+                text = stringResource(R.string.maps_ha_update),
+                onClick = onDownload,
+                primary = true,
+                enabled = state != ResourceDownloadState.DOWNLOADING,
+            )
+        }
     }
 }
 
@@ -345,7 +373,11 @@ private fun RegionRow(
                 if (status != PackStatus.COMPLETE) {
                     SettingsButton(
                         text = stringResource(
-                            if (status == PackStatus.PARTIAL) R.string.maps_complete else R.string.maps_download
+                            when {
+                                item.updateAvailable -> R.string.maps_ha_update
+                                status == PackStatus.PARTIAL -> R.string.maps_complete
+                                else -> R.string.maps_download
+                            }
                         ),
                         onClick = onDownload,
                         primary = true,

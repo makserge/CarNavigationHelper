@@ -81,17 +81,25 @@ object RegionMerge {
     }
 
     // Installed files whose content differs from the catalogue. The SHA-256 of the install is known from the
-    // install record, or, for files that were installed before, from the built-in catalogue. Unknown: not stale
+    // install record, or, for files that were installed before, from the built-in catalogue. Unknown: not stale.
+    // A shared routing file is renamed when its content changes: with only an older file of the group on the disk the
+    // recorded hash decides. A file there under a name that carries the catalogue's hash (another region of the group
+    // fetched it) is current
     fun staleKinds(
         pack: RegionPack,
         installedKinds: Set<RegionFileKind>,
         info: InstalledInfo?,
         builtIn: RegionPack?,
+        routing: RoutingDisk = RoutingDisk.NONE,
     ): Set<RegionFileKind> = pack.files.filter { file ->
-        file.kind in installedKinds && run {
-            val known = info?.shas?.get(file.kind) ?: builtIn?.file(file.kind)?.sha256
-            known != null && !known.equals(file.sha256, ignoreCase = true)
+        val isRouting = file.kind == RegionFileKind.ROUTING
+        val known = when {
+            isRouting && routing == RoutingDisk.OLDER -> info?.shas?.get(file.kind)
+            file.kind !in installedKinds -> null
+            isRouting && routing == RoutingDisk.EXACT && RegionStore.nameCarriesSha(file) -> null
+            else -> info?.shas?.get(file.kind) ?: builtIn?.file(file.kind)?.sha256
         }
+        known != null && !known.equals(file.sha256, ignoreCase = true)
     }.map { it.kind }.toSet()
 
     // An update is offered when an installed file differs by hash, or (no hash of any installed file known) when
@@ -101,14 +109,32 @@ object RegionMerge {
         installedKinds: Set<RegionFileKind>,
         info: InstalledInfo?,
         builtIn: RegionPack?,
+        routing: RoutingDisk = RoutingDisk.NONE,
     ): Boolean {
+        if (staleKinds(pack, installedKinds, info, builtIn, routing).isNotEmpty()) return true
         if (installedKinds.isEmpty()) return false
-        if (staleKinds(pack, installedKinds, info, builtIn).isNotEmpty()) return true
         val anyHashKnown = pack.files.any { f ->
             f.kind in installedKinds && (info?.shas?.get(f.kind) ?: builtIn?.file(f.kind)?.sha256) != null
         }
-        return !anyHashKnown && info != null && info.version.isNotBlank() &&
-            pack.version.isNotBlank() && info.version != pack.version
+        return !anyHashKnown && versionDiffers(pack, info)
+    }
+
+    private fun versionDiffers(pack: RegionPack, info: InstalledInfo?): Boolean =
+        info != null && info.version.isNotBlank() && pack.version.isNotBlank() && info.version != pack.version
+
+    // The region is on the device (the routing file alone says nothing: it may be another region's) and what the
+    // catalogue offers is newer. Such a download is never started by the app itself
+    fun pendingUpdate(
+        pack: RegionPack,
+        installedKinds: Set<RegionFileKind>,
+        info: InstalledInfo?,
+        builtIn: RegionPack?,
+        routing: RoutingDisk = RoutingDisk.NONE,
+    ): Boolean {
+        val onDevice = installedKinds.any { it != RegionFileKind.ROUTING } ||
+            (info != null && (installedKinds.isNotEmpty() || routing == RoutingDisk.OLDER))
+        return onDevice &&
+            (updateAvailable(pack, installedKinds, info, builtIn, routing) || versionDiffers(pack, info))
     }
 }
 

@@ -38,6 +38,8 @@ object FileReferences {
         val installedKinds: Set<RegionFileKind>,
         // An install record exists (it was installed from the add-on)
         val hasRecord: Boolean = false,
+        // A download of it is queued or running
+        val busy: Boolean = false,
     )
 
     // Another region keeps [file] when it names the same file and counts as installed or wanted: it has an install
@@ -65,10 +67,84 @@ object FileReferences {
         }.map { it.pack.name }.distinct()
 }
 
+// What a removal (the owner's, or the user's Delete) still has to delete, and the old routing files of a group
+object RegionRemoval {
+    // Another region still needs routing files of the group: it is in the group and has an install record, is wanted,
+    // is downloading, or has files of its own on the device. The wide Central Europe file also serves regions that do
+    // not name its group
+    fun groupReferenced(group: String, ownerId: String, holders: Collection<FileReferences.Holder>): Boolean =
+        holders.any { h ->
+            h.pack.id != ownerId &&
+                (group == "centraleurope" || h.pack.routingGroup == group) &&
+                (
+                    h.hasRecord || h.busy || (h.pack.install && !h.pack.remove) ||
+                        h.installedKinds.any { it != RegionFileKind.ROUTING }
+                    )
+        }
+
+    // Routing files of the region's groups that nobody needs any more, as (name of the .tar, file or folder).
+    // unknownRecords: a region is installed that no catalogue lists now, so its group is not known: all stay
+    fun groupEntries(
+        dirs: KindDirs,
+        ownerId: String,
+        packs: List<RegionPack>,
+        holders: Collection<FileReferences.Holder>,
+        unknownRecords: Boolean,
+    ): List<Pair<String, File>> {
+        if (unknownRecords) return emptyList()
+        return packs.mapNotNull { it.routingGroup }.distinct()
+            .filter { !groupReferenced(it, ownerId, holders) }
+            .flatMap { RegionStore.groupRoutingEntries(dirs(RegionFileKind.ROUTING), it) }
+            .filter { (tar, _) ->
+                !FileReferences.isReferenced(RegionFile(RegionFileKind.ROUTING, tar, "", 0, ""), ownerId, holders)
+            }
+    }
+
+    // Unfinished and superseded files of the region that a removal deletes
+    fun leftovers(
+        dirs: KindDirs,
+        ownerId: String,
+        packs: List<RegionPack>,
+        holders: Collection<FileReferences.Holder>,
+        unknownRecords: Boolean = false,
+    ): List<File> {
+        val own = packs.flatMap { it.files }.filter { !FileReferences.isReferenced(it, ownerId, holders) }.flatMap { f ->
+            val dir = dirs(f.kind)
+            listOf(
+                RegionStore.partFile(dir, f.name),
+                RegionStore.partFile(dir, TransferNames.gzName(f.name)),
+                TransferNames.unpackFile(dir, f.name),
+            ).filter { it.exists() }
+        }
+        return (own + groupEntries(dirs, ownerId, packs, holders, unknownRecords).map { it.second }).distinct()
+    }
+
+    // Finished files of the region that a removal deletes
+    fun finished(
+        dirs: KindDirs,
+        ownerId: String,
+        packs: List<RegionPack>,
+        holders: Collection<FileReferences.Holder>,
+    ): List<File> = packs.flatMap { it.files }
+        .filter { !FileReferences.isReferenced(it, ownerId, holders) }
+        .map { File(dirs(it.kind), it.name) }
+        .filter { it.exists() }
+        .distinct()
+
+    fun deleteGroupEntries(entries: List<Pair<String, File>>) {
+        for ((_, f) in entries) if (f.isDirectory) f.deleteRecursively() else f.delete()
+        if (entries.isNotEmpty()) RegionStore.notifyChanged()
+    }
+}
+
 // "The user's delete or cancel wins until the request changes". The request is identified by the catalogue's
 // installRevision; an old add-on without revisions is identified by the pair (flag, catalogue version)
 object RequestRevision {
     // The key of the current install request of the pack
+    // What the user approved when he started an update: this version with these files
+    fun updateKey(pack: RegionPack): String =
+        pack.version + ":" + pack.files.joinToString(",") { it.kind.key + "=" + it.sha256.take(16).lowercase() }
+
     fun key(pack: RegionPack): String =
         if (pack.installRevision.isNotBlank()) "rev:" + pack.installRevision.trim() else "flag:" + pack.install + ":" + pack.version
 

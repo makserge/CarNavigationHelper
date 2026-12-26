@@ -804,6 +804,28 @@ class UserPreferencesRepository @Inject constructor(
         dataStore.edit { preferences -> preferences[RESOURCES_UPDATE_CHECK_MS] = ms }
     }
 
+    // Charger database files that wait for the user's download button, as "count:bytes" ("" = none)
+    private val RESOURCES_PENDING = stringPreferencesKey("resources_pending")
+
+    val resourcesPendingFlow: Flow<String> = preferencesFlow.map { preferences ->
+        preferences[RESOURCES_PENDING] ?: ""
+    }
+
+    suspend fun setResourcesPending(value: String) {
+        dataStore.edit { preferences -> preferences[RESOURCES_PENDING] = value }
+    }
+
+    // The first download of the charger databases was started and is not complete yet
+    private val RESOURCES_FIRST_UNFINISHED = booleanPreferencesKey("resources_first_unfinished")
+
+    val resourcesFirstUnfinishedFlow: Flow<Boolean> = preferencesFlow.map { preferences ->
+        preferences[RESOURCES_FIRST_UNFINISHED] ?: false
+    }
+
+    suspend fun setResourcesFirstUnfinished(value: Boolean) {
+        dataStore.edit { preferences -> preferences[RESOURCES_FIRST_UNFINISHED] = value }
+    }
+
     // ---- Voice choice: engine and voice per language ----
 
     private val VOICE_ENGINE = stringPreferencesKey("voice_engine")

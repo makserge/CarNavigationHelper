@@ -9,6 +9,7 @@ import android.os.Build
 import com.smsoft.carnavigationhelper.nav.NavigationController
 import com.smsoft.carnavigationhelper.nav.RoutingFiles
 import com.smsoft.carnavigationhelper.nav.ev.EvTripController
+import com.smsoft.carnavigationhelper.nav.ev.data.ChargerStore
 import com.smsoft.carnavigationhelper.repository.UserPreferencesRepository
 import com.smsoft.carnavigationhelper.service.NavigationServiceRules
 import dagger.Lazy
@@ -19,6 +20,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -47,7 +51,11 @@ class HaRegionsSync @Inject constructor(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mutex = Mutex()
+    // The weekly checks and the charger download, one at a time (not [mutex]: the checks call run(), which takes it)
+    private val checksMutex = Mutex()
     private val signal = Channel<Unit>(Channel.CONFLATED)
+    private val _resourceDownload = MutableStateFlow(ResourceDownloadState.IDLE)
+    val resourceDownload: StateFlow<ResourceDownloadState> = _resourceDownload.asStateFlow()
 
     @Volatile
     private var lastSentMs: Long? = null
@@ -73,21 +81,34 @@ class HaRegionsSync @Inject constructor(
         registerNetworkCallback()
         scope.launch {
             run()
-            // The weekly checks must never take the app down
-            try {
-                runWeeklyIfDue()
-                runResourcesIfDue()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-            }
+            runChecks()
+        }
+    }
+
+    // The "Check now" button
+    fun checkNow() {
+        scope.launch {
+            run(force = true)
+            runChecks(forceResources = true)
+        }
+    }
+
+    // Both weekly checks. The time of the last check is read inside the lock, so callers that come together check once
+    suspend fun runChecks(forceResources: Boolean = false) = checksMutex.withLock {
+        // The weekly checks must never take the app down
+        try {
+            runWeeklyIfDue()
+            runResourcesIfDue(forceResources)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
         }
     }
 
     // The weekly check of the downloaded regions (see WeeklyUpdateCheck): at most once a week, in the background, only on a
     // qualifying network. A forced catalogue check; act() then recounts the installed regions with a newer version
     // (the badge on the Regions screen). Nothing is downloaded by it
-    suspend fun runWeeklyIfDue() {
+    private suspend fun runWeeklyIfDue() {
         val now = System.currentTimeMillis()
         val last = preferences.regionsUpdateCheckMsFlow.first()
         if (!WeeklyUpdateCheck.shouldRun(now, last, networkEligible())) return
@@ -95,23 +116,79 @@ class HaRegionsSync @Inject constructor(
         WeeklyUpdateCheck.timeToStore(System.currentTimeMillis(), status.reachable)?.let { preferences.setRegionsUpdateCheckMs(it) }
     }
 
-    // The same weekly gate for the app's own data files (the charger databases): the add-on lists them, files that differ
-    // are downloaded, verified and replaced atomically (the old file stays on any failure). An add-on without the
-    // endpoint, or none configured, is not an error
-    suspend fun runResourcesIfDue() {
-        val url = preferences.syncUrlFlow.first()
-        val token = preferences.syncTokenFlow.first()
-        if (!HaConfig.isConfigured(url, token)) return
-        val base = HaConfig.base(url) ?: return
+    // The same weekly gate for the app's own data files (the charger databases): the add-on lists them. The first
+    // database is downloaded at once; files that differ later are only noted for the download button
+    private suspend fun runResourcesIfDue(force: Boolean) {
+        val (base, token) = addOn() ?: return
         val now = System.currentTimeMillis()
         val last = preferences.resourcesUpdateCheckMsFlow.first()
-        if (!WeeklyUpdateCheck.shouldRun(now, last, networkEligible())) return
+        if (!WeeklyUpdateCheck.shouldRun(now, last, networkEligible(), force)) return
+        val updater = resourceUpdater()
         val outcome = withContext(Dispatchers.IO) {
-            ResourceUpdater { com.smsoft.carnavigationhelper.nav.ev.data.ChargerStore.dir(context) }.run(base, token)
+            var result = updater.check(base, token)
+            val checked = result as? ResourceOutcome.Done
+            val hasDatabase = ChargerStore.files(ChargerStore.dir(context)).isNotEmpty()
+            if (checked != null && checked.pending.isNotEmpty() &&
+                ResourceRules.automatic(hasDatabase, preferences.resourcesFirstUnfinishedFlow.first())
+            ) {
+                preferences.setResourcesFirstUnfinished(true)
+                val downloaded = updater.download(base, token, checked)
+                if (downloaded.failed == 0) preferences.setResourcesFirstUnfinished(false)
+                result = downloaded
+            }
+            result
         }
-        // A failed download is tried again at the next start; "unreachable" is not counted as a check
-        val answered = outcome is ResourceOutcome.NoEndpoint || (outcome is ResourceOutcome.Done && outcome.failed == 0)
-        WeeklyUpdateCheck.timeToStore(System.currentTimeMillis(), answered)?.let { preferences.setResourcesUpdateCheckMs(it) }
+        storePending(outcome)
+        WeeklyUpdateCheck.timeToStore(System.currentTimeMillis(), ResourceRules.succeeded(outcome))
+            ?.let { preferences.setResourcesUpdateCheckMs(it) }
+    }
+
+    // The button of the charger databases
+    fun downloadResources() {
+        if (!_resourceDownload.compareAndSet(ResourceDownloadState.IDLE, ResourceDownloadState.DOWNLOADING) &&
+            !_resourceDownload.compareAndSet(ResourceDownloadState.FAILED, ResourceDownloadState.DOWNLOADING) &&
+            !_resourceDownload.compareAndSet(ResourceDownloadState.NEEDS_NETWORK, ResourceDownloadState.DOWNLOADING)
+        ) {
+            return
+        }
+        scope.launch {
+            var end = ResourceDownloadState.FAILED
+            try {
+                checksMutex.withLock {
+                    val (base, token) = addOn() ?: return@withLock
+                    if (!networkEligible()) {
+                        end = ResourceDownloadState.NEEDS_NETWORK
+                        return@withLock
+                    }
+                    val updater = resourceUpdater()
+                    val checked = updater.check(base, token) as? ResourceOutcome.Done ?: return@withLock
+                    val done = updater.download(base, token, checked)
+                    storePending(done)
+                    if (done.failed == 0) end = ResourceDownloadState.IDLE
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+            } finally {
+                _resourceDownload.value = end
+            }
+        }
+    }
+
+    private fun resourceUpdater() = ResourceUpdater { ChargerStore.dir(context) }
+
+    private suspend fun addOn(): Pair<String, String>? {
+        val url = preferences.syncUrlFlow.first()
+        val token = preferences.syncTokenFlow.first()
+        if (!HaConfig.isConfigured(url, token)) return null
+        return HaConfig.base(url)?.let { it to token }
+    }
+
+    // A check without a list says nothing: what was pending stays
+    private suspend fun storePending(outcome: ResourceOutcome) {
+        val done = outcome as? ResourceOutcome.Done ?: return
+        if (done.listed == 0) return
+        preferences.setResourcesPending(ResourcePending.of(done.pending)?.encode().orEmpty())
     }
 
     private suspend fun networkEligible(): Boolean = try {
@@ -149,6 +226,7 @@ class HaRegionsSync @Inject constructor(
                     if (now - lastNetworkRunMs < NETWORK_DEBOUNCE_MS) return@launch
                     lastNetworkRunMs = now
                     run()
+                    runChecks()
                 }
             }
 
@@ -222,10 +300,14 @@ class HaRegionsSync @Inject constructor(
 
     // Every region of both catalogues with what is on the device, for the "does another region still need this
     // file" decision
-    private fun holders(packs: List<RegionPack>, builtIn: List<RegionPack>, dirs: KindDirs): List<FileReferences.Holder> =
+    private fun holders(packs: List<RegionPack>, builtIn: List<RegionPack>, dirs: KindDirs, busy: Set<String>): List<FileReferences.Holder> =
         (packs + builtIn).map { pack ->
-            FileReferences.Holder(pack, RegionStore.installedKinds(dirs, pack), haRepo.installed(pack.id) != null)
+            FileReferences.Holder(pack, RegionStore.installedKinds(dirs, pack), haRepo.installed(pack.id) != null, pack.id in busy)
         }
+
+    // A region is installed that no catalogue lists now: which routing group it needs is not known
+    private fun unknownRecords(removedId: String, holders: List<FileReferences.Holder>): Boolean =
+        haRepo.installedIds().any { id -> id != removedId && holders.none { it.pack.id == id } }
 
     private suspend fun act(status: HaStatus) {
         val builtIn = RegionUpdates.loadBuiltIn(context)
@@ -239,10 +321,15 @@ class HaRegionsSync @Inject constructor(
         val wanted = status.packs.filter { it.install || it.remove }
         // The routing file and the owners are only looked up when a removal is pending
         val inUse: Set<String> = if (wanted.none { it.remove }) emptySet() else inUseIds(status.packs, builtIn, dirs)
-        val holders = holders(status.packs, builtIn, dirs)
+        val busy = queued + phases.filterValues { it != WorkPhase.NONE }.keys
+        val holders = holders(status.packs, builtIn, dirs, busy)
         // A pack whose files are all installed is not declined any more (files copied in by hand, a reinstall by
         // other means): drop the stored record once so it does not come back after a later delete
         for (pack in status.packs) {
+            // Every file is there already (another region of the group fetched the shared one): only the record is old
+            if (HaAutoInstallPolicy.recordOutdated(pack, RegionStore.exactKinds(dirs, pack), haRepo.installed(pack.id))) {
+                for (file in pack.files) haRepo.recordInstalled(pack.id, pack.version, file.kind, file.sha256)
+            }
             if (PackState.status(pack, RegionStore.installedKinds(dirs, pack)) != PackStatus.COMPLETE) continue
             if (haRepo.declinedKey(pack.id) != null) haRepo.clearDeclined(pack.id)
             // Files copied in by hand have no install record: it is written now with the catalogue version, so the
@@ -266,25 +353,42 @@ class HaRegionsSync @Inject constructor(
                 inUse = pack.id in inUse,
                 declinedKey = haRepo.declinedKey(pack.id),
                 others = holders,
+                routing = RegionStore.routingDisk(dirs, pack),
+                approved = haRepo.approvedKey(pack.id) == RequestRevision.updateKey(pack),
+                firstInstall = haRepo.isFirstInstall(pack.id),
+                hasPartial = pack.remove && RegionRemoval.leftovers(
+                    dirs, pack.id, listOfNotNull(pack, own), holders, unknownRecords(pack.id, holders),
+                ).isNotEmpty(),
+                failed = haRepo.retryState(pack.id) != null || holder.state(pack.id) is RegionDlState.Failed,
             )
         }
         // A request that is gone (the owner cancelled it) ends the user's override: a new request is a new one
         for (f in facts) if (!f.pack.install) haRepo.clearDeclined(f.pack.id)
         for (f in facts) {
-            if (!f.pack.install && !f.pack.remove || HaAutoInstallPolicy.isCurrent(f)) {
+            val current = HaAutoInstallPolicy.isCurrent(f)
+            if (!f.pack.install && !f.pack.remove && !f.approved || current) {
                 if (f.retry != null) haRepo.clearFailure(f.pack.id)
+            }
+            // Done, or the owner cancelled: nothing to resume any more
+            if (current && f.installedKinds.isNotEmpty() || f.pack.cancel && !f.pack.install) {
+                haRepo.clearDownloadIntent(f.pack.id)
             }
         }
         var retryAt: Long? = null
         for ((id, action) in HaAutoInstallPolicy.plan(facts, now)) {
             val f = facts.first { it.pack.id == id }
             when (action) {
-                AutoAction.Install -> install(f, dirs, allowMobile)
+                AutoAction.Install -> {
+                    if (!f.approved && f.installedKinds.none { it != RegionFileKind.ROUTING } && f.info == null) {
+                        haRepo.setFirstInstall(id)
+                    }
+                    install(f, dirs, allowMobile)
+                }
                 // Queued behind a WorkManager backoff: the network is back or the app started, so go on now. The partial
                 // files stay and the failed attempts are not touched
                 AutoAction.Resume -> RegionDownloadScheduler.enqueue(context, f.pack.id, allowMobile, replace = true, owner = true, order = f.pack.installOrder)
                 AutoAction.Remove -> remove(f, dirs)
-                AutoAction.Declined -> Unit
+                AutoAction.Declined, AutoAction.UpdateAvailable -> Unit
                 // A cancelled or withdrawn request must not go on: stops the work and every queued retry of this region only
                 AutoAction.CancelWork -> RegionDownloadScheduler.cancel(context, id)
                 AutoAction.DeferRemove -> retryAt = minOf(retryAt ?: Long.MAX_VALUE, now + DEFER_REMOVE_MS)
@@ -299,7 +403,7 @@ class HaRegionsSync @Inject constructor(
 
     private fun install(f: RegionFacts, dirs: KindDirs, allowMobile: Boolean) {
         val pack = f.pack
-        val stale = RegionMerge.staleKinds(pack, f.installedKinds, f.info, f.builtIn)
+        val stale = RegionMerge.staleKinds(pack, f.installedKinds, f.info, f.builtIn, f.routing)
         val needed = RegionPackDownloader.neededSpace(pack, dirs, stale)
         val free = dirs(RegionFileKind.MAP).usableSpace
         if (!HaAutoInstallPolicy.hasSpace(needed, free)) {
@@ -322,11 +426,15 @@ class HaRegionsSync @Inject constructor(
         awaitWorkStopped(id)
         val keep = HaAutoInstallPolicy.keepFile(f)
         val packs = HaAutoInstallPolicy.removalPacks(f)
-        val files = packs.flatMap { p -> p.files.filter { !keep(it) }.map { File(dirs(it.kind), it.name) } }
+        val unknown = unknownRecords(id, f.others)
+        val group = RegionRemoval.groupEntries(dirs, id, packs, f.others, unknown)
+        val files = packs.flatMap { p -> p.files.filter { !keep(it) }.map { File(dirs(it.kind), it.name) } } +
+            group.map { File(dirs(RegionFileKind.ROUTING), it.first) }.distinct()
         val done = withTimeoutOrNull(LOCK_WAIT_MS) {
             FileLocks.withLocks(files) {
                 for (file in files) RegionDownloader.awaitTransfersStopped(file.parentFile ?: file, file.name)
                 for (pack in packs) RegionStore.deletePack(dirs, pack, keep)
+                RegionRemoval.deleteGroupEntries(RegionRemoval.groupEntries(dirs, id, packs, f.others, unknown))
             }
             true
         }
@@ -334,6 +442,7 @@ class HaRegionsSync @Inject constructor(
         haRepo.forgetInstalled(id)
         haRepo.clearFailure(id)
         haRepo.resetAttempts(id)
+        haRepo.clearDownloadIntent(id)
         holder.clear(id)
     }
 
@@ -355,7 +464,11 @@ class HaRegionsSync @Inject constructor(
         val installed = HashMap<String, List<RegionPack>>()
         for (pack in packs) {
             val all = listOfNotNull(pack, builtIn.firstOrNull { it.id == pack.id })
-            if (all.any { RegionStore.installedKinds(dirs, it).isNotEmpty() }) installed[pack.id] = all
+            // An old routing file of the group may be the one in use
+            val oldGroupFile = pack.routingGroup?.let {
+                RegionStore.groupRoutingEntries(dirs(RegionFileKind.ROUTING), it).isNotEmpty()
+            } == true
+            if (oldGroupFile || all.any { RegionStore.installedKinds(dirs, it).isNotEmpty() }) installed[pack.id] = all
         }
         val routing = try {
             RoutingFiles.tilesFile(context)?.name
@@ -375,6 +488,7 @@ class HaRegionsSync @Inject constructor(
         val queue = RegionQueueStore.load(context)
         val positions = RegionQueue.positions(queue, phases.filterValues { it == WorkPhase.RUNNING }.keys)
         val ids = (status.packs.map { it.id } + haRepo.installedIds()).distinct()
+        val holders = holders(status.packs, builtIn, dirs, queue.map { it.id }.toSet())
         return ids.map { id ->
             val pack = status.packs.firstOrNull { it.id == id }
             val own = builtIn.firstOrNull { it.id == id }
@@ -393,6 +507,7 @@ class HaRegionsSync @Inject constructor(
                 },
                 queuePosition = positions[id] ?: 0,
             )
+            val approved = pack != null && haRepo.approvedKey(id) == RequestRevision.updateKey(pack)
             ReportState.of(
                 id = id,
                 pack = pack,
@@ -404,6 +519,12 @@ class HaRegionsSync @Inject constructor(
                 waitingMessage = if (allowMobile) ReportMessages.WAITING_NETWORK else ReportMessages.WAITING_WIFI,
                 failedMessage = ReportMessages::error,
                 declined = pack != null && RequestRevision.declined(pack, haRepo.declinedKey(id), kinds),
+                routing = pack?.let { RegionStore.routingDisk(dirs, it) } ?: RoutingDisk.NONE,
+                autoDownload = approved || haRepo.isFirstInstall(id),
+                removalPending = pack != null && pack.remove && listOfNotNull(pack, own).let { packs ->
+                    RegionRemoval.finished(dirs, id, packs, holders).isNotEmpty() ||
+                        RegionRemoval.leftovers(dirs, id, packs, holders, unknownRecords(id, holders)).isNotEmpty()
+                },
             )
         }
     }

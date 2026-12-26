@@ -63,8 +63,8 @@ class HaAutoInstallTest {
     }
 
     @Test
-    fun installRequestedAndOlderVersionInstalledInstalls() {
-        assertEquals(AutoAction.Install, decide(facts(pack(install = true, version = "v3"), kinds = all, info = info("v2"))))
+    fun installRequestedAndOlderVersionInstalledIsOnlyAnnounced() {
+        assertEquals(AutoAction.UpdateAvailable, decide(facts(pack(install = true, version = "v3"), kinds = all, info = info("v2"))))
     }
 
     @Test

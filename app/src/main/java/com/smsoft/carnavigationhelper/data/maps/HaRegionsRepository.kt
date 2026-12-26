@@ -186,6 +186,27 @@ class HaRegionsRepository @Inject constructor(
         if (store.contains(DECLINED_PREFIX + regionId)) store.edit().remove(DECLINED_PREFIX + regionId).apply()
     }
 
+    // The update the user started (RequestRevision.updateKey): resumed and retried until it is complete
+    fun approvedKey(regionId: String): String? = store.getString(APPROVED_PREFIX + regionId, null)
+
+    fun approve(regionId: String, key: String) {
+        store.edit().putString(APPROVED_PREFIX + regionId, key).apply()
+    }
+
+    // A first install the app started itself and that is not complete yet
+    fun isFirstInstall(regionId: String): Boolean = store.getBoolean(FIRST_PREFIX + regionId, false)
+
+    fun setFirstInstall(regionId: String) {
+        store.edit().putBoolean(FIRST_PREFIX + regionId, true).apply()
+    }
+
+    // Complete, cancelled or removed
+    fun clearDownloadIntent(regionId: String) {
+        if (store.contains(APPROVED_PREFIX + regionId) || store.contains(FIRST_PREFIX + regionId)) {
+            store.edit().remove(APPROVED_PREFIX + regionId).remove(FIRST_PREFIX + regionId).apply()
+        }
+    }
+
     // Real failures of the download work of a region (a stop by the system is not one); reset by a success or a new start
     fun attempts(regionId: String): Int = store.getInt(ATTEMPTS_PREFIX + regionId, 0)
 
@@ -201,6 +222,8 @@ class HaRegionsRepository @Inject constructor(
 
     companion object {
         private const val DECLINED_PREFIX = "declined_"
+        private const val APPROVED_PREFIX = "approved_"
+        private const val FIRST_PREFIX = "first_"
         private const val ATTEMPTS_PREFIX = "attempts_"
         private const val PREFS = "ha_regions"
         private const val KEY_CATALOGUE = "catalogue"
