@@ -15,8 +15,8 @@ android {
         minSdk = libs.versions.min.sdk.get().toInt()
         targetSdk = libs.versions.target.sdk.get().toInt()
         // Raised with every test build so the box shows which one is installed (Android app info and the About page)
-        versionCode = 2026122101
-        versionName = "2026-12-21a"
+        versionCode = 2026122601
+        versionName = "2026-12-26a"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
