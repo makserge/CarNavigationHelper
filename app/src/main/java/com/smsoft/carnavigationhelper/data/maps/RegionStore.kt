@@ -12,6 +12,10 @@ import java.io.File
 // Folder of each file kind
 typealias KindDirs = (RegionFileKind) -> File
 
+// The routing file of a pack on the disk: under its catalogue name, only an older file of the same routing group
+// (another hash in the name), or neither
+enum class RoutingDisk { NONE, EXACT, OLDER }
+
 object RegionStore {
     const val EXTENSION = ".pmtiles"
     const val PART_EXTENSION = ".part"
@@ -72,6 +76,38 @@ object RegionStore {
         if (removed > 0) notifyChanged()
         return removed
     }
+
+    private val HASHED_ROUTING = Regex("^.+-([0-9a-f]{8,64})-tiles\\.tar$")
+
+    // The name of the file says which content it has ("<group>-<sha>-tiles.tar" with the start of the catalogue's hash)
+    fun nameCarriesSha(file: RegionFile): Boolean {
+        val part = HASHED_ROUTING.matchEntire(file.name)?.groupValues?.get(1) ?: return false
+        return file.sha256.startsWith(part, ignoreCase = true)
+    }
+
+    // Everything that belongs to a hashed routing file of the group, as (name of the .tar, file or folder): the tar,
+    // its tile folder (also an unfinished one), partial downloads with their meta files and the unpack file
+    fun groupRoutingEntries(dir: File, group: String): List<Pair<String, File>> {
+        val entry = Regex(
+            "^(" + Regex.escape(group) + "-[0-9a-f]{8,64}-tiles\\.tar)" +
+                "(\\.d|\\.d\\.tmp|(\\.gz)?\\.part(\\.meta(\\.tmp)?|\\.etag)?|\\.unpack)?$",
+        )
+        return dir.listFiles().orEmpty().mapNotNull { f -> entry.matchEntire(f.name)?.let { it.groupValues[1] to f } }
+    }
+
+    fun routingDisk(dirs: KindDirs, pack: RegionPack): RoutingDisk {
+        val file = pack.file(RegionFileKind.ROUTING) ?: return RoutingDisk.NONE
+        val dir = dirs(RegionFileKind.ROUTING)
+        if (File(dir, file.name).isFile) return RoutingDisk.EXACT
+        val group = pack.routingGroup ?: return RoutingDisk.NONE
+        if (!HASHED_ROUTING.matches(file.name)) return RoutingDisk.NONE
+        val older = groupRoutingEntries(dir, group).any { (tar, f) -> f.name == tar && f.isFile }
+        return if (older) RoutingDisk.OLDER else RoutingDisk.NONE
+    }
+
+    // The kinds whose file is there under exactly the catalogue's name
+    fun exactKinds(dirs: KindDirs, pack: RegionPack): Set<RegionFileKind> =
+        pack.files.filter { File(dirs(it.kind), it.name).isFile }.map { it.kind }.toSet()
 
     private val _version = MutableStateFlow(0)
 

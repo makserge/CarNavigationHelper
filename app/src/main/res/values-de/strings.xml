@@ -191,4 +191,8 @@
     <string name="start_problem_no_fix">Nach 60 Sekunden keine GPS-Position. Prüfen Sie die Standorteinstellung und den freien Blick zum Himmel.</string>
     <string name="start_problem_elsewhere">Sie sind weder zu Hause noch bei der Arbeit, daher startet keine Fahrt automatisch.</string>
     <string name="start_problem_location_failed">Standort ist nicht verfügbar. Schalten Sie den Standort in den Geräteeinstellungen ein.</string>
+    <string name="maps_chargers_title">Ladestationen-Datenbanken</string>
+    <string name="maps_chargers_update">Update verfügbar: %1$d Dateien, %2$s</string>
+    <string name="maps_chargers_downloading">Wird heruntergeladen…</string>
+    <string name="maps_chargers_failed">Download fehlgeschlagen</string>
 </resources>

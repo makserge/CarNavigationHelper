@@ -21,16 +21,23 @@ object RegionUpdates {
         merged: List<MergedRegion>,
         installedKinds: (RegionPack) -> Set<RegionFileKind>,
         info: (String) -> InstalledInfo?,
+        routing: (RegionPack) -> RoutingDisk = { RoutingDisk.NONE },
     ): Int = merged.count { m ->
         val ha = m.ha ?: return@count false
-        RegionMerge.updateAvailable(ha, installedKinds(ha) + m.builtIn?.let(installedKinds).orEmpty(), info(m.id), m.builtIn)
+        val kinds = installedKinds(ha) + m.builtIn?.let(installedKinds).orEmpty()
+        RegionMerge.pendingUpdate(ha, kinds, info(m.id), m.builtIn, routing(ha))
     }
 
     // The count as the app computes it from its stored catalogues
     fun countNow(context: Context, builtIn: List<RegionPack>, status: HaStatus, repo: HaRegionsRepository): Int {
         val dirs = RegionStore.dirs(context)
         val merged = RegionMerge.merge(builtIn, status.packs, status.reachable)
-        return count(merged, { RegionStore.installedKinds(dirs, it) }, { repo.installed(it) })
+        return count(
+            merged,
+            { RegionStore.installedKinds(dirs, it) },
+            { repo.installed(it) },
+            { RegionStore.routingDisk(dirs, it) },
+        )
     }
 
     fun loadBuiltIn(context: Context): List<RegionPack> = try {
@@ -48,7 +55,9 @@ object RegionUpdates {
 class RegionUpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): ListenableWorker.Result {
         val entry = EntryPointAccessors.fromApplication(applicationContext, RegionDownloadEntryPoint::class.java)
-        entry.haRegionsSync().run()
+        val sync = entry.haRegionsSync()
+        sync.run()
+        sync.runChecks()
         return ListenableWorker.Result.success()
     }
 }

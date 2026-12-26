@@ -68,6 +68,16 @@ data class RegionFacts(
     val inBackoff: Boolean = false,
     // The queued or running download was started for an owner-requested install (not by the user's own button)
     val ownerWork: Boolean = false,
+    // The routing file on the disk (catalogue name, an older one of the group, none)
+    val routing: RoutingDisk = RoutingDisk.NONE,
+    // The user started the download of exactly this catalogue entry: it is resumed and retried
+    val approved: Boolean = false,
+    // The app started the first install (nothing was on the device) and it is not complete yet
+    val firstInstall: Boolean = false,
+    // Unfinished or superseded files that a removal would delete
+    val hasPartial: Boolean = false,
+    // The last download failed
+    val failed: Boolean = false,
 )
 
 sealed interface AutoAction {
@@ -87,6 +97,9 @@ sealed interface AutoAction {
 
     // The user deleted or cancelled this request on the device: it stays so until the request changes
     data object Declined : AutoAction
+
+    // A newer version of an installed region: shown, downloaded only when the user presses the button
+    data object UpdateAvailable : AutoAction
     data class WaitRetry(val untilMs: Long) : AutoAction
     data object Blocked : AutoAction
 }
@@ -95,33 +108,61 @@ object HaAutoInstallPolicy {
     // Complete on the device and not older than the catalogue
     fun isCurrent(f: RegionFacts): Boolean {
         if (PackState.status(f.pack, f.installedKinds) != PackStatus.COMPLETE) return false
-        if (RegionMerge.updateAvailable(f.pack, f.installedKinds, f.info, f.builtIn)) return false
+        if (RegionMerge.updateAvailable(f.pack, f.installedKinds, f.info, f.builtIn, f.routing)) return false
         val info = f.info
         return info == null || info.version.isBlank() || f.pack.version.isBlank() || info.version == f.pack.version
     }
 
+    fun pendingUpdate(f: RegionFacts): Boolean =
+        RegionMerge.pendingUpdate(f.pack, f.installedKinds, f.info, f.builtIn, f.routing)
+
+    // The record names another version or hash although every file is there under its catalogue name with the
+    // recorded hash, or a name that carries the hash (fetched for another region of the group): nothing to download
+    fun recordOutdated(pack: RegionPack, exactKinds: Set<RegionFileKind>, info: InstalledInfo?): Boolean {
+        if (info == null) return false
+        val same = pack.files.all { file ->
+            file.kind in exactKinds && (
+                info.shas[file.kind].equals(file.sha256, ignoreCase = true) ||
+                    (file.kind == RegionFileKind.ROUTING && RegionStore.nameCarriesSha(file))
+                )
+        }
+        return same && (info.version != pack.version ||
+            pack.files.any { !info.shas[it.kind].equals(it.sha256, ignoreCase = true) })
+    }
+
     fun decide(f: RegionFacts, now: Long): AutoAction {
         if (f.pack.remove) {
+            val onDevice = f.installedKinds.isNotEmpty() || f.hasPartial
             return when {
-                f.installedKinds.isEmpty() && !f.workActive -> AutoAction.Nothing
-                f.inUse && f.installedKinds.isNotEmpty() -> AutoAction.DeferRemove
+                !onDevice && !f.workActive && !f.failed -> AutoAction.Nothing
+                f.inUse && onDevice -> AutoAction.DeferRemove
                 else -> AutoAction.Remove
             }
         }
         // The owner withdrew the request (install flag off): an owner-requested download that is still there stops; the
         // user's own download of the region is left alone
         // (the owner's cancel stops any download of the region, also a queued one the user started)
-        if (!f.pack.install) return if (f.workActive && (f.ownerWork || f.pack.cancel)) AutoAction.CancelWork else AutoAction.Nothing
+        if (!f.pack.install) {
+            if (f.workActive) {
+                return if (f.pack.cancel || (f.ownerWork && !f.approved)) AutoAction.CancelWork else AutoAction.Nothing
+            }
+            // An update the user started is finished
+            return if (f.approved && !f.pack.cancel && !isCurrent(f)) retry(f, now) else AutoAction.Nothing
+        }
         if (isCurrent(f)) return AutoAction.Nothing
         // The user cancelled or deleted exactly this request: never installed again until the request changes
         if (RequestRevision.declined(f.pack, f.declinedKey)) return if (f.workActive && f.ownerWork) AutoAction.CancelWork else if (f.workActive) AutoAction.Nothing else AutoAction.Declined
         if (f.workActive) return if (f.inBackoff) AutoAction.Resume else AutoAction.Nothing
-        return when (val verdict = RetryBackoff.verdict(f.retry, RequestRevision.retryKey(f.pack), now)) {
+        if (!f.approved && !f.firstInstall && pendingUpdate(f)) return AutoAction.UpdateAvailable
+        return retry(f, now)
+    }
+
+    private fun retry(f: RegionFacts, now: Long): AutoAction =
+        when (val verdict = RetryBackoff.verdict(f.retry, RequestRevision.retryKey(f.pack), now)) {
             RetryVerdict.Go -> AutoAction.Install
             is RetryVerdict.WaitUntil -> AutoAction.WaitRetry(verdict.ms)
             RetryVerdict.Blocked -> AutoAction.Blocked
         }
-    }
 
     // Only the regions of the catalogue are ever touched; a region without a flag is left alone
     fun plan(facts: List<RegionFacts>, now: Long): Map<String, AutoAction> =
@@ -175,6 +216,8 @@ data class RegionReport(
     val bytesTotal: Long = 0,
     // Smoothed transfer rate of the running download, 0 when unknown (queued and paused regions send 0)
     val bytesPerSecond: Double = 0.0,
+    // SHA-256 of the installed files (from the install record)
+    val files: Map<RegionFileKind, String> = emptyMap(),
 )
 
 object ReportState {
@@ -203,14 +246,25 @@ object ReportState {
         failedMessage: (RegionDownloadError) -> String = { "" },
         // The user deleted or cancelled the current install request on this device
         declined: Boolean = false,
+        routing: RoutingDisk = RoutingDisk.NONE,
+        // The app may download on its own (approved by the user, or a first install)
+        autoDownload: Boolean = false,
+        // The owner asked for the removal and files of it are still there
+        removalPending: Boolean = false,
     ): RegionReport {
+        val hashes = info?.shas.orEmpty().filterKeys {
+            it in installedKinds || (it == RegionFileKind.ROUTING && routing == RoutingDisk.OLDER)
+        }
         val total = pack?.totalBytes ?: 0L
         val version = info?.version?.takeIf { it.isNotBlank() } ?: pack?.version.orEmpty()
         val complete = pack != null && PackState.status(pack, installedKinds) == PackStatus.COMPLETE
-        val current = pack != null &&
-            HaAutoInstallPolicy.isCurrent(RegionFacts(pack, builtIn, installedKinds, info, false, retry, false))
+        val facts = pack?.let { RegionFacts(it, builtIn, installedKinds, info, false, retry, false, routing = routing) }
+        val current = facts != null && HaAutoInstallPolicy.isCurrent(facts)
+        // A newer version that waits for the user: the region counts as installed, with the installed version
+        val updateWaits = facts != null && !facts.pack.remove && !(facts.pack.install && autoDownload) &&
+            HaAutoInstallPolicy.pendingUpdate(facts)
         val stalledFailure = retry != null && retry.failures > 0 && retry.version == pack?.let { RequestRevision.retryKey(it) } && !current
-        return when {
+        val report = when {
             download is RegionDlState.Downloading -> RegionReport(
                 id, ReportState.DOWNLOADING, version, RegionDlRules.percent(download),
                 bytesDone = download.bytesDone, bytesTotal = if (download.totalBytes > 0) download.totalBytes else total,
@@ -239,6 +293,9 @@ object ReportState {
             complete || (pack == null && info != null && installedKinds.isNotEmpty()) -> RegionReport(
                 id, ReportState.INSTALLED, version, 100, bytesDone = total, bytesTotal = total,
             )
+            updateWaits || (removalPending && pack?.remove == true) -> RegionReport(
+                id, ReportState.INSTALLED, version, 100, bytesDone = total, bytesTotal = total,
+            )
             installedKinds.isNotEmpty() -> RegionReport(
                 id, if (pack?.install == true) ReportState.QUEUED else ReportState.ABSENT, version, bytesTotal = total,
             )
@@ -248,6 +305,7 @@ object ReportState {
             pack?.install == true -> RegionReport(id, ReportState.QUEUED, version, message = waitingMessage, bytesTotal = total)
             else -> RegionReport(id, ReportState.ABSENT, bytesTotal = total)
         }
+        return report.copy(files = hashes)
     }
 }
 
@@ -257,6 +315,7 @@ object DeviceReportBuilder {
     const val MAX_NAME = 60
     const val MAX_MESSAGE = 200
     const val MAX_REGIONS = 200
+    const val FILE_HASH_CHARS = 16
     private val deviceIdRegex = Regex("^[A-Za-z0-9_-]{8,64}$")
 
     fun isValidDeviceId(id: String): Boolean = deviceIdRegex.matches(id)
@@ -309,10 +368,14 @@ object DeviceReportBuilder {
             truncated = true
         }
         var messageMax = MAX_MESSAGE
+        var withFiles = true
         while (true) {
-            val text = encode(deviceId, deviceName(name, fallbackName), clean(appVersion, 40), list, messageMax, truncated)
+            val text = encode(deviceId, deviceName(name, fallbackName), clean(appVersion, 40), list, messageMax, truncated, withFiles)
             if (text.toByteArray(Charsets.UTF_8).size <= MAX_BYTES) return text
-            if (messageMax > 40) {
+            // The file hashes go first: the add-on manages without them
+            if (withFiles) {
+                withFiles = false
+            } else if (messageMax > 40) {
                 messageMax = 40
             } else if (list.isNotEmpty()) {
                 list = dropOne(list)
@@ -330,6 +393,7 @@ object DeviceReportBuilder {
         regions: List<RegionReport>,
         messageMax: Int,
         truncated: Boolean,
+        withFiles: Boolean,
     ): String {
         val array: JsonArray = buildJsonArray {
             for (r in regions) {
@@ -344,6 +408,9 @@ object DeviceReportBuilder {
                         put("bytesTotal", r.bytesTotal.coerceAtLeast(0))
                         // Only for a running download that knows its rate (keeps the report small)
                         if (r.bytesPerSecond.isFinite() && r.bytesPerSecond > 0.0) put("bytesPerSecond", r.bytesPerSecond)
+                        if (withFiles && r.files.isNotEmpty()) {
+                            put("files", buildJsonObject { for ((kind, sha) in r.files) put(kind.key, sha.take(FILE_HASH_CHARS)) })
+                        }
                     },
                 )
             }

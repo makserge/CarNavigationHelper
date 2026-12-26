@@ -84,14 +84,50 @@ sealed interface ResourceOutcome {
 
     // The add-on answered but has no such endpoint (an older add-on): nothing to do
     data object NoEndpoint : ResourceOutcome
-    data class Done(val updated: Int, val failed: Int) : ResourceOutcome
+    // listed: usable entries of the manifest; pending: files the device does not have as listed
+    data class Done(
+        val updated: Int,
+        val failed: Int,
+        val listed: Int,
+        val pending: List<RemoteResource> = emptyList(),
+    ) : ResourceOutcome
+}
+
+// What waits for the download button
+data class ResourcePending(val count: Int, val bytes: Long) {
+    fun encode(): String = "$count:$bytes"
+
+    companion object {
+        fun of(files: List<RemoteResource>): ResourcePending? =
+            if (files.isEmpty()) null else ResourcePending(files.size, files.sumOf { it.size })
+
+        fun decode(text: String): ResourcePending? {
+            val count = text.substringBefore(':', "").toIntOrNull()?.takeIf { it > 0 } ?: return null
+            val bytes = text.substringAfter(':').toLongOrNull() ?: return null
+            return ResourcePending(count, bytes)
+        }
+    }
+}
+
+enum class ResourceDownloadState { IDLE, DOWNLOADING, FAILED, NEEDS_NETWORK }
+
+object ResourceRules {
+    // The weekly time is stored only for a check that found a list and lost no file: an empty manifest or a missing
+    // endpoint is asked again
+    fun succeeded(outcome: ResourceOutcome): Boolean =
+        outcome is ResourceOutcome.Done && outcome.listed > 0 && outcome.failed == 0
+
+    // Only the first charger database is downloaded without the user (and an unfinished first download goes on);
+    // everything else waits for the button
+    fun automatic(hasDatabase: Boolean, firstUnfinished: Boolean): Boolean = !hasDatabase || firstUnfinished
 }
 
 // Downloads what the manifest says is new into the chargers folder. Each file goes to a ".part" file next to the target (not
 // read by the charger source), size and SHA-256 are checked, then it replaces the old file in one atomic move. A failure
 // deletes the part file and keeps the old file
 class ResourceUpdater(private val dir: (String) -> File) {
-    suspend fun run(base: String, token: String): ResourceOutcome {
+    // Asks for the list and compares; nothing is downloaded
+    suspend fun check(base: String, token: String): ResourceOutcome {
         val manifestText = try {
             httpText("$base/api/resources/manifest", token)
         } catch (e: CancellationException) {
@@ -110,10 +146,13 @@ class ResourceUpdater(private val dir: (String) -> File) {
             localSize = { r -> File(dir(r.kind), r.name).takeIf { it.isFile }?.length() },
             localSha = { r -> runCatching { RegionDownloader.sha256Hex(File(dir(r.kind), r.name)) }.getOrNull() },
         )
-        var updated = 0
-        var failed = 0
-        for (r in todo) if (fetch(base, token, r)) updated++ else failed++
-        return ResourceOutcome.Done(updated, failed)
+        return ResourceOutcome.Done(updated = 0, failed = 0, listed = remote.size, pending = todo)
+    }
+
+    // Downloads the pending files of a check. The result's pending files are the ones that failed
+    suspend fun download(base: String, token: String, checked: ResourceOutcome.Done): ResourceOutcome.Done {
+        val failed = checked.pending.filter { !fetch(base, token, it) }
+        return ResourceOutcome.Done(checked.pending.size - failed.size, failed.size, checked.listed, failed)
     }
 
     private class Text(val code: Int, val body: String?)

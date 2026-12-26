@@ -32,6 +32,9 @@ import com.smsoft.carnavigationhelper.data.maps.RegionPackDownloader
 import com.smsoft.carnavigationhelper.data.maps.QueueEntry
 import com.smsoft.carnavigationhelper.data.maps.RegionQueue
 import com.smsoft.carnavigationhelper.data.maps.RegionQueueStore
+import com.smsoft.carnavigationhelper.data.maps.RegionRemoval
+import com.smsoft.carnavigationhelper.data.maps.ResourceDownloadState
+import com.smsoft.carnavigationhelper.data.maps.ResourcePending
 import com.smsoft.carnavigationhelper.data.maps.RegionSource
 import com.smsoft.carnavigationhelper.data.maps.RegionStore
 import com.smsoft.carnavigationhelper.data.maps.WorkPhase
@@ -43,6 +46,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
@@ -167,7 +171,9 @@ class RegionsViewModel @Inject constructor(
                     queuePosition = positions[m.id] ?: 0,
                 ),
                 onHa = m.onHa,
-                updateAvailable = m.ha != null && RegionMerge.updateAvailable(m.ha, installed, info, m.builtIn),
+                updateAvailable = m.ha != null && RegionMerge.pendingUpdate(
+                    m.ha, installed, info, m.builtIn, RegionStore.routingDisk(dirs, m.ha),
+                ),
                 downloadSource = m.downloadSource,
                 canStart = m.downloadable && (m.downloadSource == RegionSource.HOME_ASSISTANT || serverSet),
                 allPacks = listOfNotNull(m.builtIn, m.ha).ifEmpty { listOf(m.pack) },
@@ -251,7 +257,15 @@ class RegionsViewModel @Inject constructor(
     }
 
     // Probes the add-on again (button "Check now")
-    fun checkNow() = checkHa(force = true)
+    fun checkNow() = haSync.checkNow()
+
+    // Newer charger databases that wait for the button (null = none), and the state of their download
+    val chargerUpdate: StateFlow<ResourcePending?> = userPreferencesRepository.resourcesPendingFlow
+        .map { ResourcePending.decode(it) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+    val chargerDownload: StateFlow<ResourceDownloadState> = haSync.resourceDownload
+
+    fun downloadChargers() = haSync.downloadResources()
 
     private fun checkHa(force: Boolean) {
         viewModelScope.launch { haSync.run(force) }
@@ -295,6 +309,9 @@ class RegionsViewModel @Inject constructor(
         haRepository.clearFailure(region.id)
         haRepository.clearDeclined(region.id)
         haRepository.resetAttempts(region.id)
+        // The button approves this version: an interrupted or failed download goes on by itself
+        haRepository.status.value.packs.firstOrNull { it.id == region.id }
+            ?.let { haRepository.approve(region.id, RequestRevision.updateKey(it)) }
         viewModelScope.launch {
             val mobile = userPreferencesRepository.mapsMobileDataFlow.first()
             RegionDownloadScheduler.enqueue(context, region.id, mobile)
@@ -305,6 +322,7 @@ class RegionsViewModel @Inject constructor(
     // the request changes
     fun cancel(region: RegionPack) {
         requestedPack(region.id)?.let { haRepository.setDeclined(region.id, RequestRevision.key(it)) }
+        haRepository.clearDownloadIntent(region.id)
         RegionDownloadScheduler.cancel(context, region.id)
     }
 
@@ -347,6 +365,7 @@ class RegionsViewModel @Inject constructor(
         val item = uiState.value.items.firstOrNull { it.region.id == region.id }
         if (RegionDlRules.isActive(item?.download ?: RegionDlState.Idle)) return
         holder.clear(region.id)
+        haRepository.clearDownloadIntent(region.id)
         // The user's delete wins over the owner's install flag until the request changes
         requestedPack(region.id)?.let { haRepository.setDeclined(region.id, RequestRevision.key(it)) }
         val packs = item?.allPacks ?: listOf(region)
@@ -355,10 +374,15 @@ class RegionsViewModel @Inject constructor(
             val dirs = RegionStore.dirs(context)
             val holders = holdersOfItems(dirs, others)
             val keep = HaAutoInstallPolicy.keepFile(region.id, holders)
-            val files = packs.flatMap { p -> p.files.filter { !keep(it) }.map { java.io.File(dirs(it.kind), it.name) } }
+            val known = others.map { it.region.id }.toSet()
+            val unknown = haRepository.installedIds().any { it != region.id && it !in known }
+            val group = RegionRemoval.groupEntries(dirs, region.id, packs, holders, unknown)
+            val files = packs.flatMap { p -> p.files.filter { !keep(it) }.map { java.io.File(dirs(it.kind), it.name) } } +
+                group.map { java.io.File(dirs(RegionFileKind.ROUTING), it.first) }.distinct()
             FileLocks.withLocks(files) {
                 for (file in files) RegionDownloader.awaitTransfersStopped(file.parentFile ?: file, file.name)
                 for (pack in packs) RegionStore.deletePack(dirs, pack, keep)
+                RegionRemoval.deleteGroupEntries(RegionRemoval.groupEntries(dirs, region.id, packs, holders, unknown))
             }
             haRepository.forgetInstalled(region.id)
             haRepository.resetAttempts(region.id)
@@ -369,6 +393,7 @@ class RegionsViewModel @Inject constructor(
     private fun holdersOfItems(dirs: KindDirs, items: List<RegionItem>): List<FileReferences.Holder> =
         items.flatMap { item ->
             val recorded = haRepository.installed(item.region.id) != null
-            item.allPacks.map { FileReferences.Holder(it, RegionStore.installedKinds(dirs, it), recorded) }
+            val busy = RegionDlRules.isActive(item.download)
+            item.allPacks.map { FileReferences.Holder(it, RegionStore.installedKinds(dirs, it), recorded, busy) }
         }
 }
